@@ -3,7 +3,7 @@
 
 a = Analysis(
     ['main.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=[],
     datas=[('recursos', 'recursos')],
     hiddenimports=['pyttsx3.drivers', 'pyttsx3.drivers.sapi5', 'comtypes', 'pyaudio', 'speech_recognition', 'aifc', 'chunk'],

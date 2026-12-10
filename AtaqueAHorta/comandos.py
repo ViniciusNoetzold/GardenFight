@@ -1,84 +1,98 @@
-import os , time
-import json
-import tkinter
+import os
+import re
+import time
 import speech_recognition as sr
-import tkinter.messagebox as messagebox
-from datetime import datetime
+
 
 def cleanScreen():
     os.system('cls')
-    
+
+
 def timeWait(segundos):
     time.sleep(segundos)
 
-def startDatabase():
+
+def startDatabase(log_path='log.dat'):
     try:
-        with open('log.dat', 'r'):
+        with open(log_path, 'r', encoding='utf-8', errors='replace'):
             pass
     except FileNotFoundError:
-        print('Banco de dados não encontrado, gerando...')
-        with open('log.dat', 'w'):
+        with open(log_path, 'w', encoding='utf-8'):
             pass
+
+
+def save_score(nome, pontuacao, data_hora, log_path='log.dat'):
+    """Salva uma pontuação mantendo o formato compatível com o log.dat original."""
+    novo_registro = f"Jogador: {nome} - Pontuação: {pontuacao} - Data/Hora: {data_hora}\n"
+    with open(log_path, 'a', encoding='utf-8') as arquivo:
+        arquivo.write(novo_registro)
+
+
+def load_scores(log_path='log.dat'):
+    """Lê todos os registros do log.dat (compatível com utf-8 e latin-1 antigos)."""
+    registros = []
+    if not os.path.exists(log_path):
+        return registros
+
+    # Tenta ler em UTF-8; se houver bytes antigos em cp1252/latin-1, faz fallback limpo
+    raw = open(log_path, 'rb').read()
+    try:
+        texto = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        texto = raw.decode('cp1252', errors='replace')
+
+    padrao = re.compile(
+        r"Jogador:\s*(.+?)\s*-\s*Pontua[çc][ãa]o:\s*(\d+)\s*-\s*Data/Hora:\s*(.+)$"
+    )
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        m = padrao.match(linha)
+        if m:
+            registros.append({
+                "nome": m.group(1).strip(),
+                "pontuacao": int(m.group(2)),
+                "data_hora": m.group(3).strip(),
+                "raw": linha,
+            })
+    return registros
+
+
+def get_top_scores(limit=10, log_path='log.dat'):
+    """Retorna os maiores recordes ordenados da maior pontuação para a menor."""
+    registros = load_scores(log_path)
+    registros.sort(key=lambda r: r["pontuacao"], reverse=True)
+    return registros[:limit]
+
+
+def get_best_score(log_path='log.dat'):
+    """Retorna a maior pontuação salva até hoje."""
+    top = get_top_scores(limit=1, log_path=log_path)
+    return top[0]["pontuacao"] if top else 0
+
+
+def get_last_player_name(log_path='log.dat'):
+    """Retorna o último nickname usado para preencher automaticamente o menu."""
+    registros = load_scores(log_path)
+    return registros[-1]["nome"] if registros else ""
 
 
 def nameInput():
+    """Captura o nome do jogador por voz (sem travar com popups Tkinter).
+    Retorna (nome, mensagem_erro)."""
     recognizer = sr.Recognizer()
-    with sr.Microphone() as source:
-        messagebox.showinfo("Fale agora", "Por favor diga seu nome...")
-        try:
-            audio = recognizer.listen(source, timeout=5)
-            nome_falado = recognizer.recognize_google(audio, language='pt-BR')
-            return nome_falado
-        except sr.UnknownValueError:
-            messagebox.showerror("Erro", "Não entendi o que você falou. Tente novamente ou digite seu nome.")
-        except sr.RequestError:
-            messagebox.showerror("Erro", "Não foi possível conectar ao serviço de reconhecimento.")
-        except sr.WaitTimeoutError:
-            messagebox.showerror("Erro", "Tempo de espera excedido. Tente novamente.")
-    return None
-
-import pygame, sys
-
-def tela_boas_vindas(tela, largura, branco, preto, fps, nome_jogador, iniciar_jogo):
-    rodando = True
-    while rodando:
-        for evento in pygame.event.get():
-            if evento.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            elif evento.type == pygame.KEYDOWN:
-                if evento.key == pygame.K_RETURN:
-                    rodando = False
-                    iniciar_jogo()
-
-        tela.fill(preto)
-
-        titulo_fonte = pygame.font.SysFont('sans serif', 50)
-        texto_fonte = pygame.font.SysFont('sans serif', 28)
-
-        texto_bem_vindo = titulo_fonte.render(f"BEM-VINDO, {nome_jogador.upper()}!", True, branco)
-        texto_jogo = texto_fonte.render("Você agora está no ataque a horta", True, branco)
-
-        instrucoes = [
-            "Instruções do Jogo:",
-            "- Use as setas do teclado para mover o personagem",
-            "- Desvie dos projéteis que caem do céu",
-            "- Se você for atingido, o jogo acaba",
-            "- A cada projétil desviado, você ganha 10 pontos",
-            "- O jogo aumenta a dificuldade com o tempo",
-            "- O jogo termina quando você é atingido por um projétil",
-            "- Pressione 'Espaço' a qualquer momento para PAUSAR",
-            "- Pressione 'Enter' para iniciar o jogo",
-        ]
-
-        tela.blit(texto_bem_vindo, (largura // 2 - texto_bem_vindo.get_width() // 2, 100))
-        tela.blit(texto_jogo, (largura // 2 - texto_jogo.get_width() // 2, 170))
-
-        for i, linha in enumerate(instrucoes):
-            linha_render = texto_fonte.render(linha, True, branco)
-            tela.blit(linha_render, (100, 250 + i * 40))
-
-        pygame.display.update()
-        fps.tick(60)
-
-    
+    try:
+        with sr.Microphone() as source:
+            recognizer.adjust_for_ambient_noise(source, duration=0.4)
+            audio = recognizer.listen(source, timeout=5, phrase_time_limit=4)
+        nome_falado = recognizer.recognize_google(audio, language='pt-BR')
+        return nome_falado.strip(), None
+    except sr.UnknownValueError:
+        return None, "Não entendi o que você falou. Tente novamente!"
+    except sr.RequestError:
+        return None, "Sem conexão com o serviço de voz."
+    except sr.WaitTimeoutError:
+        return None, "Tempo esgotado. Tente falar mais perto do microfone."
+    except Exception:
+        return None, "Microfone indisponível neste dispositivo."
