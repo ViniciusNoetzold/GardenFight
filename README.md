@@ -32,6 +32,11 @@
 
 ## 🚀 Instalação e Execução
 
+### ⬇️ Jogar agora no Windows (Executável pronto)
+Você pode jogar diretamente sem instalar Python ou dependências:
+- Baixe o arquivo **`AtaqueAHorta.exe`** na página de **[Releases](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)** (ou diretamente em [`AtaqueAHorta/AtaqueAHorta.exe`](AtaqueAHorta/AtaqueAHorta.exe)) e dê um duplo clique para jogar.
+
+### 💻 Rodar pelo código-fonte
 Siga os passos abaixo para configurar e rodar o projeto em sua máquina.
 
 **1. Clone o repositório:**

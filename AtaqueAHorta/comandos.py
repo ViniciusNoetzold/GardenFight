@@ -13,10 +13,12 @@ def timeWait(segundos):
 
 def startDatabase():
     try:
-        banco = open('log.dat', 'r')
-    except:
+        with open('log.dat', 'r'):
+            pass
+    except FileNotFoundError:
         print('Banco de dados não encontrado, gerando...')
-        banco = open('log.dat', 'w')
+        with open('log.dat', 'w'):
+            pass
 
 
 def nameInput():

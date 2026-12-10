@@ -6,7 +6,19 @@ from tkinter import messagebox
 import json
 
 # --- Configurações Iniciais ---
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
+def get_app_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+def resource_path(relative_path):
+    if getattr(sys, "frozen", False):
+        base_path = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_path, relative_path)
+
+os.chdir(get_app_dir())
 
 pygame.init()
 startDatabase()
@@ -17,13 +29,18 @@ altura = 700
 fps = pygame.time.Clock()
 tela = pygame.display.set_mode((largura, altura), 0)
 
-icone_path = "recursos/gameIcon.png"
-if os.path.exists(icone_path):
-    icone = pygame.image.load(icone_path)
-    pygame.display.set_icon(icone)
+for icone_candidato in ("recursos/gameIcon.png", "recursos/gameIcon.ico"):
+    icone_path = resource_path(icone_candidato)
+    if os.path.exists(icone_path):
+        try:
+            icone = pygame.image.load(icone_path)
+            pygame.display.set_icon(icone)
+            break
+        except pygame.error:
+            pass
 
 pygame.display.set_caption('Ataque a Horta')
-pygame.mixer.music.load('recursos/gameMusic.mp3')
+pygame.mixer.music.load(resource_path('recursos/gameMusic.mp3'))
 
 # --- Cores e Fontes ---
 branco = (255, 255, 255)
@@ -36,18 +53,18 @@ engine.setProperty('rate', 150)
 engine.setProperty('volume', 1)
 
 # --- Carregamento de Imagens ---
-fundo_incial = pygame.image.load("recursos/startScreen.png")
-fundo_jogo = pygame.image.load("recursos/background.png") # Carrega a imagem de fundo do jogo
+fundo_incial = pygame.image.load(resource_path("recursos/startScreen.png"))
+fundo_jogo = pygame.image.load(resource_path("recursos/background.png")) # Carrega a imagem de fundo do jogo
 fundo_jogo = pygame.transform.scale(fundo_jogo, (largura, altura)) # Garante que ela preencha a tela
 
-personagem_img_direita = pygame.image.load("recursos/mainChracter.png")
+personagem_img_direita = pygame.image.load(resource_path("recursos/mainChracter.png"))
 personagem_img_direita = pygame.transform.scale(personagem_img_direita, (300, 150))
 personagem_img_esquerda = pygame.transform.flip(personagem_img_direita, True, False)
-projetil_img = pygame.image.load("recursos/enemyProjetil.png")
+projetil_img = pygame.image.load(resource_path("recursos/enemyProjetil.png"))
 projetil_img = pygame.transform.scale(projetil_img, (80, 80))
-inimigo_img = pygame.image.load("recursos/enemy.png")
+inimigo_img = pygame.image.load(resource_path("recursos/enemy.png"))
 inimigo_img = pygame.transform.scale(inimigo_img, (300, 300))
-tela_de_morte = pygame.image.load("recursos/dieScreen.png")
+tela_de_morte = pygame.image.load(resource_path("recursos/dieScreen.png"))
 
 # --- Variáveis Globais ---
 nome = ""

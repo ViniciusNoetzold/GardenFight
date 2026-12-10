@@ -13,8 +13,8 @@ if sys.platform == "win32":
 arquivos_para_incluir = ["recursos/", "comandos.py"]
 
 # Lista de pacotes essenciais que o cx_Freeze pode não encontrar sozinho
-# Adicionamos "aifc" que causou o erro anterior
-pacotes_extras = ["pygame", "tkinter", "pyttsx3", "speech_recognition", "aifc"]
+# Incluímos "aifc" e "chunk" usados pelo speech_recognition
+pacotes_extras = ["pygame", "tkinter", "pyttsx3", "speech_recognition", "aifc", "chunk", "pyaudio"]
 
 # --- DEFINIÇÃO DO EXECUTÁVEL ---s
 
