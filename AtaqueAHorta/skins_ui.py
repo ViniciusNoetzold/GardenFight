@@ -1,13 +1,15 @@
 import math
 import pygame
 
-from meta_progression import get_skin_cost, is_skin_unlocked
+from meta_progression import get_skin_cost, is_easter_egg_skin, is_secret_skin, is_skin_unlocked
 from pixel_art import (
     COL_CREAM,
+    COL_CYAN,
     COL_GOLD,
     COL_GREEN_LIGHT,
     COL_MUTED,
     COL_OUTLINE,
+    COL_PURPLE,
     COL_RED_LIGHT,
     COL_WHITE,
     COL_WOOD_DARK,
@@ -19,10 +21,94 @@ from pixel_art import (
 )
 from player_sprites import (
     PLAYER_SKINS,
+    STANDARD_SKINS,
     get_skin_info,
     load_player_animations,
     make_skin_projectile_sprites,
 )
+from settings_ui import CROSSHAIR_LABELS, CROSSHAIR_STYLES
+
+
+def draw_crosshair_style(surface, style, mx, my, kick=0.0, t=None):
+    """Renderiza qualquer um dos 5 estilos animados de mira (usado na partida e no preview de Skins)."""
+    if t is None:
+        t = pygame.time.get_ticks() / 1000.0
+    mx, my = int(mx), int(my)
+    style = style if style in CROSSHAIR_STYLES else "hotline"
+
+    if style == "hotline":
+        pulse = math.sin(t * 7.5) * 2.2
+        gap = int(round(6 + pulse + kick * 9.0))
+        arm = 9
+        phase = (math.sin(t * 5.2) + 1.0) * 0.5
+        col_main = (255, int(72 + 168 * phase), int(164 + 80 * (1.0 - phase)))
+        col_acc = (72, 248, 255) if phase > 0.5 else (255, 224, 72)
+        for (rx, ry), (rw, rh) in (
+            ((mx - gap - arm, my - 2), (arm, 5)),
+            ((mx + gap + 1, my - 2), (arm, 5)),
+            ((mx - 2, my - gap - arm), (5, arm)),
+            ((mx - 2, my + gap + 1), (5, arm)),
+        ):
+            pygame.draw.rect(surface, COL_OUTLINE, (rx - 1, ry - 1, rw + 2, rh + 2))
+            pygame.draw.rect(surface, col_main, (rx, ry, rw, rh))
+        rot = t * 1.8
+        ring_r = gap + arm + 5
+        for k in range(4):
+            a = rot + k * (math.pi * 0.5) + math.pi * 0.25
+            cx, cy = int(round(mx + math.cos(a) * ring_r)), int(round(my + math.sin(a) * ring_r))
+            pygame.draw.rect(surface, COL_OUTLINE, (cx - 3, cy - 3, 6, 6))
+            pygame.draw.rect(surface, col_acc, (cx - 2, cy - 2, 4, 4))
+        pygame.draw.rect(surface, COL_OUTLINE, (mx - 3, my - 3, 6, 6))
+        pygame.draw.rect(surface, COL_WHITE, (mx - 2, my - 2, 4, 4))
+
+    elif style == "tactical":
+        gap = int(round(5 + kick * 8.0))
+        arm = 11
+        for (rx, ry), (rw, rh) in (
+            ((mx - gap - arm, my - 1), (arm, 3)),
+            ((mx + gap + 1, my - 1), (arm, 3)),
+            ((mx - 1, my - gap - arm), (3, arm)),
+            ((mx - 1, my + gap + 1), (3, arm)),
+        ):
+            pygame.draw.rect(surface, COL_OUTLINE, (rx - 1, ry - 1, rw + 2, rh + 2))
+            pygame.draw.rect(surface, COL_GOLD, (rx, ry, rw, rh))
+        pygame.draw.rect(surface, COL_OUTLINE, (mx - 3, my - 3, 6, 6))
+        pygame.draw.rect(surface, COL_GREEN_LIGHT, (mx - 2, my - 2, 4, 4))
+
+    elif style == "circle":
+        rad = int(round(13 + math.sin(t * 6.0) * 1.8 + kick * 7.0))
+        pygame.draw.circle(surface, COL_OUTLINE, (mx, my), rad + 1, 4)
+        pygame.draw.circle(surface, COL_CYAN, (mx, my), rad, 2)
+        for k in range(4):
+            a = t * 1.4 + k * (math.pi * 0.5)
+            x1, y1 = int(mx + math.cos(a) * (rad - 4)), int(my + math.sin(a) * (rad - 4))
+            x2, y2 = int(mx + math.cos(a) * (rad + 5)), int(my + math.sin(a) * (rad + 5))
+            pygame.draw.line(surface, COL_PURPLE, (x1, y1), (x2, y2), 3)
+        pygame.draw.circle(surface, COL_OUTLINE, (mx, my), 4)
+        pygame.draw.circle(surface, COL_WHITE, (mx, my), 2)
+
+    elif style == "diamond":
+        rad = int(round(14 + math.sin(t * 6.5) * 2.0 + kick * 8.0))
+        rot = t * 1.6
+        pts = [(int(mx + math.cos(rot + k * math.pi * 0.5) * rad), int(my + math.sin(rot + k * math.pi * 0.5) * rad)) for k in range(4)]
+        pygame.draw.polygon(surface, COL_OUTLINE, pts, 5)
+        pygame.draw.polygon(surface, COL_GOLD, pts, 2)
+        pygame.draw.rect(surface, COL_OUTLINE, (mx - 3, my - 3, 6, 6))
+        pygame.draw.rect(surface, (255, 118, 88), (mx - 2, my - 2, 4, 4))
+
+    else:  # classic_plus
+        gap = int(round(4 + kick * 6.0))
+        arm = 9
+        for (rx, ry), (rw, rh) in (
+            ((mx - gap - arm, my - 1), (arm, 3)),
+            ((mx + gap + 1, my - 1), (arm, 3)),
+            ((mx - 1, my - gap - arm), (3, arm)),
+            ((mx - 1, my + gap + 1), (3, arm)),
+        ):
+            pygame.draw.rect(surface, COL_OUTLINE, (rx - 1, ry - 1, rw + 2, rh + 2))
+            pygame.draw.rect(surface, COL_WHITE, (rx, ry, rw, rh))
+        pygame.draw.rect(surface, COL_OUTLINE, (mx - 2, my - 2, 4, 4))
+        pygame.draw.rect(surface, COL_RED_LIGHT, (mx - 1, my - 1, 2, 2))
 
 
 POSE_MODES = (
@@ -103,6 +189,7 @@ class SkinsUI:
         self.t = 0.0
         self.selected_id = PLAYER_SKINS[0]["id"]
         self.equipped_id = PLAYER_SKINS[0]["id"]
+        self.crosshair_style = "hotline"
         self.pose_idx = 0
         self.facing_right = True
         self._last_click_id = None
@@ -120,14 +207,15 @@ class SkinsUI:
         self.proj_icons = {}
         for skin in PLAYER_SKINS:
             sid = skin["id"]
-            self.card_anims[sid] = load_player_animations(raw_player_surf, scale=4, skin_id=sid)
+            self.card_anims[sid] = load_player_animations(raw_player_surf, scale=3, skin_id=sid)
             self.stage_anims[sid] = load_player_animations(raw_player_surf, scale=5, skin_id=sid)
             self.proj_icons[sid] = make_skin_projectile_sprites(sid)["icon"]
 
-    def open(self, current_skin_id):
+    def open(self, current_skin_id, crosshair_style="hotline"):
         sid = get_skin_info(current_skin_id)["id"]
         self.equipped_id = sid
         self.selected_id = sid
+        self.crosshair_style = crosshair_style if crosshair_style in CROSSHAIR_STYLES else "hotline"
         self.pose_idx = 0
         self.facing_right = True
         self._last_click_id = None
@@ -155,11 +243,12 @@ class SkinsUI:
         grid_box = pygame.Rect(showcase.right + 18, body_top, panel.right - 24 - (showcase.right + 18), body_h)
 
         # Palco interno do preview (topo do showcase)
-        stage_rect = pygame.Rect(showcase.left + 14, showcase.top + 14, showcase.width - 28, 212)
+        stage_rect = pygame.Rect(showcase.left + 14, showcase.top + 12, showcase.width - 28, 166)
         flip_btn = pygame.Rect(stage_rect.right - 82, stage_rect.top + 8, 74, 26)
 
-        # Caixa do Projétil Exclusivo logo abaixo do nome
-        proj_box = pygame.Rect(showcase.left + 14, stage_rect.bottom + 42, showcase.width - 28, 86)
+        # Caixa do Ataque Único + Caixa do Ultimate Exclusivo
+        proj_box = pygame.Rect(showcase.left + 14, stage_rect.bottom + 34, showcase.width - 28, 68)
+        ult_box = pygame.Rect(showcase.left + 14, proj_box.bottom + 6, showcase.width - 28, 68)
 
         # Botões de pose (2 linhas x 3 colunas) na base do showcase
         pose_btns = []
@@ -175,19 +264,30 @@ class SkinsUI:
             ry = p_y0 + r_i * (p_h + p_gap)
             pose_btns.append({"code": code, "label": label, "idx": idx, "rect": pygame.Rect(rx, ry, p_w, p_h)})
 
-        # Grade 4x2 de cards de skins
+        # Grade 4x3 de cards de skins (11 skins incluindo 3 secretas de Troféu)
         cards = []
-        cols, rows = 4, 2
-        gap_x, gap_y = 12, 12
-        inner_pad = 14
+        cols, rows = 4, 3
+        gap_x, gap_y = 10, 10
+        inner_pad = 12
         cw = (grid_box.width - inner_pad * 2 - gap_x * (cols - 1)) // cols
         ch = (grid_box.height - inner_pad * 2 - gap_y * (rows - 1)) // rows
-        for idx, skin in enumerate(PLAYER_SKINS):
+        for idx, skin in enumerate(STANDARD_SKINS):
             r_i = idx // cols
             c_i = idx % cols
             cx = grid_box.left + inner_pad + c_i * (cw + gap_x)
             cy = grid_box.top + inner_pad + r_i * (ch + gap_y)
             cards.append({"skin": skin, "rect": pygame.Rect(cx, cy, cw, ch)})
+
+        # Botão Easter Egg Secreto [0x00] no cabeçalho superior esquerdo do painel!
+        easter_btn = pygame.Rect(panel.left + 24, panel.top + 22, 168, 38)
+
+        # Slot #12 (canto inferior direito da grade 4x3): Seletor de Mira com preview animado!
+        ch_rect = pygame.Rect(
+            grid_box.left + inner_pad + 3 * (cw + gap_x),
+            grid_box.top + inner_pad + 2 * (ch + gap_y),
+            cw,
+            ch,
+        )
 
         # Rodapé
         btn_y = panel.bottom - 66
@@ -201,9 +301,12 @@ class SkinsUI:
             "stage": stage_rect,
             "flip": flip_btn,
             "proj_box": proj_box,
+            "ult_box": ult_box,
             "pose_btns": pose_btns,
             "grid_box": grid_box,
             "cards": cards,
+            "crosshair_card": ch_rect,
+            "easter_btn": easter_btn,
             "back": back_btn,
             "shop": shop_btn,
             "equip": equip_btn,
@@ -252,7 +355,7 @@ class SkinsUI:
         )
         draw_text_outlined(
             surface,
-            "Cada roupa desbloqueada libera um projétil exclusivo com efeito próprio!",
+            "Cada personagem possui Ataque Único e Ultimate [E] exclusivo!",
             fonts["small"],
             COL_CREAM,
             (panel.centerx - 55, panel.top + 64),
@@ -332,16 +435,16 @@ class SkinsUI:
         surface.blit(hero_spr, hero_spr.get_rect(midbottom=(stage.centerx, foot_y + hop_y)))
 
         # Nome da Skin + status de bloqueio
-        name_y = stage.bottom + 20
+        name_y = stage.bottom + 17
         draw_text_outlined(surface, sel_skin["name"].upper(), fonts["h2"], COL_GOLD, (showcase.centerx, name_y), center=True)
 
-        # Caixa de Projétil Exclusivo da Skin
+        # Caixa de Ataque Exclusivo da Skin
         pbox = layout["proj_box"]
         pygame.draw.rect(surface, (22, 15, 12), pbox)
         pygame.draw.rect(surface, accent, pbox, 2)
         proj = sel_skin["projectile"]
         p_icon = self.proj_icons[self.selected_id]
-        icon_slot = pygame.Rect(pbox.left + 10, pbox.top + 14, 56, 58)
+        icon_slot = pygame.Rect(pbox.left + 8, pbox.top + 9, 48, 50)
         pygame.draw.rect(surface, (36, 26, 20), icon_slot)
         pygame.draw.rect(surface, COL_WOOD_MID, icon_slot, 2)
         if animations_enabled and proj.get("spin_speed", 0) > 0:
@@ -351,11 +454,22 @@ class SkinsUI:
             bob = int(math.sin(self.t * 4.0) * 2) if animations_enabled else 0
             surface.blit(p_icon, p_icon.get_rect(center=(icon_slot.centerx, icon_slot.centery + bob)))
 
-        tx = icon_slot.right + 12
-        draw_text_outlined(surface, f"TIRO: {proj['name'].upper()}", fonts["small"], accent, (tx, pbox.top + 10), offset=1)
-        eff_lines = _wrap_lines(proj["effect"], fonts["small"], pbox.right - tx - 10)
-        for i, line in enumerate(eff_lines[:3]):
-            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (tx, pbox.top + 32 + i * 18), offset=1)
+        tx = icon_slot.right + 10
+        draw_text_outlined(surface, f"ATAQUE: {proj['name'].upper()}", fonts["small"], accent, (tx, pbox.top + 6), offset=1)
+        eff_lines = _wrap_lines(proj["effect"], fonts["small"], pbox.right - tx - 8)
+        for i, line in enumerate(eff_lines[:2]):
+            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (tx, pbox.top + 26 + i * 17), offset=1)
+
+        # Caixa de Ultimate [E] Exclusivo da Skin
+        ubox = layout["ult_box"]
+        ult = sel_skin.get("ultimate", {"name": "Super Horta", "desc": "Rajada especial poderosa!", "color": COL_GOLD})
+        ucol = ult.get("color", COL_GOLD)
+        pygame.draw.rect(surface, (24, 18, 30), ubox)
+        pygame.draw.rect(surface, ucol, ubox, 2)
+        draw_text_outlined(surface, f"ULT [E]: {ult['name'].upper()}", fonts["small"], ucol, (ubox.left + 10, ubox.top + 6), offset=1)
+        ult_lines = _wrap_lines(ult["desc"], fonts["small"], ubox.width - 20)
+        for i, line in enumerate(ult_lines[:2]):
+            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (ubox.left + 10, ubox.top + 26 + i * 17), offset=1)
 
         # Feedback rápido se tentou comprar sem espólios
         if self.feedback_timer > 0 and self.feedback_msg:
@@ -364,19 +478,23 @@ class SkinsUI:
                 self.feedback_msg,
                 fonts["small"],
                 self.feedback_color,
-                (showcase.centerx, pbox.bottom + 14),
+                (showcase.centerx, ubox.bottom + 13),
                 center=True,
                 offset=1,
             )
         else:
-            status_txt = "DESBLOQUEADA!" if sel_unlocked else f"BLOQUEADA  •  CUSTO: {sel_cost} ESPÓLIOS"
-            status_col = COL_GREEN_LIGHT if sel_unlocked else (COL_GOLD if spoils >= sel_cost else COL_RED_LIGHT)
+            status_txt = "DESBLOQUEADA!" if sel_unlocked else (
+                "EASTER EGG • 100% SKINS + 100% TROFÉUS"
+                if is_easter_egg_skin(self.selected_id)
+                else ("BLOQUEADA  •  DESBLOQUEIE VIA TROFÉU" if sel_cost < 0 else f"BLOQUEADA  •  CUSTO: {sel_cost} ESPÓLIOS")
+            )
+            status_col = COL_GREEN_LIGHT if sel_unlocked else (COL_PURPLE if sel_cost < 0 else (COL_GOLD if spoils >= sel_cost else COL_RED_LIGHT))
             draw_text_outlined(
                 surface,
                 status_txt,
                 fonts["small"],
                 status_col,
-                (showcase.centerx, pbox.bottom + 14),
+                (showcase.centerx, ubox.bottom + 13),
                 center=True,
                 offset=1,
             )
@@ -448,20 +566,34 @@ class SkinsUI:
                 pygame.draw.rect(surface, COL_GREEN_LIGHT, badge, 1)
                 draw_text_outlined(surface, "EQUIPADA", fonts["small"], COL_GREEN_LIGHT, badge.center, center=True, offset=1)
             elif not unlocked:
-                can_buy = spoils >= cost
-                badge = pygame.Rect(dr.left + 8, dr.top + 12, dr.width - 16, 20)
-                pygame.draw.rect(surface, (48, 36, 18) if can_buy else (30, 20, 18), badge)
-                pygame.draw.rect(surface, COL_GOLD if can_buy else COL_WOOD_MID, badge, 1)
-                surface.blit(self.icon_lock, (badge.left + 4, badge.centery - self.icon_lock.get_height() // 2))
-                draw_text_outlined(
-                    surface,
-                    f"{cost} ESP.",
-                    fonts["small"],
-                    COL_GOLD if can_buy else COL_MUTED,
-                    (badge.centerx + 8, badge.centery),
-                    center=True,
-                    offset=1,
-                )
+                badge = pygame.Rect(dr.left + 8, dr.top + 10, dr.width - 16, 20)
+                if is_secret_skin(sid):
+                    pygame.draw.rect(surface, (42, 20, 58), badge)
+                    pygame.draw.rect(surface, COL_PURPLE, badge, 1)
+                    surface.blit(self.icon_lock, (badge.left + 4, badge.centery - self.icon_lock.get_height() // 2))
+                    draw_text_outlined(
+                        surface,
+                        "TROFÉU",
+                        fonts["small"],
+                        COL_GOLD,
+                        (badge.centerx + 8, badge.centery),
+                        center=True,
+                        offset=1,
+                    )
+                else:
+                    can_buy = spoils >= cost
+                    pygame.draw.rect(surface, (48, 36, 18) if can_buy else (30, 20, 18), badge)
+                    pygame.draw.rect(surface, COL_GOLD if can_buy else COL_WOOD_MID, badge, 1)
+                    surface.blit(self.icon_lock, (badge.left + 4, badge.centery - self.icon_lock.get_height() // 2))
+                    draw_text_outlined(
+                        surface,
+                        f"{cost} ESP.",
+                        fonts["small"],
+                        COL_GOLD if can_buy else COL_MUTED,
+                        (badge.centerx + 8, badge.centery),
+                        center=True,
+                        offset=1,
+                    )
 
             # Sprite preview no centro do card
             card_pack = self.card_anims[sid]["right"]
@@ -473,13 +605,17 @@ class SkinsUI:
                 spr = spr.copy()
                 spr.fill((175, 168, 164, 255), special_flags=pygame.BLEND_RGBA_MULT)
 
-            spr_y = dr.bottom - 36
-            pygame.draw.ellipse(surface, (18, 12, 10), (dr.centerx - 24, spr_y - 6, 48, 11))
+            spr_y = dr.bottom - 22
+            max_spr_h = dr.height - 54
+            if spr.get_height() > max_spr_h:
+                ratio_s = max_spr_h / float(spr.get_height())
+                spr = pygame.transform.scale(spr, (max(1, int(round(spr.get_width() * ratio_s))), max_spr_h))
+            pygame.draw.ellipse(surface, (18, 12, 10), (dr.centerx - 19, spr_y - 5, 38, 8))
             surface.blit(spr, spr.get_rect(midbottom=(dr.centerx, spr_y)))
 
             # Mini ícone do projétil no canto inferior direito do card
             mini_p = self.proj_icons[sid]
-            surface.blit(mini_p, mini_p.get_rect(center=(dr.right - 20, dr.bottom - 52)))
+            surface.blit(mini_p, mini_p.get_rect(center=(dr.right - 18, dr.bottom - 38)))
 
             # Nome da skin na base do card
             name_col = COL_GOLD if is_sel else (COL_CREAM if unlocked else COL_MUTED)
@@ -488,10 +624,34 @@ class SkinsUI:
                 skin["name"],
                 fonts["small"],
                 name_col,
-                (dr.centerx, dr.bottom - 18),
+                (dr.centerx, dr.bottom - 14),
                 center=True,
                 offset=1,
             )
+
+        # Card #12: Seletor de Mira com Preview Animado!
+        ch_card = layout["crosshair_card"]
+        ch_hov = ch_card.collidepoint(mouse)
+        if ch_hov:
+            hover_any = True
+        pygame.draw.rect(surface, (34, 24, 44) if ch_hov else (24, 18, 32), ch_card)
+        pygame.draw.rect(surface, COL_GOLD if ch_hov else COL_CYAN, ch_card, 2)
+        draw_text_outlined(surface, "MIRA [CLIQUE]", fonts["small"], COL_CYAN, (ch_card.centerx, ch_card.top + 14), center=True, offset=1)
+        draw_crosshair_style(surface, self.crosshair_style, ch_card.centerx, ch_card.centery - 2, t=self.t if animations_enabled else 0.0)
+        ch_name = CROSSHAIR_LABELS.get(self.crosshair_style, self.crosshair_style)
+        draw_text_outlined(surface, ch_name, fonts["small"], COL_GOLD, (ch_card.centerx, ch_card.bottom - 18), center=True, offset=1)
+
+        # Botão Easter Egg [0x00] no canto superior esquerdo do painel
+        eb = layout["easter_btn"]
+        ee_unlocked = is_skin_unlocked(meta, "debug_stickman")
+        ee_sel = self.selected_id == "debug_stickman"
+        ee_hov = eb.collidepoint(mouse)
+        if ee_hov:
+            hover_any = True
+        pygame.draw.rect(surface, (14, 30, 20) if (ee_unlocked or ee_sel) else (22, 16, 26), eb, border_radius=6)
+        pygame.draw.rect(surface, (72, 255, 118) if (ee_sel or ee_unlocked) else (98, 72, 118), eb, 2, border_radius=6)
+        ee_lbl = "[0x00] ENTITY" if ee_unlocked else "[0x00] ???"
+        draw_text_outlined(surface, ee_lbl, fonts["small"], (72, 255, 118) if ee_unlocked else COL_MUTED, eb.center, center=True, offset=1)
 
         # --- Rodapé ---
         draw_pixel_button(
@@ -513,10 +673,16 @@ class SkinsUI:
                 style="cyan",
             )
 
+        btn_disabled = False
         if not sel_unlocked:
-            can_buy = spoils >= sel_cost
-            btn_lbl = f"DESBLOQUEAR ({sel_cost})" if can_buy else f"FALTAM {sel_cost - spoils} ESP."
-            btn_style = "gold" if can_buy else "wood"
+            if is_secret_skin(self.selected_id):
+                btn_lbl = "GANHE NO TROFÉU"
+                btn_style = "wood"
+                btn_disabled = True
+            else:
+                can_buy = spoils >= sel_cost
+                btn_lbl = f"DESBLOQUEAR ({sel_cost})" if can_buy else f"FALTAM {sel_cost - spoils} ESP."
+                btn_style = "gold" if can_buy else "wood"
         elif self.selected_id == self.equipped_id:
             btn_lbl = "USAR ESTA SKIN"
             btn_style = "green"
@@ -529,8 +695,9 @@ class SkinsUI:
             layout["equip"],
             btn_lbl,
             fonts["hud"],
-            hovered=layout["equip"].collidepoint(mouse),
+            hovered=(not btn_disabled) and layout["equip"].collidepoint(mouse),
             style=btn_style,
+            disabled=btn_disabled,
         )
 
         draw_text_outlined(
@@ -552,6 +719,11 @@ class SkinsUI:
                 if sfx is not None:
                     sfx.play("draft")
                 return ("equip", self.selected_id)
+            if is_secret_skin(self.selected_id):
+                if sfx is not None:
+                    sfx.play("hit")
+                self.set_feedback("Skin secreta! Complete o Troféu correspondente.", COL_GOLD)
+                return (None, None)
             cost = get_skin_cost(self.selected_id)
             spoils = int(meta.get("spoils", 0))
             if spoils >= cost:
@@ -611,6 +783,17 @@ class SkinsUI:
                 return ("open_shop", None)
             if layout["equip"].collidepoint(pos):
                 return _confirm_selected()
+            if layout["easter_btn"].collidepoint(pos):
+                self.selected_id = "debug_stickman"
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            if layout["crosshair_card"].collidepoint(pos):
+                idx = CROSSHAIR_STYLES.index(self.crosshair_style) if self.crosshair_style in CROSSHAIR_STYLES else 0
+                self.crosshair_style = CROSSHAIR_STYLES[(idx + 1) % len(CROSSHAIR_STYLES)]
+                if sfx is not None:
+                    sfx.play("click")
+                return ("crosshair", self.crosshair_style)
             if layout["flip"].collidepoint(pos):
                 self.facing_right = not self.facing_right
                 if sfx is not None:

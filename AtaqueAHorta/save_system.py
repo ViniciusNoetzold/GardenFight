@@ -29,7 +29,7 @@ def load_game_state(path=SAVE_FILE):
         for k in REQUIRED_KEYS:
             if k not in data:
                 return None
-        if data.get("selected_mode") not in ("CAMPAIGN", "INFINITE", "ARCADE"):
+        if data.get("selected_mode") not in ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE"):
             return None
         return data
     except Exception:

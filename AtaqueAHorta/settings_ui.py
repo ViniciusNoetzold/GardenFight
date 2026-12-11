@@ -22,6 +22,22 @@ from player_sprites import VALID_SKIN_IDS
 
 
 ASPECT_MODES = ("16:9", "4:3", "ESTENDER")
+GRAPHICS_QUALITIES = ("low", "medium", "high", "ultra")
+GRAPHICS_QUALITY_LABELS = {
+    "low": "BAIXO",
+    "medium": "MÉDIO",
+    "high": "ALTO",
+    "ultra": "ULTRA",
+}
+
+CROSSHAIR_STYLES = ("hotline", "tactical", "circle", "diamond", "classic_plus")
+CROSSHAIR_LABELS = {
+    "hotline": "Hotline Neon",
+    "tactical": "Tática Dourada",
+    "circle": "Anel Arcano",
+    "diamond": "Losango Real",
+    "classic_plus": "Cruz Clássica",
+}
 
 DEFAULT_SETTINGS = {
     "audio_master": True,
@@ -29,14 +45,21 @@ DEFAULT_SETTINGS = {
     "music_volume": 75,
     "sfx_enabled": True,
     "sfx_volume": 80,
-    "voice_enabled": True,
+    "voice_enabled": False,
     "fullscreen": False,
     "aspect_mode": "16:9",
+    "graphics_quality": "high",
     "smooth_scale": False,
     "particles_enabled": True,
     "animations_enabled": True,
     "screen_shake": True,
     "show_fps": False,
+    "colorblind_mode": False,
+    "effects_opacity": 100,
+    "show_dps": False,
+    "show_aim_line": True,
+    "crosshair_style": "hotline",
+    "player_name": "",
     "player_skin": "classic",
 }
 
@@ -56,6 +79,9 @@ def normalize_settings(raw):
         "animations_enabled",
         "screen_shake",
         "show_fps",
+        "colorblind_mode",
+        "show_dps",
+        "show_aim_line",
     ):
         if key in raw:
             cfg[key] = bool(raw[key])
@@ -66,10 +92,23 @@ def normalize_settings(raw):
             except (TypeError, ValueError):
                 val = DEFAULT_SETTINGS[key]
             cfg[key] = max(0, min(100, val))
+    if "effects_opacity" in raw:
+        try:
+            op = int(round(float(raw["effects_opacity"]) / 20.0) * 20)
+        except (TypeError, ValueError):
+            op = 100
+        cfg["effects_opacity"] = max(20, min(100, op))
     if raw.get("aspect_mode") in ASPECT_MODES:
         cfg["aspect_mode"] = raw["aspect_mode"]
+    if raw.get("graphics_quality") in GRAPHICS_QUALITIES:
+        cfg["graphics_quality"] = raw["graphics_quality"]
+    if raw.get("crosshair_style") in CROSSHAIR_STYLES:
+        cfg["crosshair_style"] = raw["crosshair_style"]
+    if isinstance(raw.get("player_name"), str):
+        cfg["player_name"] = raw["player_name"].strip()[:16]
     if raw.get("player_skin") in VALID_SKIN_IDS:
         cfg["player_skin"] = raw["player_skin"]
+    cfg["voice_enabled"] = False
     return cfg
 
 
@@ -100,6 +139,7 @@ class SettingsUI:
     def __init__(self, width=1280, height=720):
         self.width = width
         self.height = height
+        self.editing_nick = False
 
     def get_layout(self):
         pw, ph = 980, 616
@@ -111,25 +151,27 @@ class SettingsUI:
 
         controls = {}
 
-        # Coluna Áudio (6 linhas)
+        # Coluna Esquerda: Áudio & Acessibilidade (8 linhas)
         audio_rows = [
             ("audio_master", "SOM GERAL", "toggle"),
             ("music_enabled", "MÚSICA FUNDO", "toggle"),
             ("music_volume", "VOL. MÚSICA", "volume"),
             ("sfx_enabled", "EFEITOS (SFX)", "toggle"),
             ("sfx_volume", "VOL. EFEITOS", "volume"),
-            ("voice_enabled", "VOZ NARRAÇÃO", "toggle"),
+            ("player_name", "NICKNAME", "text"),
+            ("colorblind_mode", "MODO DALTÔNICO", "toggle"),
+            ("show_dps", "BARRA DE DPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(audio_rows):
-            ry = col_top + 48 + idx * 62
+            ry = col_top + 44 + idx * 48
             lx = left_box.left + 18
-            if kind == "toggle":
-                btn = pygame.Rect(left_box.right - 170, ry, 152, 36)
+            if kind in ("toggle", "text"):
+                btn = pygame.Rect(left_box.right - 170, ry, 152, 34)
                 controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 7), "rect": btn}
             else:
-                minus_r = pygame.Rect(left_box.right - 170, ry, 38, 36)
-                val_r = pygame.Rect(minus_r.right + 6, ry, 64, 36)
-                plus_r = pygame.Rect(val_r.right + 6, ry, 38, 36)
+                minus_r = pygame.Rect(left_box.right - 170, ry, 38, 34)
+                val_r = pygame.Rect(minus_r.right + 6, ry, 64, 34)
+                plus_r = pygame.Rect(val_r.right + 6, ry, 38, 34)
                 controls[key] = {
                     "kind": kind,
                     "label": label,
@@ -139,21 +181,23 @@ class SettingsUI:
                     "plus": plus_r,
                 }
 
-        # Coluna Gráficos & Visual (7 linhas)
+        # Coluna Direita: Gráficos & Efeitos (9 linhas)
         gfx_rows = [
+            ("graphics_quality", "QUALIDADE GRÁFICA", "quality"),
             ("fullscreen", "TELA CHEIA", "toggle"),
             ("aspect_mode", "PROPORÇÃO", "aspect"),
             ("smooth_scale", "FILTRO GRÁFICO", "filter"),
             ("particles_enabled", "PARTÍCULAS", "toggle"),
             ("animations_enabled", "ANIMAÇÕES", "toggle"),
             ("screen_shake", "TREMOR TELA", "toggle"),
+            ("effects_opacity", "OPACID. EFEITOS", "opacity"),
             ("show_fps", "MOSTRAR FPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(gfx_rows):
-            ry = col_top + 46 + idx * 54
+            ry = col_top + 42 + idx * 43
             lx = right_box.left + 18
-            btn = pygame.Rect(right_box.right - 176, ry, 158, 36)
-            controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 7), "rect": btn}
+            btn = pygame.Rect(right_box.right - 176, ry, 158, 32)
+            controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 6), "rect": btn}
 
         # Rodapé: PADRÃO | CANCELAR | GRAVAR
         btn_y = panel.bottom - 66
@@ -201,8 +245,8 @@ class SettingsUI:
 
         # Caixas das duas colunas
         for box, heading in (
-            (layout["left_box"], "ÁUDIO & VOZ"),
-            (layout["right_box"], "GRÁFICOS & VISUAL"),
+            (layout["left_box"], "ÁUDIO & ACESSIBILIDADE"),
+            (layout["right_box"], "GRÁFICOS & EFEITOS"),
         ):
             pygame.draw.rect(surface, (28, 19, 14), box)
             pygame.draw.rect(surface, COL_WOOD_LIGHT, box, 2)
@@ -250,6 +294,22 @@ class SettingsUI:
                     hovered=item["rect"].collidepoint(mouse),
                     style=style,
                 )
+            elif kind == "text":
+                r_box = item["rect"]
+                is_ed = self.editing_nick
+                pygame.draw.rect(surface, (36, 26, 20) if is_ed else (20, 14, 12), r_box)
+                pygame.draw.rect(surface, COL_GOLD if is_ed else COL_WOOD_LIGHT, r_box, 2)
+                caret = "|" if (is_ed and (pygame.time.get_ticks() // 450) % 2 == 0) else ""
+                disp = (str(val or "") + caret) or "Clique p/ digitar"
+                draw_text_outlined(
+                    surface,
+                    disp[:17],
+                    fonts["small"],
+                    COL_WHITE if (val or is_ed) else COL_MUTED,
+                    r_box.center,
+                    center=True,
+                    offset=1,
+                )
             elif kind == "aspect":
                 draw_pixel_button(
                     surface,
@@ -259,6 +319,26 @@ class SettingsUI:
                     hovered=item["rect"].collidepoint(mouse),
                     style="gold",
                 )
+            elif kind == "quality":
+                q_val = val if val in GRAPHICS_QUALITIES else "high"
+                q_txt = GRAPHICS_QUALITY_LABELS.get(q_val, "ALTO")
+                if q_val == "ultra":
+                    r_u = item["rect"]
+                    hov_u = r_u.collidepoint(mouse)
+                    pygame.draw.rect(surface, (148, 52, 224) if hov_u else (112, 34, 182), r_u, border_radius=5)
+                    pygame.draw.rect(surface, (236, 152, 255), (r_u.left + 2, r_u.top + 2, r_u.width - 4, 4), border_radius=2)
+                    pygame.draw.rect(surface, COL_GOLD, r_u, 2, border_radius=5)
+                    draw_text_outlined(surface, q_txt, fonts["small"], COL_WHITE, r_u.center, center=True, offset=1)
+                else:
+                    q_style = {"low": "wood", "medium": "green", "high": "gold"}.get(q_val, "gold")
+                    draw_pixel_button(
+                        surface,
+                        item["rect"],
+                        q_txt,
+                        fonts["small"],
+                        hovered=item["rect"].collidepoint(mouse),
+                        style=q_style,
+                    )
             elif kind == "filter":
                 txt = "SUAVIZADO" if val else "PIXEL NÍTIDO"
                 draw_pixel_button(
@@ -268,6 +348,16 @@ class SettingsUI:
                     fonts["small"],
                     hovered=item["rect"].collidepoint(mouse),
                     style="gold" if val else "wood",
+                )
+            elif kind == "opacity":
+                op_v = max(20, min(100, int(val or 100)))
+                draw_pixel_button(
+                    surface,
+                    item["rect"],
+                    f"{op_v}%",
+                    fonts["small"],
+                    hovered=item["rect"].collidepoint(mouse),
+                    style="gold" if op_v < 100 else "green",
                 )
             elif kind == "volume":
                 draw_pixel_button(
@@ -363,24 +453,37 @@ class SettingsUI:
     def handle_click(self, pos, draft, sfx=None):
         layout = self.get_layout()
         if layout["save"].collidepoint(pos):
+            self.editing_nick = False
             if sfx is not None:
                 sfx.play("draft")
             return "save"
         if layout["cancel"].collidepoint(pos):
+            self.editing_nick = False
             if sfx is not None:
                 sfx.play("click")
             return "cancel"
         if layout["reset"].collidepoint(pos):
+            self.editing_nick = False
             kept_skin = draft.get("player_skin", DEFAULT_SETTINGS["player_skin"])
+            kept_nick = draft.get("player_name", "")
+            kept_ch = draft.get("crosshair_style", "hotline")
             draft.clear()
             draft.update(DEFAULT_SETTINGS)
             draft["player_skin"] = kept_skin
+            draft["player_name"] = kept_nick
+            draft["crosshair_style"] = kept_ch
             if sfx is not None:
                 sfx.play("click")
             return "reset"
 
+        self.editing_nick = False
         for key, item in layout["controls"].items():
             kind = item["kind"]
+            if kind == "text" and item["rect"].collidepoint(pos):
+                self.editing_nick = True
+                if sfx is not None:
+                    sfx.play("click")
+                return None
             if kind == "toggle" and item["rect"].collidepoint(pos):
                 draft[key] = not bool(draft.get(key, False))
                 if sfx is not None:
@@ -393,8 +496,27 @@ class SettingsUI:
                 if sfx is not None:
                     sfx.play("click")
                 return None
+            if kind == "quality" and item["rect"].collidepoint(pos):
+                cur = draft.get("graphics_quality", "high")
+                idx = GRAPHICS_QUALITIES.index(cur) if cur in GRAPHICS_QUALITIES else 2
+                nxt = GRAPHICS_QUALITIES[(idx + 1) % len(GRAPHICS_QUALITIES)]
+                draft["graphics_quality"] = nxt
+                if nxt in ("high", "ultra"):
+                    draft["particles_enabled"] = True
+                    draft["animations_enabled"] = True
+                if sfx is not None:
+                    sfx.play("click")
+                return None
             if kind == "filter" and item["rect"].collidepoint(pos):
                 draft["smooth_scale"] = not bool(draft.get("smooth_scale", False))
+                if sfx is not None:
+                    sfx.play("click")
+                return None
+            if kind == "opacity" and item["rect"].collidepoint(pos):
+                steps = (100, 80, 60, 40, 20)
+                cur = int(draft.get("effects_opacity", 100))
+                idx = steps.index(cur) if cur in steps else 0
+                draft["effects_opacity"] = steps[(idx + 1) % len(steps)]
                 if sfx is not None:
                     sfx.play("click")
                 return None
@@ -418,3 +540,22 @@ class SettingsUI:
                         sfx.play("click")
                     return None
         return None
+
+    def handle_key(self, evento, draft):
+        """Processa digitação no campo NICKNAME quando ativo em Configurações."""
+        if not self.editing_nick:
+            return False
+        if evento.key == pygame.K_RETURN:
+            self.editing_nick = False
+            return True
+        if evento.key == pygame.K_ESCAPE:
+            self.editing_nick = False
+            return True
+        if evento.key == pygame.K_BACKSPACE:
+            draft["player_name"] = str(draft.get("player_name", ""))[:-1]
+            return True
+        ch = evento.unicode
+        if ch and ch.isprintable() and len(str(draft.get("player_name", ""))) < 16:
+            draft["player_name"] = str(draft.get("player_name", "")) + ch
+            return True
+        return True

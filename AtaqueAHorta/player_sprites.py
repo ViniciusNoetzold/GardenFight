@@ -14,10 +14,11 @@ PLAYER_SKINS = [
         "colors": {},
         "projectile": {
             "kind": "seed",
-            "name": "Semente Clássica",
-            "effect": "Tiro equilibrado padrão da horta.",
+            "name": "Semente Viva",
+            "attack_style": "standard",
+            "effect": "Tiro equilibrado rápido e confiável da horta.",
             "damage_mult": 1.0,
-            "speed_mult": 1.0,
+            "speed_mult": 1.02,
             "pierce_bonus": 0,
             "bounce_bonus": 0,
             "homing_bonus": 0.0,
@@ -29,6 +30,13 @@ PLAYER_SKINS = [
             "spin_speed": 0.0,
             "colors": [(164, 246, 112), (244, 250, 232)],
         },
+        "ultimate": {
+            "id": "heal_aura",
+            "name": "Bênção da Horta",
+            "desc": "Cura +2 Corações com onda verde em área, limpa tiros e empurra pragas!",
+            "color": (118, 246, 128),
+        },
+        "synergy": {"name": "Raiz Firme", "desc": "Curas concedem +15% de carga no Ultimate!"},
     },
     {
         "id": "straw_farmer",
@@ -48,22 +56,31 @@ PLAYER_SKINS = [
             "spark": (255, 226, 98),
         },
         "projectile": {
-            "kind": "corn",
-            "name": "Espiga de Milho",
-            "effect": "+15% Dano e empurra inimigos para trás.",
-            "damage_mult": 1.15,
-            "speed_mult": 0.96,
-            "pierce_bonus": 0,
+            "kind": "rake",
+            "name": "Ancinho Bumerangue",
+            "attack_style": "boomerang",
+            "effect": "Atira ancinhos giratórios que vão e voltam perfurando pragas!",
+            "damage_mult": 1.18,
+            "speed_mult": 0.92,
+            "pierce_bonus": 2,
             "bounce_bonus": 0,
             "homing_bonus": 0.0,
-            "crit_bonus": 0.0,
+            "crit_bonus": 0.04,
             "splash_radius": 0,
             "slow_duration": 0.0,
-            "knockback": 22.0,
+            "knockback": 24.0,
             "spoils_mult": 1.0,
-            "spin_speed": 0.0,
-            "colors": [(252, 214, 74), (118, 214, 78)],
+            "spin_speed": 640.0,
+            "boomerang": True,
+            "colors": [(232, 186, 98), (196, 208, 224)],
         },
+        "ultimate": {
+            "id": "rake_storm",
+            "name": "Tempestade de Ancinhos",
+            "desc": "Lança 12 ancinhos bumerangue gigantes e puxa todo XP da arena!",
+            "color": (244, 200, 74),
+        },
+        "synergy": {"name": "Colheita Farta", "desc": "Cristais de XP carregam +20% mais Ultimate!"},
     },
     {
         "id": "explorer",
@@ -83,22 +100,32 @@ PLAYER_SKINS = [
             "spark": (152, 246, 118),
         },
         "projectile": {
-            "kind": "leaf_blade",
-            "name": "Lâmina Folha",
-            "effect": "+20% Velocidade e +1 Perfuração natural!",
-            "damage_mult": 1.05,
-            "speed_mult": 1.20,
-            "pierce_bonus": 1,
+            "kind": "knife",
+            "name": "Facas de Arremesso",
+            "attack_style": "knives",
+            "effect": "Arremessa 2 facas rápidas em leque curto com +14% Crítico!",
+            "damage_mult": 0.78,
+            "speed_mult": 1.26,
+            "fire_rate_mult": 1.12,
+            "extra_shots": 1,
+            "pierce_bonus": 0,
             "bounce_bonus": 0,
             "homing_bonus": 0.0,
-            "crit_bonus": 0.0,
+            "crit_bonus": 0.14,
             "splash_radius": 0,
             "slow_duration": 0.0,
             "knockback": 0.0,
             "spoils_mult": 1.0,
-            "spin_speed": 540.0,
-            "colors": [(118, 232, 96), (222, 255, 192)],
+            "spin_speed": 720.0,
+            "colors": [(220, 236, 248), (118, 232, 96)],
         },
+        "ultimate": {
+            "id": "dagger_barrage",
+            "name": "Chuva de Adagas",
+            "desc": "Dispara 18 facas teleguiadas perfurantes que caçam toda a horda!",
+            "color": (152, 246, 118),
+        },
+        "synergy": {"name": "Olho de Caçador", "desc": "Críticos ativam +1.5s de Turbo de Velocidade!"},
     },
     {
         "id": "winter_parka",
@@ -119,21 +146,29 @@ PLAYER_SKINS = [
         },
         "projectile": {
             "kind": "ice_shard",
-            "name": "Cristal de Gelo",
-            "effect": "Congela e reduz velocidade dos inimigos em 35%.",
-            "damage_mult": 1.08,
-            "speed_mult": 1.08,
-            "pierce_bonus": 0,
+            "name": "Lança de Gelo",
+            "attack_style": "pierce_lance",
+            "effect": "Tiro que VARA até 3 inimigos e congela reduzindo velocidade!",
+            "damage_mult": 1.12,
+            "speed_mult": 1.18,
+            "pierce_bonus": 2,
             "bounce_bonus": 0,
             "homing_bonus": 0.0,
             "crit_bonus": 0.0,
             "splash_radius": 0,
-            "slow_duration": 2.2,
+            "slow_duration": 2.8,
             "knockback": 0.0,
             "spoils_mult": 1.0,
             "spin_speed": 0.0,
             "colors": [(112, 226, 255), (234, 252, 255)],
         },
+        "ultimate": {
+            "id": "blizzard",
+            "name": "Nevasca Absoluta",
+            "desc": "Congela inimigos por 3.5s e invoca uma chuva de estacas de gelo!",
+            "color": (122, 236, 255),
+        },
+        "synergy": {"name": "Frio Cortante", "desc": "+25% de dano extra contra inimigos congelados!"},
     },
     {
         "id": "detective",
@@ -154,14 +189,15 @@ PLAYER_SKINS = [
         },
         "projectile": {
             "kind": "magnifier",
-            "name": "Lupa Investigadora",
-            "effect": "Curva suavemente perseguindo o alvo mais próximo!",
+            "name": "Lupa Teleguiada",
+            "attack_style": "homing",
+            "effect": "Disparos teleguiados que fazem curva e perseguem inimigos!",
             "damage_mult": 1.08,
-            "speed_mult": 1.02,
+            "speed_mult": 1.05,
             "pierce_bonus": 0,
             "bounce_bonus": 0,
-            "homing_bonus": 3.8,
-            "crit_bonus": 0.05,
+            "homing_bonus": 6.4,
+            "crit_bonus": 0.08,
             "splash_radius": 0,
             "slow_duration": 0.0,
             "knockback": 0.0,
@@ -169,6 +205,13 @@ PLAYER_SKINS = [
             "spin_speed": 0.0,
             "colors": [(244, 198, 96), (146, 234, 255)],
         },
+        "ultimate": {
+            "id": "case_closed",
+            "name": "Caso Encerrado",
+            "desc": "Marca até 10 alvos e dispara raios críticos certeiros (3x dano)!",
+            "color": (255, 224, 124),
+        },
+        "synergy": {"name": "Pista Certeira", "desc": "A cada 5 tiros, +35% chance de Crítico!"},
     },
     {
         "id": "cowboy",
@@ -188,22 +231,32 @@ PLAYER_SKINS = [
             "spark": (255, 198, 72),
         },
         "projectile": {
-            "kind": "sheriff_star",
-            "name": "Estrela de Xerife",
-            "effect": "+1 Ricochete nas paredes e +10% chance de Crítico!",
-            "damage_mult": 1.12,
-            "speed_mult": 1.12,
+            "kind": "pistol_bullet",
+            "name": "Duas Pistolas",
+            "attack_style": "dual_pistols",
+            "effect": "Atira 2 balas paralelas ultra-rápidas com ricochete e +10% Crítico!",
+            "damage_mult": 0.74,
+            "speed_mult": 1.32,
+            "fire_rate_mult": 1.18,
+            "dual_guns": True,
             "pierce_bonus": 0,
             "bounce_bonus": 1,
             "homing_bonus": 0.0,
             "crit_bonus": 0.10,
             "splash_radius": 0,
             "slow_duration": 0.0,
-            "knockback": 0.0,
+            "knockback": 4.0,
             "spoils_mult": 1.0,
-            "spin_speed": 620.0,
-            "colors": [(255, 214, 72), (255, 146, 56)],
+            "spin_speed": 0.0,
+            "colors": [(255, 224, 84), (255, 146, 56)],
         },
+        "ultimate": {
+            "id": "high_noon",
+            "name": "Meio-Dia em Ponto",
+            "desc": "Rajada furiosa de 16 balas douradas com +3 ricochetes pela arena!",
+            "color": (255, 198, 72),
+        },
+        "synergy": {"name": "Ricochete Mortal", "desc": "Críticos disparam 1 bala ricocheteadora extra!"},
     },
     {
         "id": "wizard",
@@ -224,21 +277,29 @@ PLAYER_SKINS = [
         },
         "projectile": {
             "kind": "arcane_orb",
-            "name": "Orbe Arcano",
-            "effect": "Explode em energia mágica atingindo inimigos próximos!",
-            "damage_mult": 1.15,
-            "speed_mult": 0.98,
+            "name": "Orbes Arcanos",
+            "attack_style": "arcane_orb",
+            "effect": "Lança orbes mágicos que explodem em energia arcana em área!",
+            "damage_mult": 1.16,
+            "speed_mult": 0.96,
             "pierce_bonus": 0,
             "bounce_bonus": 0,
-            "homing_bonus": 0.0,
+            "homing_bonus": 1.4,
             "crit_bonus": 0.0,
-            "splash_radius": 52,
+            "splash_radius": 62,
             "slow_duration": 0.0,
             "knockback": 0.0,
             "spoils_mult": 1.0,
             "spin_speed": 360.0,
             "colors": [(186, 118, 255), (126, 250, 178)],
         },
+        "ultimate": {
+            "id": "arcane_vortex",
+            "name": "Singularidade Arcana",
+            "desc": "Abre um vórtice gigante que puxa pragas e explode em cadeia!",
+            "color": (196, 134, 255),
+        },
+        "synergy": {"name": "Eco Arcano", "desc": "Explosões recarregam seu Dash 25% mais rápido!"},
     },
     {
         "id": "royal_lord",
@@ -259,26 +320,202 @@ PLAYER_SKINS = [
         },
         "projectile": {
             "kind": "royal_crown",
-            "name": "Coroa Dourada",
-            "effect": "+25% Dano Real e +15% Espólios ao fim da partida!",
+            "name": "Coroa Perfurante",
+            "attack_style": "royal_blade",
+            "effect": "Vara inimigos com +25% Dano Real e +15% Espólios na run!",
             "damage_mult": 1.25,
-            "speed_mult": 1.08,
-            "pierce_bonus": 0,
+            "speed_mult": 1.10,
+            "pierce_bonus": 1,
             "bounce_bonus": 0,
             "homing_bonus": 0.0,
             "crit_bonus": 0.08,
             "splash_radius": 0,
             "slow_duration": 0.0,
-            "knockback": 10.0,
+            "knockback": 12.0,
             "spoils_mult": 1.15,
-            "spin_speed": 0.0,
+            "spin_speed": 260.0,
             "colors": [(255, 214, 72), (236, 56, 86)],
         },
+        "ultimate": {
+            "id": "royal_decree",
+            "name": "Decreto Real",
+            "desc": "8 pilares de luz dourada caem do céu + 3s de invulnerabilidade!",
+            "color": (255, 218, 78),
+        },
+        "synergy": {"name": "Tributo Real", "desc": "+20% Pontos e +15% Espólios em abates!"},
+    },
+    {
+        "id": "scarecrow_legend",
+        "name": "Espantalho Lendário",
+        "tag": "TROFÉU • ONDA 45",
+        "desc": "Skin Secreta! Chapéu remendado de espantalho e manto de palha incendiária.",
+        "accent": (248, 178, 54),
+        "hat": "scarecrow",
+        "coat": "scarecrow_cloak",
+        "colors": {
+            "shirt": (168, 114, 48),
+            "shirt_d": (118, 74, 28),
+            "pants": (92, 62, 42),
+            "pants_d": (58, 38, 24),
+            "boot": (78, 46, 24),
+            "boot_d": (48, 28, 14),
+            "spark": (255, 198, 72),
+        },
+        "projectile": {
+            "kind": "crow",
+            "name": "Bando de Corvos",
+            "attack_style": "crows",
+            "effect": "Corvos sombrios teleguiados que atravessam e explodem em brasas!",
+            "damage_mult": 1.18,
+            "speed_mult": 1.08,
+            "pierce_bonus": 1,
+            "bounce_bonus": 0,
+            "homing_bonus": 4.2,
+            "crit_bonus": 0.06,
+            "splash_radius": 42,
+            "slow_duration": 0.0,
+            "knockback": 8.0,
+            "spoils_mult": 1.10,
+            "spin_speed": 0.0,
+            "colors": [(255, 196, 62), (248, 92, 42)],
+        },
+        "ultimate": {
+            "id": "harvest_curse",
+            "name": "Maldição da Colheita",
+            "desc": "Revoada de 14 corvos flamejantes drena +1 HP e retarda a horda!",
+            "color": (255, 168, 54),
+        },
+        "synergy": {"name": "Terror do Campo", "desc": "+20% de dano contra pragas próximas!"},
+    },
+    {
+        "id": "pumpkin_knight",
+        "name": "Cavaleiro Abóbora",
+        "tag": "TROFÉU • CHEFE S/ DANO",
+        "desc": "Skin Secreta! Elmo de abóbora sombria com armadura espectral da colheita.",
+        "accent": (255, 128, 34),
+        "hat": "pumpkin",
+        "coat": "pumpkin_armor",
+        "colors": {
+            "shirt": (72, 44, 92),
+            "shirt_d": (46, 26, 62),
+            "pants": (42, 34, 52),
+            "pants_d": (26, 20, 34),
+            "boot": (58, 38, 28),
+            "boot_d": (36, 22, 16),
+            "spark": (255, 142, 48),
+        },
+        "projectile": {
+            "kind": "pumpkin_blade",
+            "name": "Abóbora Explosiva",
+            "attack_style": "pumpkin_bomb",
+            "effect": "Quica, vara inimigos e detona em explosões flamejantes!",
+            "damage_mult": 1.16,
+            "speed_mult": 1.06,
+            "pierce_bonus": 1,
+            "bounce_bonus": 1,
+            "homing_bonus": 0.0,
+            "crit_bonus": 0.06,
+            "splash_radius": 48,
+            "slow_duration": 0.0,
+            "knockback": 14.0,
+            "spoils_mult": 1.0,
+            "spin_speed": 600.0,
+            "colors": [(255, 134, 34), (116, 232, 88)],
+        },
+        "ultimate": {
+            "id": "pumpkin_meteor",
+            "name": "Meteoro de Halloween",
+            "desc": "Chuva de 10 abóboras meteóricas gigantes explodindo toda a tela!",
+            "color": (255, 128, 34),
+        },
+        "synergy": {"name": "Brasa Espectral", "desc": "Dash libera onda de fogo que queima pragas!"},
+    },
+    {
+        "id": "cyber_gardener",
+        "name": "Jardineiro Cyber",
+        "tag": "TROFÉU • 8.000 PRAGAS",
+        "desc": "Skin Secreta! Visor holográfico ciano e traje futurista da horta estelar.",
+        "accent": (72, 236, 255),
+        "hat": "cyber_visor",
+        "coat": "cyber_suit",
+        "colors": {
+            "shirt": (34, 72, 98),
+            "shirt_d": (20, 46, 66),
+            "pants": (28, 38, 56),
+            "pants_d": (18, 24, 38),
+            "boot": (42, 92, 118),
+            "boot_d": (24, 56, 76),
+            "spark": (96, 246, 255),
+        },
+        "projectile": {
+            "kind": "plasma_bolt",
+            "name": "Feixe Plasma",
+            "attack_style": "plasma_beam",
+            "effect": "Raios neon ultra-rápidos que varam 2 alvos com +10% Crítico!",
+            "damage_mult": 1.14,
+            "speed_mult": 1.35,
+            "pierce_bonus": 2,
+            "bounce_bonus": 0,
+            "homing_bonus": 0.0,
+            "crit_bonus": 0.10,
+            "splash_radius": 0,
+            "slow_duration": 0.0,
+            "knockback": 0.0,
+            "spoils_mult": 1.0,
+            "spin_speed": 0.0,
+            "colors": [(78, 238, 255), (224, 255, 255)],
+        },
+        "ultimate": {
+            "id": "orbital_overload",
+            "name": "Sobrecarga Orbital",
+            "desc": "14 raios orbitais de plasma fritam toda a arena e apagam tiros!",
+            "color": (72, 236, 255),
+        },
+        "synergy": {"name": "Overclock Neon", "desc": "Combo x3+ aumenta cadência de tiro em +15%!"},
+    },
+    {
+        "id": "debug_stickman",
+        "name": "ENTITY_0x00",
+        "tag": "EASTER EGG • 100%",
+        "easter_egg": True,
+        "desc": "Personagem secreto de debug! Palito com hitboxes expostas, TP glitch e poder absoluto.",
+        "accent": (72, 255, 118),
+        "hat": None,
+        "coat": None,
+        "colors": {},
+        "projectile": {
+            "kind": "binary_bit",
+            "name": "Código Binário 0/1",
+            "attack_style": "binary",
+            "effect": "+45% Dano, +42% Vel., +28% Cadência, +2 Perfuração e +15% Crítico!",
+            "damage_mult": 1.45,
+            "speed_mult": 1.42,
+            "fire_rate_mult": 1.28,
+            "pierce_bonus": 2,
+            "bounce_bonus": 0,
+            "homing_bonus": 0.0,
+            "crit_bonus": 0.15,
+            "splash_radius": 0,
+            "slow_duration": 0.0,
+            "knockback": 8.0,
+            "spoils_mult": 1.0,
+            "spin_speed": 0.0,
+            "colors": [(72, 255, 118), (0, 238, 255)],
+        },
+        "ultimate": {
+            "id": "system_wipe",
+            "name": "SYSTEM.KILL_ALL()",
+            "desc": "Explosão de glitch total: limpa a tela e ELIMINA TUDO, inclusive Chefes!",
+            "color": (72, 255, 118),
+        },
+        "synergy": {"name": "DEV_MODE", "desc": "Vê todas as hitboxes, +22% Vel. e Dash vira Teleporte Glitch!"},
     },
 ]
 
 SKIN_BY_ID = {skin["id"]: skin for skin in PLAYER_SKINS}
 VALID_SKIN_IDS = tuple(skin["id"] for skin in PLAYER_SKINS)
+STANDARD_SKINS = tuple(skin for skin in PLAYER_SKINS if not skin.get("easter_egg", False))
+STANDARD_SKIN_IDS = tuple(skin["id"] for skin in STANDARD_SKINS)
 
 
 def get_skin_info(skin_id):
@@ -507,6 +744,27 @@ def _draw_back_cloak(surf, pal, coat_type, tx, ty, pose="idle"):
         _rect_px(surf, o, sx - 1, ty, 4 + wind, 7)
         _rect_px(surf, cp, sx, ty + 1, 3 + wind, 5)
         _rect_px(surf, gold, sx, ty + 5, 3 + wind, 1)
+    elif coat_type == "scarecrow_cloak":
+        cp = (164, 108, 44)
+        st = (232, 192, 82)
+        sx = tx - 3 - wind
+        _rect_px(surf, o, sx - 1, ty, 5 + wind, 8)
+        _rect_px(surf, cp, sx, ty + 1, 4 + wind, 6)
+        _rect_px(surf, st, sx, ty + 6, 4 + wind, 1)
+    elif coat_type == "pumpkin_armor":
+        cp = (54, 30, 74)
+        orng = (248, 128, 34)
+        sx = tx - 3 - wind
+        _rect_px(surf, o, sx - 1, ty, 5 + wind, 8)
+        _rect_px(surf, cp, sx, ty + 1, 4 + wind, 6)
+        _rect_px(surf, orng, sx, ty + 6, 4 + wind, 1)
+    elif coat_type == "cyber_suit":
+        cp = (28, 58, 82)
+        cy = (78, 236, 255)
+        sx = tx - 2 - wind
+        _rect_px(surf, o, sx - 1, ty, 4 + wind, 7)
+        _rect_px(surf, cp, sx, ty + 1, 3 + wind, 5)
+        _rect_px(surf, cy, sx, ty + 5, 3 + wind, 1)
 
 
 def _draw_coat_overlay(surf, pal, coat_type, tx, ty, pose="idle"):
@@ -686,6 +944,40 @@ def _draw_coat_overlay(surf, pal, coat_type, tx, ty, pose="idle"):
         _rect_px(surf, coat, tx + 4, ty + 6, 3, 2)
         _rect_px(surf, gold, tx - wind, ty + 7, 2, 1)
         _rect_px(surf, gold, tx + 5, ty + 7, 2, 1)
+
+    elif coat_type == "scarecrow_cloak":
+        straw = (242, 202, 86)
+        straw_d = (194, 148, 46)
+        cl = (156, 98, 42)
+        pat = (118, 178, 66)
+        _rect_px(surf, o, tx, ty - 1, 7, 2)
+        _rect_px(surf, straw, tx + 1, ty - 1, 5, 1)
+        _rect_px(surf, cl, tx + 1, ty + 1, 5, 4)
+        _rect_px(surf, pat, tx + 4, ty + 2, 2, 2)
+        _rect_px(surf, straw_d, tx, ty + 5, 7, 1)
+        _rect_px(surf, straw, tx - wind, ty + 6, 7 + wind, 2)
+
+    elif coat_type == "pumpkin_armor":
+        arm = (78, 52, 102)
+        arm_d = (48, 30, 68)
+        orng = (255, 134, 34)
+        _rect_px(surf, o, tx - 1, ty - 1, 3, 3)
+        _rect_px(surf, orng, tx, ty, 2, 1)
+        _rect_px(surf, o, tx + 5, ty - 1, 3, 3)
+        _rect_px(surf, orng, tx + 5, ty, 2, 1)
+        _rect_px(surf, arm, tx + 1, ty + 1, 5, 4)
+        _rect_px(surf, orng, tx + 3, ty + 2, 2, 2)
+        _rect_px(surf, arm_d, tx, ty + 5, 7, 2)
+
+    elif coat_type == "cyber_suit":
+        suit = (34, 72, 98)
+        suit_d = (20, 46, 66)
+        neon = (78, 238, 255)
+        _rect_px(surf, neon, tx + 1, ty, 5, 1)
+        _rect_px(surf, suit, tx + 1, ty + 1, 5, 4)
+        _rect_px(surf, neon, tx + 3, ty + 2, 2, 2)
+        _rect_px(surf, suit_d, tx, ty + 5, 7, 1)
+        _rect_px(surf, neon, tx + 1, ty + 6, 5, 1)
 
 
 # --- Overlays de Chapéus na Cabeça ---
@@ -879,6 +1171,158 @@ def _draw_hat_overlay(surf, pal, hat_type, hx, hy, pose="idle"):
         _rect_px(surf, th_m, hx + 1, hy + 3, 13, 1)
         _rect_px(surf, th_d, hx + 1, hy + 3, 3, 1)
 
+    elif hat_type == "scarecrow":
+        sc_l = (204, 138, 66)
+        sc_m = (158, 98, 42)
+        sc_d = (112, 66, 26)
+        straw = (248, 212, 86)
+        patch = (106, 174, 64)
+        _rect_px(surf, o, hx + 5, hy - 6, 5, 3)
+        _rect_px(surf, sc_m, hx + 6, hy - 5, 3, 2)
+        _rect_px(surf, o, hx + 3, hy - 4, 9, 6)
+        _rect_px(surf, sc_l, hx + 4, hy - 3, 7, 3)
+        _rect_px(surf, patch, hx + 8, hy - 2, 2, 2)
+        _rect_px(surf, straw, hx + 3, hy + 1, 9, 1)
+        _rect_px(surf, o, hx - 2, hy + 2, 19, 3)
+        _rect_px(surf, sc_d, hx - 1, hy + 2, 17, 2)
+        _rect_px(surf, straw, hx - 1, hy + 3, 3, 1)
+        _rect_px(surf, straw, hx + 13, hy + 3, 3, 1)
+
+    elif hat_type == "pumpkin":
+        pk_l = (255, 156, 48)
+        pk_m = (232, 108, 24)
+        pk_d = (168, 66, 14)
+        stem = (68, 168, 54)
+        glow = (255, 224, 92)
+        _rect_px(surf, o, hx + 6, hy - 6, 3, 3)
+        _rect_px(surf, stem, hx + 7, hy - 5, 2, 2)
+        _rect_px(surf, o, hx + 1, hy - 3, 13, 6)
+        _rect_px(surf, pk_m, hx + 2, hy - 2, 11, 4)
+        _rect_px(surf, pk_l, hx + 5, hy - 2, 5, 3)
+        _rect_px(surf, pk_d, hx + 2, hy - 1, 2, 3)
+        _rect_px(surf, pk_d, hx + 11, hy - 1, 2, 3)
+        _rect_px(surf, glow, hx + 6, hy + 1, 1, 1)
+        _rect_px(surf, glow, hx + 9, hy + 1, 1, 1)
+
+    elif hat_type == "cyber_visor":
+        hm_m = (48, 72, 98)
+        hm_d = (28, 44, 66)
+        neon = (78, 238, 255)
+        neon_h = (224, 255, 255)
+        _rect_px(surf, o, hx + 2, hy - 3, 11, 5)
+        _rect_px(surf, hm_m, hx + 3, hy - 2, 9, 3)
+        _rect_px(surf, hm_d, hx + 3, hy - 2, 2, 3)
+        _rect_px(surf, neon, hx + 6, hy - 3, 3, 1)
+        _rect_px(surf, o, hx + 4, hy + 1, 10, 3)
+        _rect_px(surf, neon, hx + 5, hy + 2, 8, 1)
+        _rect_px(surf, neon_h, hx + 9, hy + 2, 3, 1)
+
+
+def _draw_stickman_frame(scale, pose="idle", frame_i=0):
+    """Desenha um personagem palito pixel-art dentro de sua própria caixa de HITBOX verde neon."""
+    w, h = 21 * scale, 31 * scale
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    cx = w // 2
+    lw = max(2, scale)
+    white = (242, 255, 246)
+    neon = (72, 255, 118)
+    cyan = (72, 242, 255)
+    mag = (255, 72, 186)
+
+    # Caixa de HITBOX wireframe em volta do palito + cantoneiras ciano
+    hb = pygame.Rect(scale * 2, scale * 2, w - scale * 4, h - scale * 3)
+    pygame.draw.rect(s, (72, 255, 118, 28), hb)
+    pygame.draw.rect(s, neon, hb, max(1, scale // 2))
+    cs = scale * 3
+    for (bx, by, dx, dy) in (
+        (hb.left, hb.top, 1, 1),
+        (hb.right - 1, hb.top, -1, 1),
+        (hb.left, hb.bottom - 1, 1, -1),
+        (hb.right - 1, hb.bottom - 1, -1, -1),
+    ):
+        pygame.draw.line(s, cyan, (bx, by), (bx + dx * cs, by), max(1, scale // 2))
+        pygame.draw.line(s, cyan, (bx, by), (bx, by + dy * cs), max(1, scale // 2))
+
+    # Posições do esqueleto do palito conforme a pose
+    bob = -scale if (pose == "idle" and frame_i == 1) else 0
+    if pose == "jump":
+        bob = -scale * 2
+    elif pose == "hurt":
+        bob = scale
+    head_y = scale * 8 + bob
+    neck_y = head_y + scale * 4
+    hip_y = scale * 19 + bob
+    foot_y = h - scale * 3
+
+    # Cabeça redonda vazada de palito (com olhos glitch)
+    pygame.draw.circle(s, white, (cx, head_y), scale * 3, lw)
+    if pose == "hurt":
+        pygame.draw.rect(s, mag, (cx - scale, head_y - scale, scale * 2, scale * 2))
+    elif not (pose == "idle" and frame_i == 2):
+        pygame.draw.rect(s, neon, (cx + scale // 2, head_y - scale // 2, max(2, scale), max(2, scale)))
+
+    # Tronco
+    lean = scale * 2 if pose == "dash" else (-scale if pose == "hurt" else 0)
+    pygame.draw.line(s, white, (cx + lean, neck_y), (cx, hip_y), lw)
+
+    # Pernas
+    if pose == "walk":
+        strides = ((-4, 4), (0, 0), (4, -4), (0, 0))[frame_i % 4]
+        pygame.draw.line(s, white, (cx, hip_y), (cx + strides[0] * scale, foot_y), lw)
+        pygame.draw.line(s, white, (cx, hip_y), (cx + strides[1] * scale, foot_y), lw)
+    elif pose in ("jump", "fall"):
+        pygame.draw.line(s, white, (cx, hip_y), (cx - scale * 3, hip_y + scale * 5), lw)
+        pygame.draw.line(s, white, (cx, hip_y), (cx + scale * 4, hip_y + scale * 4), lw)
+    else:
+        pygame.draw.line(s, white, (cx, hip_y), (cx - scale * 3, foot_y), lw)
+        pygame.draw.line(s, white, (cx, hip_y), (cx + scale * 3, foot_y), lw)
+
+    # Braços
+    sh_y = neck_y + scale * 2
+    if pose == "celebrate":
+        arm_dy = -scale * 5 if frame_i % 2 == 0 else -scale * 3
+        pygame.draw.line(s, white, (cx, sh_y), (cx - scale * 5, sh_y + arm_dy), lw)
+        pygame.draw.line(s, white, (cx, sh_y), (cx + scale * 5, sh_y + arm_dy), lw)
+    elif pose in ("shoot_idle", "shoot_walk"):
+        pygame.draw.line(s, white, (cx, sh_y), (cx + scale * 5, sh_y), lw)
+        pygame.draw.line(s, white, (cx, sh_y), (cx - scale * 3, sh_y + scale * 3), lw)
+    else:
+        pygame.draw.line(s, white, (cx + lean, sh_y), (cx - scale * 4, sh_y + scale * 4), lw)
+        pygame.draw.line(s, white, (cx + lean, sh_y), (cx + scale * 4, sh_y + scale * 4), lw)
+
+    return s
+
+
+def _build_debug_stickman_animations(scale):
+    idle = [_draw_stickman_frame(scale, "idle", i) for i in range(3)]
+    walk = [_draw_stickman_frame(scale, "walk", i) for i in range(4)]
+    jump = _draw_stickman_frame(scale, "jump", 0)
+    fall = _draw_stickman_frame(scale, "fall", 0)
+    shoot_idle = _draw_stickman_frame(scale, "shoot_idle", 0)
+    shoot_walk = [_draw_stickman_frame(scale, "shoot_walk", i) for i in range(2)]
+    dash = _draw_stickman_frame(scale, "dash", 0)
+    hurt = _draw_stickman_frame(scale, "hurt", 0)
+    celebrate = [_draw_stickman_frame(scale, "celebrate", i) for i in range(2)]
+
+    def _flip_pack(pack):
+        out = {}
+        for k, v in pack.items():
+            out[k] = [pygame.transform.flip(f, True, False) for f in v] if isinstance(v, list) else pygame.transform.flip(v, True, False)
+        return out
+
+    right = {
+        "idle": idle,
+        "walk": walk,
+        "jump": jump,
+        "fall": fall,
+        "shoot_idle": shoot_idle,
+        "shoot_walk": shoot_walk,
+        "dash": dash,
+        "hurt": hurt,
+        "celebrate": celebrate,
+    }
+    return {"right": right, "left": _flip_pack(right)}
+
 
 def load_player_animations(raw_player_surf, scale=4, skin_id="classic"):
     """
@@ -886,6 +1330,8 @@ def load_player_animations(raw_player_surf, scale=4, skin_id="classic"):
     cair, atirar, dash, dano e vitória) fiel à sprite nativa original,
     com suporte completo a skins (casacos, capas e chapéus).
     """
+    if skin_id == "debug_stickman":
+        return _build_debug_stickman_animations(scale)
     skin = get_skin_info(skin_id)
     coat_type = skin.get("coat")
     hat_type = skin.get("hat")
@@ -1238,6 +1684,143 @@ def make_skin_projectile_sprites(skin_id):
             "D": (204, 146, 28),
             "R": (232, 44, 76),
         }
+    elif kind == "straw_flame":
+        grid = [
+            "..OYYO..",
+            ".OYFFYO.",
+            "OYFWWFYO",
+            "OFRWWFRO",
+            ".ORRFFO.",
+            "..OYYO..",
+            "...OO...",
+        ]
+        pal = {
+            "O": outline,
+            "Y": (255, 214, 74),
+            "F": (255, 128, 34),
+            "R": (228, 52, 38),
+            "W": (255, 248, 210),
+        }
+    elif kind == "pumpkin_blade":
+        grid = [
+            ".OO..OO.",
+            "OGGOFFFO",
+            "OFFFFFFO",
+            ".OFWWFO.",
+            "OFFFFFFO",
+            "OFFOGGGO",
+            ".OO..OO.",
+        ]
+        pal = {
+            "O": outline,
+            "F": (255, 134, 34),
+            "G": (108, 228, 82),
+            "W": (255, 242, 198),
+        }
+    elif kind == "rake":
+        # Ancinho de ferro com cabo de madeira (estilo bumerangue giratório)
+        grid = [
+            "O.O.O.O.",
+            "OMMMMMMO",
+            ".OOOOOO.",
+            "...OWO..",
+            "...OWO..",
+            "...OWO..",
+            "...ODO..",
+            "...OO...",
+        ]
+        pal = {
+            "O": outline,
+            "M": (196, 210, 224),
+            "W": (194, 134, 66),
+            "D": (132, 82, 36),
+        }
+    elif kind == "knife":
+        # Faca de arremesso afiada com lâmina brilhante
+        grid = [
+            "...OO...",
+            "..OWMO..",
+            "..OWMO..",
+            ".OWMMO..",
+            ".OYYYO..",
+            "..ODO...",
+            "..ODO...",
+            "...O....",
+        ]
+        pal = {
+            "O": outline,
+            "W": (244, 252, 255),
+            "M": (166, 192, 210),
+            "Y": (244, 196, 72),
+            "D": (118, 72, 38),
+        }
+    elif kind == "pistol_bullet":
+        # Bala dourada de revólver com rastro brilhante
+        grid = [
+            "..OO..",
+            ".OWYO.",
+            "OYYYYO",
+            "OYDDYO",
+            ".OYYO.",
+            ".OFFO.",
+            "..OO..",
+        ]
+        pal = {
+            "O": outline,
+            "W": (255, 252, 214),
+            "Y": (255, 206, 62),
+            "D": (206, 134, 28),
+            "F": (255, 118, 42),
+        }
+    elif kind == "crow":
+        # Corvo sombrio com olhos brilhantes laranja
+        grid = [
+            "O......O",
+            "OPO..OPO",
+            ".OPPPPO.",
+            ".OPFYPO.",
+            "..OPPO..",
+            "..OYYO..",
+            "...OO...",
+        ]
+        pal = {
+            "O": outline,
+            "P": (56, 44, 78),
+            "F": (255, 134, 34),
+            "Y": (255, 218, 74),
+        }
+    elif kind == "binary_bit":
+        # Dígito binário neon verde brilhante ("1" / "0")
+        grid = [
+            "..OOO...",
+            ".OGGGO..",
+            "OGWOGGO.",
+            "OG.OGGO.",
+            "OG.OGGO.",
+            "OGGOGGO.",
+            ".OGGGO..",
+            "..OOO...",
+        ]
+        pal = {
+            "O": (12, 28, 18),
+            "G": (72, 255, 118),
+            "W": (220, 255, 232),
+        }
+    elif kind == "plasma_bolt":
+        grid = [
+            "...OO...",
+            "..OCCO..",
+            ".OCWWCO.",
+            "OCWWWWCO",
+            ".OCWWCO.",
+            "..OCCO..",
+            "...OO...",
+        ]
+        pal = {
+            "O": (22, 36, 56),
+            "C": (78, 238, 255),
+            "W": (232, 255, 255),
+        }
     else:
         # Semente Clássica
         grid = [
@@ -1273,3 +1856,137 @@ def make_skin_projectile_sprites(skin_id):
         "super": super_surf,
         "icon": _render_proj_grid(grid, pal, 3),
     }
+
+
+def make_skin_weapon_sprite(skin_id):
+    """Cria a sprite pixel-art da arma de cada personagem (apontada para a direita, pronta para girar 360°)."""
+    if skin_id == "debug_stickman":
+        # Arma inexistente: apenas a caixa de HITBOX wireframe da arma!
+        w, h = 44, 18
+        s = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.rect(s, (255, 72, 186, 48), (1, 1, w - 2, h - 2))
+        pygame.draw.rect(s, (255, 72, 186), (1, 1, w - 2, h - 2), 2)
+        pygame.draw.line(s, (72, 255, 118), (4, h // 2), (w - 4, h // 2), 1)
+        pygame.draw.line(s, (72, 242, 255), (w - 8, 3), (w - 2, h // 2), 2)
+        pygame.draw.line(s, (72, 242, 255), (w - 8, h - 4), (w - 2, h // 2), 2)
+        return {"right": s, "left": pygame.transform.flip(s, False, True), "dual": False}
+    outline = (24, 16, 14)
+    if skin_id == "cowboy":
+        # Revólver Dourado do Xerife (desenhado em par — Duas Pistolas!)
+        grid = [
+            "....OOOOOOOOO.",
+            "...OMMMMMMMYYO",
+            "..OYYMMMMMMOOO",
+            "..ODDOOO......",
+            ".ODDO.........",
+            ".OOO..........",
+        ]
+        pal = {"O": outline, "M": (204, 214, 224), "Y": (254, 212, 68), "D": (132, 74, 34)}
+    elif skin_id == "wizard":
+        # Cajado Arcano com orbe brilhante na ponta
+        grid = [
+            "..........OOOO",
+            ".........OPGGO",
+            "OOOOOOOOOOGWGO",
+            "ODDDDDDDDOPGGO",
+            "OOOOOOOO..OOOO",
+        ]
+        pal = {"O": outline, "D": (118, 66, 36), "P": (176, 98, 248), "G": (118, 248, 162), "W": (240, 255, 246)}
+    elif skin_id == "straw_farmer":
+        # Ancinho de ferro com cabo de madeira
+        grid = [
+            "...........OO.",
+            "..........OMMO",
+            "OOOOOOOOOOMMO.",
+            "OWWWWWWWWWMOO.",
+            "OOOOOOOOOOMMO.",
+            "..........OMMO",
+            "...........OO.",
+        ]
+        pal = {"O": outline, "W": (188, 128, 62), "M": (196, 210, 224)}
+    elif skin_id == "explorer":
+        # Faca de caça prateada
+        grid = [
+            ".....OOOOOO...",
+            "OOOOOWWWWWWO..",
+            "ODDDYMMMMMMMO.",
+            "OOOOOOMMMMMO..",
+            ".....OOOOOO...",
+        ]
+        pal = {"O": outline, "D": (112, 68, 34), "Y": (244, 198, 72), "W": (244, 252, 255), "M": (162, 188, 206)}
+    elif skin_id == "winter_parka":
+        # Cajado / Lança de Gelo
+        grid = [
+            "..........OOO.",
+            ".........OCWCO",
+            "OOOOOOOOOCWWCO",
+            "OBBBBBBBBOCWCO",
+            "OOOOOOOO..OOO.",
+        ]
+        pal = {"O": outline, "B": (68, 146, 196), "C": (112, 228, 255), "W": (242, 252, 255)}
+    elif skin_id == "detective":
+        # Revólver Investigador clássico
+        grid = [
+            "....OOOOOOOO..",
+            "...OMMMMMMMMO.",
+            "..ODDMMMMMMOO.",
+            "..ODDOO.......",
+            ".ODDO.........",
+            ".OOO..........",
+        ]
+        pal = {"O": outline, "M": (132, 142, 156), "D": (146, 94, 52)}
+    elif skin_id == "royal_lord":
+        # Espada Real Dourada com rubi
+        grid = [
+            "....OO........",
+            "OOOOYYOOOOOOOO",
+            "ORRYWWWWWWWWWO",
+            "OOOOYYOOOOOOO.",
+            "....OO........",
+        ]
+        pal = {"O": outline, "Y": (254, 212, 68), "R": (232, 48, 78), "W": (255, 250, 212)}
+    elif skin_id == "scarecrow_legend":
+        # Foice Sombria Flamejante
+        grid = [
+            "..........OOOO",
+            ".........OYYFO",
+            "OOOOOOOOOOFRO.",
+            "ODDDDDDDD.OO..",
+            "OOOOOOOO......",
+        ]
+        pal = {"O": outline, "D": (96, 62, 36), "Y": (255, 214, 72), "F": (255, 128, 34), "R": (224, 52, 38)}
+    elif skin_id == "pumpkin_knight":
+        # Canhão de Abóbora Flamejante
+        grid = [
+            "..OOOOOOOOOO..",
+            ".OFFFOOOFFFYO.",
+            "OFFFFFYYFFFFYO",
+            "OFFFFFYYFFFFYO",
+            ".OFFFOOOFFFYO.",
+            "..OOOOOOOOOO..",
+        ]
+        pal = {"O": outline, "F": (246, 122, 32), "Y": (255, 222, 78)}
+    elif skin_id == "cyber_gardener":
+        # Rifle de Plasma Neon Ciano
+        grid = [
+            "....OOOOOOOOOO",
+            "..OOBBCCCCCCWO",
+            "OOBBCCCCCCCCWO",
+            "OOBBBBBBBBOOOO",
+            "..OOBB........",
+        ]
+        pal = {"O": (20, 30, 46), "B": (52, 98, 134), "C": (78, 238, 255), "W": (236, 255, 255)}
+    else:
+        # Clássico: Lança-Sementes Verde da Horta
+        grid = [
+            "....OOOOOOOO..",
+            "..OOGGGGGGGYO.",
+            "OOWWGGGGGWWYO.",
+            "OOWWGGGGGGGO..",
+            "..OOWW........",
+        ]
+        pal = {"O": outline, "W": (162, 102, 48), "G": (78, 198, 72), "Y": (244, 214, 74)}
+
+    spr_r = _render_proj_grid(grid, pal, 3)
+    spr_l = pygame.transform.flip(spr_r, False, True)
+    return {"right": spr_r, "left": spr_l, "dual": (skin_id == "cowboy")}

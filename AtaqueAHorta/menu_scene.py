@@ -448,15 +448,19 @@ class AnimatedMenuScene:
                 "fullscreen",
                 "mode_campaign",
                 "mode_infinite",
+                "mode_daily",
                 "mode_arcade",
                 "voice",
                 "continue_save",
                 "play",
+                "run_prep",
+                "trophies",
                 "rank",
                 "help",
                 "settings",
                 "meta_shop",
                 "skins",
+                "encyclopedia",
                 "hero_skin",
                 "quit",
             )
@@ -471,45 +475,59 @@ class AnimatedMenuScene:
             self.skin_name = skin_name
 
     def get_rects(self, has_save=False):
-        panel = pygame.Rect(self.width // 2 - 284, 302, 568, 366)
-        fullscreen_btn = pygame.Rect(20, 70, 228, 36)
-        mw = 166
-        mgap = 10
-        mx0 = panel.left + 26
-        mode_campaign = pygame.Rect(mx0, panel.top + 38, mw, 36)
-        mode_infinite = pygame.Rect(mode_campaign.right + mgap, panel.top + 38, mw, 36)
-        mode_arcade = pygame.Rect(mode_infinite.right + mgap, panel.top + 38, mw, 36)
+        panel = pygame.Rect(self.width // 2 - 308, 320, 616, 346)
+        fullscreen_btn = pygame.Rect(30, 114, 226, 30)
+        pad_x = 24
+        inner_w = panel.width - pad_x * 2  # 568px
+        mgap = 8
+        mw = (inner_w - mgap * 3) // 4  # 136px
+        mx0 = panel.left + pad_x
+        mode_campaign = pygame.Rect(mx0, panel.top + 32, mw, 34)
+        mode_infinite = pygame.Rect(mode_campaign.right + mgap, panel.top + 32, mw, 34)
+        mode_daily = pygame.Rect(mode_infinite.right + mgap, panel.top + 32, mw, 34)
+        mode_arcade = pygame.Rect(mode_daily.right + mgap, panel.top + 32, mw, 34)
 
-        input_box = pygame.Rect(panel.left + 26, panel.top + 116, 372, 42)
-        voice_btn = pygame.Rect(input_box.right + 12, panel.top + 116, 132, 42)
+        input_box = pygame.Rect(0, 0, 0, 0)
+        voice_btn = pygame.Rect(0, 0, 0, 0)
         if has_save:
-            continue_btn = pygame.Rect(panel.left + 26, panel.top + 174, 294, 54)
-            play_btn = pygame.Rect(continue_btn.right + 10, panel.top + 174, 212, 54)
+            continue_btn = pygame.Rect(mx0, panel.top + 108, 332, 52)
+            play_btn = pygame.Rect(continue_btn.right + 10, panel.top + 108, inner_w - 342, 52)
         else:
             continue_btn = pygame.Rect(0, 0, 0, 0)
-            play_btn = pygame.Rect(panel.left + 26, panel.top + 174, 516, 54)
-        rank_btn = pygame.Rect(panel.left + 26, panel.top + 242, 165, 42)
-        help_btn = pygame.Rect(rank_btn.right + 10, panel.top + 242, 166, 42)
-        settings_btn = pygame.Rect(help_btn.right + 10, panel.top + 242, 165, 42)
-        meta_shop_btn = pygame.Rect(panel.left + 26, panel.top + 300, 182, 40)
-        skins_btn = pygame.Rect(meta_shop_btn.right + 10, panel.top + 300, 174, 40)
-        quit_btn = pygame.Rect(skins_btn.right + 10, panel.top + 300, 140, 40)
+            play_btn = pygame.Rect(mx0, panel.top + 108, inner_w, 52)
+
+        run_prep_btn = pygame.Rect(mx0, panel.top + 178, 356, 38)
+        trophies_btn = pygame.Rect(run_prep_btn.right + 10, panel.top + 178, inner_w - 366, 38)
+
+        row3_w = (inner_w - 20) // 3  # 182px
+        rank_btn = pygame.Rect(mx0, panel.top + 226, row3_w, 38)
+        help_btn = pygame.Rect(rank_btn.right + 10, panel.top + 226, row3_w, 38)
+        settings_btn = pygame.Rect(help_btn.right + 10, panel.top + 226, inner_w - row3_w * 2 - 20, 38)
+
+        meta_shop_btn = pygame.Rect(mx0, panel.top + 274, 152, 38)
+        skins_btn = pygame.Rect(meta_shop_btn.right + 10, panel.top + 274, 134, 38)
+        encyclopedia_btn = pygame.Rect(skins_btn.right + 10, panel.top + 274, 146, 38)
+        quit_btn = pygame.Rect(encyclopedia_btn.right + 10, panel.top + 274, inner_w - 152 - 134 - 146 - 30, 38)
         hero_skin_rect = pygame.Rect(74, self.ground_y - 166, 132, 170)
         return {
             "panel": panel,
             "fullscreen": fullscreen_btn,
             "mode_campaign": mode_campaign,
             "mode_infinite": mode_infinite,
+            "mode_daily": mode_daily,
             "mode_arcade": mode_arcade,
             "input": input_box,
             "voice": voice_btn,
             "continue_save": continue_btn,
             "play": play_btn,
+            "run_prep": run_prep_btn,
+            "trophies": trophies_btn,
             "rank": rank_btn,
             "help": help_btn,
             "settings": settings_btn,
             "meta_shop": meta_shop_btn,
             "skins": skins_btn,
+            "encyclopedia": encyclopedia_btn,
             "hero_skin": hero_skin_rect,
             "quit": quit_btn,
         }
@@ -706,37 +724,53 @@ class AnimatedMenuScene:
         animations_enabled=True,
     ):
         styles = {
-            "green": (COL_GREEN, COL_GREEN_LIGHT, COL_GREEN_DARK, COL_WHITE),
-            "gold": (COL_GOLD, (255, 232, 114), COL_GOLD_DARK, COL_OUTLINE),
-            "red": (COL_RED, COL_RED_LIGHT, COL_RED_DARK, COL_WHITE),
-            "wood": (COL_WOOD_MID, COL_WOOD_LIGHT, COL_WOOD_DARK, COL_CREAM),
-            "cyan": ((42, 166, 214), COL_CYAN, COL_CYAN_DARK, COL_WHITE),
+            "green": ((46, 164, 68), (82, 212, 102), (28, 112, 46), COL_WHITE),
+            "gold": ((236, 184, 48), (255, 224, 108), (168, 118, 20), (24, 16, 10)),
+            "red": ((198, 52, 52), (236, 88, 84), (132, 28, 32), COL_WHITE),
+            "wood": ((58, 48, 66), (86, 74, 98), (34, 28, 42), COL_CREAM),
+            "cyan": ((34, 146, 196), (74, 198, 244), (20, 96, 138), COL_WHITE),
         }
         base, light, dark, text_col = styles.get(style, styles["green"])
         if disabled:
-            base, light, dark, text_col = (94, 88, 84), (114, 108, 104), (58, 54, 52), (186, 180, 174)
+            base, light, dark, text_col = (74, 70, 78), (94, 90, 98), (46, 44, 52), (176, 172, 180)
             hover_t = 0.0
 
         # Leve expansão elástica no hover + batimento suave no botão principal JOGAR
-        grow_w = int(round(hover_t * 6))
-        lift_y = int(round(hover_t * 3))
+        grow_w = int(round(hover_t * 4))
+        lift_y = int(round(hover_t * 2))
         if pulse and animations_enabled and not disabled:
-            p = math.sin(self.t * 3.6) * 2.0
+            p = math.sin(self.t * 3.6) * 1.5
             grow_w += int(round(p))
 
         draw_rect = rect.inflate(grow_w * 2, int(round(hover_t * 2))).move(0, -lift_y)
-        shadow_rect = rect.inflate(grow_w * 2, 0).move(0, 5)
+        rad = 9 if draw_rect.height >= 44 else 7
 
-        # Sombra projetada
-        pygame.draw.rect(surface, (20, 12, 8), shadow_rect)
+        # Sombra suave translúcida
+        sh_surf = pygame.Surface((draw_rect.width + 6, draw_rect.height + 6), pygame.SRCALPHA)
+        pygame.draw.rect(sh_surf, (6, 4, 10, 128), (0, 0, draw_rect.width + 6, draw_rect.height + 6), border_radius=rad + 2)
+        surface.blit(sh_surf, (draw_rect.left - 3, draw_rect.top + 3))
 
-        # Mistura suave da cor no hover
-        fill_col = tuple(int(base[i] + (light[i] - base[i]) * hover_t) for i in range(3))
-        pygame.draw.rect(surface, fill_col, draw_rect)
+        # Corpo principal com mistura suave no hover
+        fill_col = tuple(int(base[i] + (light[i] - base[i]) * (hover_t * 0.65)) for i in range(3))
+        pygame.draw.rect(surface, fill_col, draw_rect, border_radius=rad)
 
-        # Bisel 16-bit (brilho em cima, sombra embaixo)
-        pygame.draw.rect(surface, light, (draw_rect.left + 3, draw_rect.top + 3, draw_rect.width - 6, 5))
-        pygame.draw.rect(surface, dark, (draw_rect.left + 3, draw_rect.bottom - 8, draw_rect.width - 6, 5))
+        # Brilho vítreo sutil na metade superior + base sombreada elegante
+        gloss = pygame.Surface((draw_rect.width, draw_rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(
+            gloss,
+            (255, 255, 255, 42 if style != "wood" else 24),
+            (2, 2, draw_rect.width - 4, max(6, draw_rect.height // 2 - 2)),
+            border_top_left_radius=max(2, rad - 2),
+            border_top_right_radius=max(2, rad - 2),
+        )
+        pygame.draw.rect(
+            gloss,
+            (*dark, 200),
+            (2, draw_rect.height - 6, draw_rect.width - 4, 4),
+            border_bottom_left_radius=max(2, rad - 2),
+            border_bottom_right_radius=max(2, rad - 2),
+        )
+        surface.blit(gloss, draw_rect.topleft)
 
         # Brilho diagonal passando no botão principal JOGAR periodicamente
         if pulse and animations_enabled and not disabled:
@@ -745,15 +779,14 @@ class AnimatedMenuScene:
                 prog = cycle / 0.7
                 glint = pygame.Surface((draw_rect.width, draw_rect.height), pygame.SRCALPHA)
                 gx = int(-40 + prog * (draw_rect.width + 80))
-                pts = [(gx, 0), (gx + 26, 0), (gx + 6, draw_rect.height), (gx - 20, draw_rect.height)]
-                pygame.draw.polygon(glint, (255, 255, 255, 58), pts)
+                pts = [(gx, 0), (gx + 28, 0), (gx + 8, draw_rect.height), (gx - 20, draw_rect.height)]
+                pygame.draw.polygon(glint, (255, 255, 255, 54), pts)
                 surface.blit(glint, draw_rect.topleft)
 
-        # Borda pixelada externa
-        border_col = COL_GOLD if (hover_t > 0.5 and style != "gold") else COL_OUTLINE
-        pygame.draw.rect(surface, COL_OUTLINE, draw_rect, 3)
-        if border_col == COL_GOLD:
-            pygame.draw.rect(surface, COL_GOLD, draw_rect.inflate(-4, -4), 2)
+        # Borda limpa + destaque dourado no hover
+        rim_col = COL_GOLD if hover_t > 0.35 else (light if style != "wood" else (118, 102, 132))
+        pygame.draw.rect(surface, (14, 10, 18), draw_rect.inflate(2, 2), 2, border_radius=rad + 1)
+        pygame.draw.rect(surface, rim_col, draw_rect, 2 if hover_t > 0.35 else 1, border_radius=rad)
 
         # Texto + ícone centralizados juntos
         txt_surf = font.render(text, True, text_col)
@@ -770,39 +803,50 @@ class AnimatedMenuScene:
             tx = start_x
 
         ty = draw_rect.centery - txt_surf.get_height() // 2
-        if text_col != COL_OUTLINE:
+        if text_col[0] > 90:
             surface.blit(txt_shadow, (tx + 2, ty + 2))
         surface.blit(txt_surf, (tx, ty))
 
     def _draw_farm_sign_panel(self, surface, rect):
-        """Placa de madeira acolhedora estilo fazenda 16-bit com folhinhas nos cantos."""
-        # Sombra externa da placa
-        sh = pygame.Surface((rect.width + 10, rect.height + 10), pygame.SRCALPHA)
-        sh.fill((16, 10, 6, 95))
-        surface.blit(sh, (rect.left - 2, rect.top + 6))
+        """Painel principal elegante em vidro escuro com degradê suave, moldura dourada e charme da horta."""
+        # Sombra ambiente difusa
+        sh = pygame.Surface((rect.width + 18, rect.height + 18), pygame.SRCALPHA)
+        pygame.draw.rect(sh, (8, 6, 14, 138), (0, 0, rect.width + 18, rect.height + 18), border_radius=18)
+        surface.blit(sh, (rect.left - 9, rect.top - 3))
 
-        # Interior quente de madeira escura
+        # Fundo com degradê vertical suave (sem riscos/listras)
         bg = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
-        bg.fill((46, 30, 20, 234))
-        # Listras sutis de tábuas horizontais
-        for y in range(28, rect.height, 44):
-            pygame.draw.line(bg, (34, 21, 14, 150), (8, y), (rect.width - 8, y), 2)
+        for y in range(rect.height):
+            t_y = y / max(1, rect.height - 1)
+            r_c = int(34 - 16 * t_y)
+            g_c = int(26 - 12 * t_y)
+            b_c = int(42 - 18 * t_y)
+            pygame.draw.line(bg, (r_c, g_c, b_c, 232), (0, y), (rect.width, y))
+
+        # Recorte com cantos arredondados
+        mask = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(mask, (255, 255, 255, 255), (0, 0, rect.width, rect.height), border_radius=14)
+        bg.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+        # Faixa sutil de brilho no topo + área destacada para o seletor de modos
+        top_glow = pygame.Surface((rect.width - 8, 96), pygame.SRCALPHA)
+        pygame.draw.rect(
+            top_glow,
+            (64, 50, 78, 82),
+            (0, 0, rect.width - 8, 96),
+            border_top_left_radius=12,
+            border_top_right_radius=12,
+        )
+        bg.blit(top_glow, (4, 4))
+
+        # Divisória dourada suave entre JOGAR e os atalhos secundários
+        pygame.draw.line(bg, (218, 174, 86, 78), (24, 169), (rect.width - 24, 169), 1)
         surface.blit(bg, rect.topleft)
 
-        # Moldura de madeira mel em 3 camadas
-        pygame.draw.rect(surface, COL_OUTLINE, rect, 4)
-        pygame.draw.rect(surface, COL_WOOD_MID, rect.inflate(-6, -6), 5)
-        pygame.draw.rect(surface, COL_WOOD_LIGHT, rect.inflate(-14, -14), 2)
-
-        # Pregos dourados nos cantos
-        for cx, cy in (
-            (rect.left + 12, rect.top + 12),
-            (rect.right - 16, rect.top + 12),
-            (rect.left + 12, rect.bottom - 16),
-            (rect.right - 16, rect.bottom - 16),
-        ):
-            pygame.draw.rect(surface, COL_OUTLINE, (cx - 1, cy - 1, 6, 6))
-            pygame.draw.rect(surface, COL_GOLD, (cx, cy, 4, 4))
+        # Moldura dupla elegante (contorno escuro + fio dourado)
+        pygame.draw.rect(surface, (14, 10, 18), rect.inflate(4, 4), 3, border_radius=16)
+        pygame.draw.rect(surface, COL_GOLD, rect, 2, border_radius=14)
+        pygame.draw.rect(surface, (116, 92, 68), rect.inflate(-6, -6), 1, border_radius=11)
 
         # Folhinhas decorativas nos cantos superiores + mini legumes saltitantes
         surface.blit(self.leaf_left, (rect.left - 8, rect.top - 10))
@@ -829,6 +873,9 @@ class AnimatedMenuScene:
         particles_enabled=True,
         save_info=None,
         spoils_balance=0,
+        prep_summary="",
+        trophy_count=(0, 21),
+        daily_summary="",
     ):
         # 1. Fundo pré-renderizado (céu ensolarado + colinas + celeiro + cerca original)
         surface.blit(self.backdrop, (0, 0))
@@ -907,14 +954,38 @@ class AnimatedMenuScene:
         # 8. Logo original 'ATAQUE DA HORTA' com balanço suave e brilhos
         self._draw_swaying_logo(surface, animations_enabled=animations_enabled)
 
-        # 9. Badge de Recorde no canto superior esquerdo + botão de Tela Cheia logo abaixo
-        best_bob = int(math.sin(self.t * 2.2) * 2) if animations_enabled else 0
-        best_rect = pygame.Rect(20, 18 + best_bob, 228, 44)
-        self._draw_mini_ribbon(surface, best_rect, best_score, fonts["hud"])
-
+        # 9. Card unificado & polido de Perfil / Recorde / Espólios / Tela Cheia (canto superior esquerdo)
         has_save = save_info is not None
         r = self.get_rects(has_save=has_save)
-        fs_lbl = "JANELA  [F11]" if is_fullscreen else "TELA CHEIA  [F11]"
+        hdr = pygame.Rect(18, 16, 250, 138)
+        sh = pygame.Surface((hdr.width + 6, hdr.height + 6), pygame.SRCALPHA)
+        pygame.draw.rect(sh, (8, 6, 12, 115), (0, 0, hdr.width + 6, hdr.height + 6), border_radius=10)
+        surface.blit(sh, (hdr.left - 1, hdr.top + 3))
+        card_bg = pygame.Surface((hdr.width, hdr.height), pygame.SRCALPHA)
+        pygame.draw.rect(card_bg, (24, 18, 22, 232), (0, 0, hdr.width, hdr.height), border_radius=8)
+        pygame.draw.rect(card_bg, (54, 40, 32, 200), (2, 2, hdr.width - 4, 28), border_top_left_radius=6, border_top_right_radius=6)
+        surface.blit(card_bg, hdr.topleft)
+        pygame.draw.rect(surface, COL_GOLD, hdr, 2, border_radius=8)
+        pygame.draw.line(surface, (112, 82, 46), (hdr.left + 8, hdr.top + 30), (hdr.right - 8, hdr.top + 30), 1)
+
+        nick_disp = (player_name or "JOGADOR").upper()[:14]
+        draw_text_outlined(surface, f"DEFENSOR: {nick_disp}", fonts["small"], COL_GOLD, (hdr.centerx, hdr.top + 15), center=True, offset=1)
+
+        # Duas pílulas lado a lado: Recorde & Espólios
+        rec_pill = pygame.Rect(hdr.left + 12, hdr.top + 38, 110, 52)
+        sp_pill = pygame.Rect(rec_pill.right + 6, hdr.top + 38, 110, 52)
+        for pill, border_c in ((rec_pill, (218, 168, 72)), (sp_pill, (118, 214, 168))):
+            pygame.draw.rect(surface, (16, 12, 16), pill, border_radius=5)
+            pygame.draw.rect(surface, border_c, pill, 1, border_radius=5)
+        surface.blit(self.icon_trophy, (rec_pill.left + 8, rec_pill.top + 6))
+        draw_text_outlined(surface, "RECORDE", fonts["small"], COL_MUTED, (rec_pill.left + 32, rec_pill.top + 6), offset=1)
+        draw_text_outlined(surface, str(int(best_score)), fonts["hud"], COL_GOLD, (rec_pill.centerx, rec_pill.top + 36), center=True, offset=1)
+
+        surface.blit(self.icon_spoils, (sp_pill.left + 8, sp_pill.top + 7))
+        draw_text_outlined(surface, "ESPÓLIOS", fonts["small"], COL_MUTED, (sp_pill.left + 30, sp_pill.top + 6), offset=1)
+        draw_text_outlined(surface, str(int(spoils_balance)), fonts["hud"], COL_GREEN_LIGHT, (sp_pill.centerx, sp_pill.top + 36), center=True, offset=1)
+
+        fs_lbl = "MODO JANELA  [F11]" if is_fullscreen else "TELA CHEIA  [F11]"
         self._draw_joyful_button(
             surface,
             r["fullscreen"],
@@ -923,24 +994,10 @@ class AnimatedMenuScene:
             self.btn_hover["fullscreen"],
             style="wood",
         )
-        spoils_box = pygame.Rect(20, 114, 228, 36)
-        pygame.draw.rect(surface, (20, 12, 8), spoils_box.move(0, 3))
-        pygame.draw.rect(surface, (48, 34, 18), spoils_box)
-        pygame.draw.rect(surface, COL_OUTLINE, spoils_box, 3)
-        pygame.draw.rect(surface, COL_GOLD, spoils_box.inflate(-4, -4), 2)
-        surface.blit(self.icon_spoils, (spoils_box.left + 12, spoils_box.centery - self.icon_spoils.get_height() // 2))
-        draw_text_outlined(
-            surface,
-            f"ESPÓLIOS: {int(spoils_balance)}",
-            fonts["small"],
-            COL_GOLD,
-            (spoils_box.left + 36, spoils_box.centery - fonts["small"].get_height() // 2),
-            offset=1,
-        )
         if has_save:
-            save_box = pygame.Rect(20, 158, 228, 48)
-            pygame.draw.rect(surface, (36, 24, 16), save_box)
-            pygame.draw.rect(surface, COL_GREEN_LIGHT, save_box, 2)
+            save_box = pygame.Rect(18, hdr.bottom + 8, 250, 48)
+            pygame.draw.rect(surface, (24, 18, 22), save_box, border_radius=6)
+            pygame.draw.rect(surface, COL_GREEN_LIGHT, save_box, 2, border_radius=6)
             st_i = int(save_info.get("stage_index", 0)) + 1
             mode_s = save_info.get("selected_mode", "CAMPAIGN")
             if mode_s == "INFINITE":
@@ -958,16 +1015,18 @@ class AnimatedMenuScene:
         # Seletor de Modo de Jogo!
         draw_text_outlined(
             surface,
-            "MODO DE JOGO:",
+            "MODO DE JOGO",
             fonts["small"],
             COL_GOLD,
-            (r["mode_campaign"].left, r["panel"].top + 16),
+            (r["panel"].centerx, r["panel"].top + 16),
+            center=True,
             offset=1,
         )
         mode_defs = [
             ("mode_campaign", "CAMPAIGN", "CAMPANHA", "História • 6 Fases x 5 Ondas + Chefes + Evoluções"),
             ("mode_infinite", "INFINITE", "INFINITO", "Chefes nas ondas 10, 20, 30 e a cada 15 depois + Espólios!"),
-            ("mode_arcade", "ARCADE", "ARCADE PURO", "Boss Rush clássico direto aos 6 Chefes — sem cartas!"),
+            ("mode_daily", "DAILY", "DIÁRIO", daily_summary or "Seed do Dia: Skin, Relíquia e Praga fixas para todos!"),
+            ("mode_arcade", "ARCADE", "ARCADE", "Boss Rush clássico direto aos 6 Chefes — sem cartas!"),
         ]
         active_desc = ""
         for key, code, label, desc in mode_defs:
@@ -984,47 +1043,21 @@ class AnimatedMenuScene:
                 style=style,
             )
 
+        desc_pill = pygame.Rect(r["panel"].left + 24, r["panel"].top + 74, r["panel"].width - 48, 22)
+        dp_bg = pygame.Surface((desc_pill.width, desc_pill.height), pygame.SRCALPHA)
+        pygame.draw.rect(dp_bg, (14, 10, 20, 150), (0, 0, desc_pill.width, desc_pill.height), border_radius=6)
+        surface.blit(dp_bg, desc_pill.topleft)
         draw_text_outlined(
             surface,
             active_desc,
             fonts["small"],
-            COL_CREAM,
-            (r["panel"].centerx, r["panel"].top + 90),
+            COL_CYAN if selected_mode == "DAILY" else COL_CREAM,
+            desc_pill.center,
             center=True,
             offset=1,
         )
 
-        draw_text_outlined(
-            surface,
-            "SEU NICKNAME:",
-            fonts["small"],
-            COL_GOLD,
-            (r["input"].left, r["input"].top - 19),
-            offset=1,
-        )
-
-        # Campo de texto do nickname (papel creme quente quando focado)
-        border_col = COL_GOLD if input_active else COL_WOOD_LIGHT
-        pygame.draw.rect(surface, (26, 18, 14), r["input"])
-        pygame.draw.rect(surface, border_col, r["input"], 3)
-        caret = "|" if (input_active and (pygame.time.get_ticks() // 450) % 2 == 0) else ""
-        disp = (player_name + caret) if (player_name or input_active) else "Digite seu nome..."
-        disp_col = COL_CREAM if (player_name or input_active) else COL_MUTED
-        txt_surf = fonts["btn"].render(disp, True, disp_col)
-        surface.blit(txt_surf, (r["input"].left + 12, r["input"].centery - txt_surf.get_height() // 2))
-
-        # Botões animados com ícones pixel-art
-        voice_lbl = "OUVINDO" if voice_listening else "FALAR"
-        self._draw_joyful_button(
-            surface,
-            r["voice"],
-            voice_lbl,
-            fonts["hud"],
-            self.btn_hover["voice"],
-            style="cyan",
-            icon=self.icon_mic,
-            disabled=voice_listening,
-        )
+        # Botões principais (Nickname agora é definido uma vez no 1º acesso ou em Configurações)
         if has_save:
             self._draw_joyful_button(
                 surface,
@@ -1057,6 +1090,25 @@ class AnimatedMenuScene:
                 pulse=True,
                 animations_enabled=animations_enabled,
             )
+        prep_lbl = prep_summary if prep_summary else "RELÍQUIA & PRAGA"
+        self._draw_joyful_button(
+            surface,
+            r["run_prep"],
+            prep_lbl,
+            fonts["small"],
+            self.btn_hover["run_prep"],
+            style="cyan",
+        )
+        tr_done, tr_total = trophy_count
+        self._draw_joyful_button(
+            surface,
+            r["trophies"],
+            f"TROFÉUS ({tr_done}/{tr_total})",
+            fonts["small"],
+            self.btn_hover["trophies"],
+            style="gold",
+            icon=self.icon_trophy,
+        )
         self._draw_joyful_button(
             surface,
             r["rank"],
@@ -1096,11 +1148,20 @@ class AnimatedMenuScene:
         self._draw_joyful_button(
             surface,
             r["skins"],
-            "SKINS / TIROS",
+            "SKINS",
             fonts["small"],
             self.btn_hover["skins"],
             style="gold",
             icon=self.icon_hat,
+        )
+        self._draw_joyful_button(
+            surface,
+            r["encyclopedia"],
+            "FUSÕES",
+            fonts["small"],
+            self.btn_hover["encyclopedia"],
+            style="green",
+            icon=self.icon_book,
         )
         self._draw_joyful_button(
             surface,
@@ -1121,7 +1182,7 @@ class AnimatedMenuScene:
             # Rodapé discreto e útil sobre a terra
             draw_text_outlined(
                 surface,
-                "A/D: Mover  |  ESPAÇO/W: Pular (x2)  |  S/↓: Descer  |  Clique/Z: Atirar  |  F11: Tela Cheia",
+                "A/D: Mover  |  ESPAÇO: Pular  |  Mouse: Mirar 360° & Atirar  |  Scroll/Q: Planta  |  L: Linha Mira  |  F11: Tela Cheia",
                 fonts["small"],
                 COL_CREAM,
                 (self.width // 2, self.height - 20),

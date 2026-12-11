@@ -222,6 +222,48 @@ def make_speed_sprite(scale=4):
     return _render_pixel_grid(grid, pal, scale)
 
 
+def make_chest_sprite(scale=3, opened=False):
+    """Baú do Tesouro pixel-art 14x12 (fechado ou aberto brilhando ouro)."""
+    if opened:
+        grid = [
+            "..OOOOOOOOOO..",
+            ".OYYMMMMMMYYO.",
+            ".OYMYYYYYYMYO.",
+            ".OYYYYYYYYYYO.",
+            "OOOWWWWWWWWOOO",
+            "OYYWWWWWWWWYYO",
+            "OYYYYYYYYYYYYO",
+            "OMYYOYYYYOYYMO",
+            "OMYYOOYYOOYYMO",
+            "OMMMMMMMMMMMMO",
+            ".ODDDDDDDDDDO.",
+            ".OOOOOOOOOOOO.",
+        ]
+    else:
+        grid = [
+            "..............",
+            "..OOOOOOOOOO..",
+            ".OYYMMMMMMYYO.",
+            ".OYMMMMMMMMYO.",
+            "OOYYYYYYYYYYOO",
+            "OMMMMMYYMMMMMO",
+            "OMMMMYWWYMMMMO",
+            "OYYYYOYYOYYYYO",
+            "OMMMMMYYMMMMMO",
+            "OMMMMMMMMMMMMO",
+            ".ODDDDDDDDDDO.",
+            ".OOOOOOOOOOOO.",
+        ]
+    pal = {
+        "O": COL_OUTLINE,
+        "M": (166, 86, 32),
+        "D": (106, 52, 18),
+        "Y": COL_GOLD,
+        "W": (255, 250, 205),
+    }
+    return _render_pixel_grid(grid, pal, scale)
+
+
 def draw_pixel_sun(surface, center, radius, angle):
     """Desenha um sol em estilo pixel-art girando suavemente no céu."""
     cx, cy = int(center[0]), int(center[1])
@@ -353,6 +395,16 @@ class RetroSFX:
         "lightning": 135,
         "crumble": 120,
         "hover": 55,
+        "chest_tick": 42,
+        "water": 100,
+        "bounce_shroom": 160,
+        "shoot_leaf": 55,
+        "shoot_ice": 55,
+        "shoot_arcane": 55,
+        "shoot_star": 55,
+        "shoot_corn": 55,
+        "armor_clang": 90,
+        "heal_pulse": 90,
     }
 
     def __init__(self):
@@ -361,6 +413,10 @@ class RetroSFX:
         self.sounds = {}  # name -> pygame.Sound ou lista de variações [Sound, ...]
         self._last_play_ms = {}
         self._var_cursor = {}
+        self._dynamic_mode = None
+        self._dynamic_channel = None
+        self._perc_boss = None
+        self._perc_fever = None
         try:
             if not pygame.mixer.get_init():
                 return
@@ -436,6 +492,51 @@ class RetroSFX:
             self.sounds["gameover"] = self._build_melody(
                 [(392.0, 0.11), (349.23, 0.11), (311.13, 0.13), (261.63, 0.26)], 0.21
             )
+            # --- Fase 1 v3.1: Baús, Roleta, Jackpot, Febre da Horta e Elites ---
+            self.sounds["chest_drop"] = self._build_melody([(329.63, 0.045), (523.25, 0.055), (783.99, 0.09)], 0.18)
+            self.sounds["chest_tick"] = self._build_marimba_note(740.0, 0.025, 0.08)
+            self.sounds["chest_open"] = self._build_melody(
+                [(523.25, 0.055), (659.25, 0.055), (783.99, 0.065), (1046.5, 0.14)], 0.21
+            )
+            self.sounds["jackpot"] = self._build_melody(
+                [(523.25, 0.05), (659.25, 0.05), (783.99, 0.05), (1046.5, 0.06), (1318.51, 0.07), (1567.98, 0.20)], 0.23
+            )
+            self.sounds["fever_on"] = self._build_melody(
+                [(523.25, 0.05), (659.25, 0.05), (783.99, 0.055), (1046.5, 0.16)], 0.22
+            )
+            self.sounds["elite_spawn"] = self._build_melody([(220.0, 0.08), (185.0, 0.14)], 0.19)
+            # --- Fase 2 v3.2: Canteiros Vivos (Jardinagem de Combate) ---
+            self.sounds["plant"] = self._build_melody([(261.63, 0.045), (392.0, 0.075)], 0.16)
+            self.sounds["water"] = self._build_melody([(587.33, 0.035), (783.99, 0.04), (987.77, 0.06)], 0.14)
+            self.sounds["harvest"] = self._build_melody(
+                [(523.25, 0.05), (659.25, 0.05), (783.99, 0.055), (1046.5, 0.065), (1318.51, 0.14)], 0.22
+            )
+            self.sounds["bounce_shroom"] = self._build_soft_pop(180, 620, 0.14, 0.19, noise_mix=0.06, cutoff=0.32)
+            # --- Fase 3 & Passo 4: Sons distintos por Arma, Harpa de Cura, Eventos & Biomas ---
+            self.sounds["shoot_leaf"] = self._build_soft_pop(460, 740, 0.055, 0.11, noise_mix=0.22, cutoff=0.36)
+            self.sounds["shoot_knife"] = self._build_soft_pop(1450, 520, 0.052, 0.12, noise_mix=0.58, cutoff=0.62)
+            self.sounds["shoot_pistol"] = self._build_soft_pop(920, 140, 0.062, 0.16, noise_mix=0.68, cutoff=0.52)
+            self.sounds["shoot_rake"] = self._build_soft_pop(310, 520, 0.072, 0.12, noise_mix=0.28, cutoff=0.30)
+            self.sounds["shoot_plasma"] = self._build_soft_pop(1680, 420, 0.068, 0.12, noise_mix=0.12, cutoff=0.55)
+            self.sounds["shoot_ice"] = self._build_melody([(1318.51, 0.022), (1760.0, 0.036)], 0.10)
+            self.sounds["shoot_arcane"] = self._build_melody([(587.33, 0.025), (880.0, 0.04)], 0.10)
+            self.sounds["shoot_star"] = self._build_marimba_note(987.77, 0.048, 0.10)
+            self.sounds["shoot_corn"] = self._build_soft_pop(260, 440, 0.06, 0.11, noise_mix=0.14, cutoff=0.25)
+            self.sounds["ult_heal_harp"] = self._build_melody(
+                [(523.25, 0.055), (659.25, 0.055), (783.99, 0.055), (987.77, 0.055), (1046.5, 0.065), (1318.51, 0.16)], 0.21
+            )
+            self.sounds["event_start"] = self._build_melody(
+                [(392.0, 0.06), (493.88, 0.06), (587.33, 0.06), (783.99, 0.16)], 0.21
+            )
+            self.sounds["mole_warn"] = self._build_soft_pop(150, 90, 0.11, 0.16, noise_mix=0.45, cutoff=0.18)
+            self.sounds["heal_pulse"] = self._build_melody([(523.25, 0.04), (659.25, 0.04), (783.99, 0.08)], 0.13)
+            self.sounds["armor_clang"] = self._build_soft_pop(820, 460, 0.075, 0.15, noise_mix=0.28, cutoff=0.42)
+            self._perc_boss = self._build_percussion_loop(150, "boss")
+            self._perc_boss_rage = self._build_percussion_loop(184, "boss_rage")
+            self._perc_fever = self._build_percussion_loop(164, "fever")
+            self._biome_loops = [self._build_biome_ambience(i) for i in range(6)]
+            self._biome_channel = None
+            self._biome_idx = None
             self.set_volume(self.volume)
         except Exception:
             self.sounds = {}
@@ -450,6 +551,126 @@ class RetroSFX:
                     snd.set_volume(eff)
                 except Exception:
                     pass
+        if self._dynamic_channel is not None:
+            try:
+                if self.enabled:
+                    self._dynamic_channel.set_volume(self.volume * 0.26)
+                else:
+                    self._dynamic_channel.stop()
+                    self._dynamic_mode = None
+            except Exception:
+                pass
+        if getattr(self, "_biome_channel", None) is not None:
+            try:
+                if self.enabled:
+                    self._biome_channel.set_volume(self.volume * 0.13)
+                else:
+                    self._biome_channel.stop()
+                    self._biome_idx = None
+            except Exception:
+                pass
+
+    def _build_percussion_loop(self, bpm, style="boss"):
+        """Sintetiza loop curto de percussão dinâmica para Chefe ou Febre da Horta."""
+        freq_hz, _fmt, _ch = pygame.mixer.get_init()
+        beat_dur = 60.0 / max(80, bpm)
+        total_beats = 4
+        n_total = max(1, int(freq_hz * beat_dur * total_beats))
+        samples = [0.0] * n_total
+        step_n = max(1, n_total // 8)
+        seed = 9187 if style == "boss" else 4219
+        for step in range(8):
+            start_i = step * step_n
+            is_kick = (step % 2 == 0) if style == "boss" else (step in (0, 3, 4))
+            hit_len = min(int(freq_hz * 0.11), n_total - start_i)
+            lp = 0.0
+            for j in range(hit_len):
+                u = j / float(max(1, hit_len))
+                if is_kick:
+                    f = (118.0 - 72.0 * u) if style == "boss" else (142.0 - 64.0 * u)
+                    val = math.sin(2.0 * math.pi * f * (j / freq_hz)) * math.exp(-5.5 * u) * 0.52
+                else:
+                    seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+                    noise = (seed / 0xFFFFFFFF) * 2.0 - 1.0
+                    lp += 0.35 * (noise - lp)
+                    pulse = 0.25 * math.sin(2.0 * math.pi * (587.33 if style == "fever" else 293.66) * (j / freq_hz))
+                    val = (noise - lp * 0.65 + pulse * (0.6 if style == "fever" else 0.15)) * math.exp(-9.0 * u) * 0.28
+                samples[start_i + j] += val
+        return pygame.mixer.Sound(buffer=self._pack_mono(samples))
+
+    def _build_biome_ambience(self, stage_idx):
+        """Sintetiza som ambiente leve e temático (1.8s em loop suave) para cada um dos 6 biomas."""
+        freq_hz, _fmt, _ch = pygame.mixer.get_init()
+        dur = 1.8
+        n_total = max(1, int(freq_hz * dur))
+        samples = [0.0] * n_total
+        seed = 1337 + stage_idx * 7919
+        lp = 0.0
+        # Frequência base sutil por bioma (vento, estufa, crepúsculo, vulcão, caverna, noite)
+        drone_hz = (220.0, 293.66, 196.0, 72.0, 146.83, 246.94)[stage_idx % 6]
+        cutoff = (0.04, 0.07, 0.05, 0.025, 0.035, 0.06)[stage_idx % 6]
+        for i in range(n_total):
+            t = i / float(freq_hz)
+            u = i / float(n_total)
+            env = math.sin(u * math.pi)
+            seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+            noise = (seed / 0xFFFFFFFF) * 2.0 - 1.0
+            lp += cutoff * (noise - lp)
+            pad = math.sin(2.0 * math.pi * drone_hz * t) * 0.14 * env
+            chirp = 0.0
+            if stage_idx == 0 and 0.35 < u < 0.43:
+                chirp = math.sin(2.0 * math.pi * (1650.0 + 450.0 * math.sin(t * 45.0)) * t) * 0.18 * math.sin(((u - 0.35) / 0.08) * math.pi)
+            elif stage_idx == 5 and (0.20 < u < 0.25 or 0.65 < u < 0.70):
+                chirp = math.sin(2.0 * math.pi * 2400.0 * t) * 0.10
+            samples[i] = (lp * 0.42 + pad + chirp) * 0.45
+        return pygame.mixer.Sound(buffer=self._pack_mono(samples))
+
+    def set_biome_ambience(self, stage_idx):
+        """Ativa/alterna som ambiente suave do bioma (0..5 ou None para silenciar)."""
+        target = stage_idx if (self.enabled and stage_idx is not None and 0 <= stage_idx < 6) else None
+        if target == getattr(self, "_biome_idx", None):
+            return
+        self._biome_idx = target
+        try:
+            if not pygame.mixer.get_init() or pygame.mixer.get_num_channels() < 8:
+                return
+            ch = pygame.mixer.Channel(6)
+            self._biome_channel = ch
+            if target is None or not getattr(self, "_biome_loops", None):
+                ch.stop()
+                return
+            ch.set_volume(self.volume * 0.13)
+            ch.play(self._biome_loops[target], loops=-1)
+        except Exception:
+            pass
+
+    def set_dynamic_layer(self, mode):
+        """Ativa/alterna camada rítmica ('boss', 'boss_rage', 'fever' ou None) sem interromper a música principal."""
+        target = mode if (self.enabled and mode in ("boss", "boss_rage", "fever")) else None
+        if target == self._dynamic_mode:
+            return
+        self._dynamic_mode = target
+        try:
+            if not pygame.mixer.get_init() or pygame.mixer.get_num_channels() < 8:
+                return
+            ch = pygame.mixer.Channel(7)
+            self._dynamic_channel = ch
+            if target is None:
+                ch.stop()
+                return
+            if target == "boss_rage":
+                snd = getattr(self, "_perc_boss_rage", self._perc_boss)
+            elif target == "boss":
+                snd = self._perc_boss
+            else:
+                snd = self._perc_fever
+            if snd is None:
+                ch.stop()
+                return
+            ch.set_volume(self.volume * (0.31 if target == "boss_rage" else 0.26))
+            ch.play(snd, loops=-1)
+        except Exception:
+            pass
 
     def _pack_mono(self, samples_float):
         _freq_hz, _fmt, channels = pygame.mixer.get_init()

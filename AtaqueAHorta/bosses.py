@@ -445,23 +445,11 @@ def _draw_pixel_windmill(surf, cx, base_y):
     pygame.draw.polygon(surf, COL_OUTLINE, [(cx - 22, base_y), (cx - 14, base_y - 86), (cx + 14, base_y - 86), (cx + 22, base_y)])
     pygame.draw.polygon(surf, (168, 118, 72), tower)
     pygame.draw.polygon(surf, (132, 86, 48), [(cx + 2, base_y), (cx + 2, base_y - 84), (cx + 12, base_y - 84), (cx + 20, base_y)])
-    # Telhado cônico
+    # Telhado cônico (as pás giratórias são renderizadas ao vivo por StageAmbientLife!)
     cap = [(cx - 16, base_y - 82), (cx, base_y - 102), (cx + 16, base_y - 82)]
     pygame.draw.polygon(surf, COL_OUTLINE, cap)
     pygame.draw.polygon(surf, (148, 46, 36), [(cx - 13, base_y - 83), (cx, base_y - 98), (cx + 13, base_y - 83)])
-    # Pás estáticas suaves ao fundo
     hub_y = base_y - 74
-    for ang_deg in (28, 118, 208, 298):
-        rad = math.radians(ang_deg)
-        ca, sa = math.cos(rad), math.sin(rad)
-        px_v, py_v = -sa, ca
-        p1 = (cx + ca * 6, hub_y + sa * 6)
-        p2 = (cx + ca * 36, hub_y + sa * 36)
-        p3 = (p2[0] + px_v * 9, p2[1] + py_v * 9)
-        p4 = (p1[0] + px_v * 7, p1[1] + py_v * 7)
-        pygame.draw.polygon(surf, COL_OUTLINE, [p1, p2, p3, p4])
-        pygame.draw.polygon(surf, (242, 234, 212), [p1, p2, p3, p4])
-        pygame.draw.line(surf, (92, 56, 32), (cx, hub_y), p2, 2)
     pygame.draw.circle(surf, COL_OUTLINE, (cx, hub_y), 5)
     pygame.draw.circle(surf, COL_GOLD, (cx, hub_y), 3)
 
@@ -480,25 +468,24 @@ def _draw_distant_cloud_band(surf, width, y_base, col_main, col_hi, seed=7):
 def build_stage_maps(width, height, bg_game):
     """Constrói os 6 mapas pixel-art ricos em camadas, céus e detalhes ambientais."""
     maps = []
-    fence_y = height - 144
+    fence_y = height - int(round(height * 0.195))
     hill_bot = fence_y + 26
 
     # 1. Cenoura — Horta Ensolarada (céu degradê 16-bit + montanhas + colinas + celeiro + moinho + árvores!)
     m1 = pygame.Surface((width, height))
     _draw_stepped_sky(m1, width, [
-        (0, 96, (40, 124, 194)),
-        (96, 188, (54, 146, 212)),
-        (188, 280, (78, 172, 228)),
-        (280, 372, (116, 198, 238)),
-        (372, 460, (160, 222, 244)),
-        (460, hill_bot, (198, 238, 242)),
+        (0, int(height * 0.13), (40, 124, 194)),
+        (int(height * 0.13), int(height * 0.26), (54, 146, 212)),
+        (int(height * 0.26), int(height * 0.39), (78, 172, 228)),
+        (int(height * 0.39), int(height * 0.52), (116, 198, 238)),
+        (int(height * 0.52), int(height * 0.64), (160, 222, 244)),
+        (int(height * 0.64), hill_bot, (198, 238, 242)),
     ])
     # Raios solares sutis no canto superior direito
     sun_glow = pygame.Surface((260, 260), pygame.SRCALPHA)
     pygame.draw.circle(sun_glow, (255, 246, 180, 42), (130, 130), 120)
     pygame.draw.circle(sun_glow, (255, 248, 200, 58), (130, 130), 76)
     m1.blit(sun_glow, (width - 210, -2))
-    _draw_distant_cloud_band(m1, width, 336, (216, 242, 248), (238, 250, 252), seed=11)
 
     # Montanhas distantes em silhueta azul-esverdeada
     for x in range(0, width, 8):
@@ -512,8 +499,8 @@ def build_stage_maps(width, height, bg_game):
         pygame.draw.rect(m1, (64, 154, 68), (x, hy, 8, hill_bot - hy))
         pygame.draw.rect(m1, (96, 188, 84), (x, hy, 8, 6))
 
-    _draw_pixel_barn(m1, 132, fence_y - 42)
-    _draw_pixel_windmill(m1, width - 190, fence_y - 44)
+    _draw_pixel_barn(m1, int(width * 0.11), fence_y - 42)
+    _draw_pixel_windmill(m1, width - int(width * 0.145), fence_y - 44)
 
     # Colina frontal vibrante com árvores frutíferas e florzinhas
     for x in range(0, width, 8):
@@ -521,8 +508,8 @@ def build_stage_maps(width, height, bg_game):
         pygame.draw.rect(m1, (50, 134, 48), (x, hy, 8, hill_bot - hy))
         pygame.draw.rect(m1, (84, 178, 66), (x, hy, 8, 5))
 
-    for tx, th, cr in ((54, 28, 22), (288, 32, 26), (510, 24, 20), (824, 30, 24), (width - 78, 30, 24)):
-        _draw_pixel_tree(m1, tx, fence_y - 12, th, cr, (32, 104, 40), (54, 146, 52), (106, 202, 74))
+    for frac, th, cr in ((0.045, 28, 22), (0.225, 32, 26), (0.40, 24, 20), (0.64, 30, 24), (0.94, 30, 24)):
+        _draw_pixel_tree(m1, int(width * frac), fence_y - 12, th, cr, (32, 104, 40), (54, 146, 52), (106, 202, 74))
 
     rng1 = random.Random(101)
     for fx in range(28, width - 20, 44):
@@ -537,15 +524,15 @@ def build_stage_maps(width, height, bg_game):
     # 2. Brócolis — Estufa da Floresta (arcos de vidro + feixes de luz + floresta exuberante)
     m2 = pygame.Surface((width, height))
     _draw_stepped_sky(m2, width, [
-        (0, 110, (38, 132, 124)),
-        (110, 220, (58, 162, 142)),
-        (220, 340, (92, 192, 158)),
-        (340, 450, (134, 216, 174)),
-        (450, hill_bot, (172, 232, 188)),
+        (0, int(height * 0.15), (38, 132, 124)),
+        (int(height * 0.15), int(height * 0.30), (58, 162, 142)),
+        (int(height * 0.30), int(height * 0.46), (92, 192, 158)),
+        (int(height * 0.46), int(height * 0.62), (134, 216, 174)),
+        (int(height * 0.62), hill_bot, (172, 232, 188)),
     ])
     # Feixes diagonais de luz solar atravessando o vidro da estufa
     rays = pygame.Surface((width, hill_bot), pygame.SRCALPHA)
-    for rx in (120, 420, 740, 1020):
+    for rx in range(120, width, 310):
         pts = [(rx, 54), (rx + 96, 54), (rx - 40, hill_bot), (rx - 136, hill_bot)]
         pygame.draw.polygon(rays, (230, 255, 232, 28), pts)
     m2.blit(rays, (0, 0))
@@ -556,7 +543,7 @@ def build_stage_maps(width, height, bg_game):
         if gx < width:
             arc_r = pygame.Rect(gx, 54, 160, 110)
             pygame.draw.arc(m2, (206, 242, 220), arc_r, 0, math.pi, 4)
-    for gy in (180, 320, 440):
+    for gy in (int(height * 0.25), int(height * 0.44), int(height * 0.61)):
         pygame.draw.line(m2, (186, 232, 208), (0, gy), (width, gy), 3)
     for x in range(0, width, 8):
         hy = int((fence_y - 90) + math.sin(x * 0.0075) * 26)
@@ -576,12 +563,12 @@ def build_stage_maps(width, height, bg_game):
     # 3. Cebola — Horta do Pôr do Sol (sol gigante com raios + nuvens douradas + silhuetas)
     m3 = pygame.Surface((width, height))
     _draw_stepped_sky(m3, width, [
-        (0, 105, (76, 42, 114)),
-        (105, 200, (142, 62, 118)),
-        (200, 295, (208, 96, 92)),
-        (295, 390, (242, 146, 86)),
-        (390, 470, (254, 194, 112)),
-        (470, hill_bot, (255, 226, 156)),
+        (0, int(height * 0.14), (76, 42, 114)),
+        (int(height * 0.14), int(height * 0.27), (142, 62, 118)),
+        (int(height * 0.27), int(height * 0.40), (208, 96, 92)),
+        (int(height * 0.40), int(height * 0.53), (242, 146, 86)),
+        (int(height * 0.53), int(height * 0.65), (254, 194, 112)),
+        (int(height * 0.65), hill_bot, (255, 226, 156)),
     ])
     # Halo do pôr do sol
     sun_x, sun_y = width // 2, fence_y - 44
@@ -591,7 +578,7 @@ def build_stage_maps(width, height, bg_game):
     m3.blit(s_halo, (sun_x - 160, sun_y - 160))
     pygame.draw.circle(m3, (255, 232, 142), (sun_x, sun_y), 92)
     pygame.draw.circle(m3, (255, 248, 206), (sun_x, sun_y), 66)
-    _draw_distant_cloud_band(m3, width, 240, (238, 128, 104), (255, 186, 122), seed=33)
+    _draw_distant_cloud_band(m3, width, int(height * 0.33), (238, 128, 104), (255, 186, 122), seed=33)
     for x in range(0, width, 8):
         hy = int((fence_y - 78) + math.sin(x * 0.0055 + 0.4) * 26)
         pygame.draw.rect(m3, (108, 52, 92), (x, hy, 8, hill_bot - hy))
@@ -600,7 +587,7 @@ def build_stage_maps(width, height, bg_game):
         hy = int((fence_y - 42) + math.sin(x * 0.0085 + 2.0) * 18)
         pygame.draw.rect(m3, (68, 34, 68), (x, hy, 8, hill_bot - hy))
         pygame.draw.rect(m3, (104, 50, 86), (x, hy, 8, 5))
-    for tx in (96, 310, width - 310, width - 104):
+    for tx in (int(width * 0.075), int(width * 0.24), width - int(width * 0.24), width - int(width * 0.08)):
         _draw_pixel_tree(m3, tx, fence_y - 10, 26, 24, (44, 22, 48), (68, 34, 66), (118, 56, 86))
     m3.blit(_tinted_fence_strip(bg_game, width, height, (255, 204, 178, 255), fence_y=fence_y), (0, fence_y))
     maps.append(m3)
@@ -608,17 +595,17 @@ def build_stage_maps(width, height, bg_game):
     # 4. Pimentão — Horta Vulcânica / Solo Ardente (vulcões com lava escorrendo + nuvens rubras)
     m4 = pygame.Surface((width, height))
     _draw_stepped_sky(m4, width, [
-        (0, 108, (46, 16, 28)),
-        (108, 210, (96, 26, 34)),
-        (210, 315, (156, 46, 32)),
-        (315, 425, (214, 88, 36)),
-        (425, hill_bot, (248, 146, 52)),
+        (0, int(height * 0.15), (46, 16, 28)),
+        (int(height * 0.15), int(height * 0.29), (96, 26, 34)),
+        (int(height * 0.29), int(height * 0.44), (156, 46, 32)),
+        (int(height * 0.44), int(height * 0.59), (214, 88, 36)),
+        (int(height * 0.59), hill_bot, (248, 146, 52)),
     ])
-    _draw_distant_cloud_band(m4, width, 180, (82, 30, 36), (132, 48, 40), seed=44)
+    _draw_distant_cloud_band(m4, width, int(height * 0.25), (82, 30, 36), (132, 48, 40), seed=44)
     peaks = [
-        [(0, hill_bot), (int(width * 0.16), 322), (int(width * 0.36), hill_bot)],
-        [(int(width * 0.24), hill_bot), (width // 2, 286), (int(width * 0.76), hill_bot)],
-        [(int(width * 0.62), hill_bot), (int(width * 0.84), 312), (width, hill_bot)],
+        [(0, hill_bot), (int(width * 0.16), fence_y - 254), (int(width * 0.36), hill_bot)],
+        [(int(width * 0.24), hill_bot), (width // 2, fence_y - 290), (int(width * 0.76), hill_bot)],
+        [(int(width * 0.62), hill_bot), (int(width * 0.84), fence_y - 264), (width, hill_bot)],
     ]
     for pts in peaks:
         pygame.draw.polygon(m4, (48, 18, 22), pts)
@@ -635,10 +622,10 @@ def build_stage_maps(width, height, bg_game):
     # 5. Batata — Canteiro Subterrâneo / Raízes (estalactites + vigas + lanternas + cristais)
     m5 = pygame.Surface((width, height))
     _draw_stepped_sky(m5, width, [
-        (0, 118, (34, 26, 48)),
-        (118, 236, (56, 40, 58)),
-        (236, 360, (84, 60, 58)),
-        (360, hill_bot, (116, 84, 64)),
+        (0, int(height * 0.16), (34, 26, 48)),
+        (int(height * 0.16), int(height * 0.33), (56, 40, 58)),
+        (int(height * 0.33), int(height * 0.50), (84, 60, 58)),
+        (int(height * 0.50), hill_bot, (116, 84, 64)),
     ])
     # Estalactites e raízes no teto
     rng5 = random.Random(55)
@@ -659,7 +646,8 @@ def build_stage_maps(width, height, bg_game):
         pygame.draw.rect(m5, (64, 44, 34), (x, hy, 10, hill_bot - hy))
         pygame.draw.rect(m5, (96, 68, 48), (x, hy, 10, 7))
     # Cristais brilhantes na caverna
-    for cx in (180, 440, 820, 1100):
+    for frac in (0.14, 0.34, 0.64, 0.86):
+        cx = int(width * frac)
         cy = fence_y - 26
         pygame.draw.polygon(m5, COL_OUTLINE, [(cx - 10, cy + 16), (cx, cy - 18), (cx + 10, cy + 16)])
         pygame.draw.polygon(m5, (92, 218, 236), [(cx - 7, cy + 14), (cx, cy - 14), (cx + 7, cy + 14)])
@@ -670,10 +658,10 @@ def build_stage_maps(width, height, bg_game):
     # 6. Berinjela — Jardim Noturno Real (estrelas + lua cheia + castelo gótico ao fundo!)
     m6 = pygame.Surface((width, height))
     _draw_stepped_sky(m6, width, [
-        (0, 118, (14, 12, 38)),
-        (118, 236, (24, 18, 62)),
-        (236, 360, (42, 26, 90)),
-        (360, hill_bot, (66, 38, 116)),
+        (0, int(height * 0.16), (14, 12, 38)),
+        (int(height * 0.16), int(height * 0.33), (24, 18, 62)),
+        (int(height * 0.33), int(height * 0.50), (42, 26, 90)),
+        (int(height * 0.50), hill_bot, (66, 38, 116)),
     ])
     moon_cx, moon_cy = width - 125, 134
     halo = pygame.Surface((160, 160), pygame.SRCALPHA)
@@ -685,9 +673,9 @@ def build_stage_maps(width, height, bg_game):
     pygame.draw.circle(m6, (214, 208, 186), (moon_cx + 10, moon_cy - 8), 8)
     pygame.draw.circle(m6, (214, 208, 186), (moon_cx - 12, moon_cy + 10), 6)
     rng = random.Random(42)
-    for _ in range(86):
+    for _ in range(96):
         sx = rng.randint(15, width - 15)
-        sy = rng.randint(64, fence_y - 74)
+        sy = rng.randint(64, max(80, fence_y - 74))
         sz = rng.choice([2, 2, 3, 4])
         col = rng.choice([(255, 255, 240), (220, 206, 255), (255, 236, 168)])
         pygame.draw.rect(m6, col, (sx, sy, sz, sz))
@@ -710,111 +698,239 @@ def build_stage_maps(width, height, bg_game):
     return maps
 
 
-# --- Plataformas da Arena (objetos puláveis para subir e descer!) ---
+# --- Plataformas / Blocos Sólidos da Arena (apoiados no chão em degraus!) ---
 class ArenaPlatform:
-    def __init__(self, rect, kind="crates"):
+    def __init__(self, rect, kind="hay_block", solid=True):
         self.rect = rect
         self.kind = kind
+        self.solid = bool(solid)
 
 
 def make_arena_platforms(width, ground_y):
-    """Cria 3 plataformas abertas e proporcionais ao herói compacto para circular livremente."""
-    return [
-        ArenaPlatform(pygame.Rect(140, ground_y - 134, 240, 24), kind="crates"),
-        ArenaPlatform(pygame.Rect(width - 380, ground_y - 134, 240, 24), kind="crates"),
-        ArenaPlatform(pygame.Rect(width // 2 - 138, ground_y - 248, 276, 24), kind="bridge"),
+    """
+    Cria os 6 blocos sólidos apoiados no chão conforme o layout da arena:
+    - Terraço duplo na esquerda (inferior 520x84 + superior 248x84)
+    - Vale central aberto (520..948)
+    - Bloco isolado centro-direita (948..1132)
+    - Escada crescente de 3 degraus na direita (1236, 1336, 1436)
+    """
+    sx = width / 1536.0
+    specs = [
+        (0, 84, 520, "hay_block"),
+        (0, 168, 248, "hay_block"),
+        (948, 84, 184, "hay_block"),
+        (1236, 84, 100, "hay_step"),
+        (1336, 160, 100, "hay_step"),
+        (1436, 236, 100, "hay_step"),
     ]
+    out = []
+    for x0, h_above, w, kind in specs:
+        rx = int(round(x0 * sx))
+        rw = int(round(w * sx))
+        if x0 + w >= 1536:
+            rw = width - rx
+        out.append(ArenaPlatform(pygame.Rect(rx, ground_y - h_above, rw, h_above), kind=kind, solid=True))
+    return out
+
+
+def _draw_hay_module(surface, box, base_col, hi_col, dark_col, rope_col, knot_col, show_tufts=True):
+    """Desenha um fardo de feno pixel-art amarrado com cordas duplas e fiapos."""
+    pygame.draw.rect(surface, base_col, box)
+    # Luz superior e sombra inferior do fardo
+    pygame.draw.rect(surface, hi_col, (box.left + 3, box.top + 3, box.width - 6, 7))
+    pygame.draw.rect(surface, dark_col, (box.left + 3, box.bottom - 9, box.width - 6, 6))
+
+    # Textura de palha trançada em camadas horizontais determinísticas
+    for ry in range(box.top + 14, box.bottom - 10, 10):
+        offset = ((ry // 10) % 2) * 12
+        for rx in range(box.left + 6 + offset, box.right - 14, 24):
+            seg_w = min(14, box.right - 6 - rx)
+            if seg_w > 3:
+                col_s = hi_col if ((rx + ry) // 10) % 2 == 0 else dark_col
+                pygame.draw.rect(surface, col_s, (rx, ry, seg_w, 3))
+
+    # Cordas duplas verticais amarrando o fardo
+    rope_xs = (
+        (box.left + int(box.width * 0.25), box.left + int(box.width * 0.75))
+        if box.width >= 90
+        else (box.centerx,)
+    )
+    for rx in rope_xs:
+        pygame.draw.rect(surface, COL_OUTLINE, (rx - 3, box.top + 1, 7, box.height - 2))
+        pygame.draw.rect(surface, rope_col, (rx - 2, box.top + 2, 5, box.height - 4))
+        pygame.draw.rect(surface, knot_col, (rx - 2, box.centery - 2, 5, 4))
+
+    pygame.draw.rect(surface, COL_OUTLINE, box, 3)
+
+    if show_tufts:
+        for tx in range(box.left + 12, box.right - 12, 28):
+            pygame.draw.rect(surface, COL_OUTLINE, (tx - 1, box.top - 4, 8, 5))
+            pygame.draw.rect(surface, hi_col, (tx, box.top - 3, 6, 3))
+
+
+def _draw_crate_module(surface, box, plank_mid, plank_hi, plank_dark, moss_col, moss_hi, is_top=True):
+    """Caixote de madeira rústico com reforço diagonal e musgo da estufa no topo."""
+    pygame.draw.rect(surface, plank_mid, box)
+    pygame.draw.rect(surface, plank_hi, (box.left + 3, box.top + 3, box.width - 6, 6))
+    pygame.draw.rect(surface, plank_dark, (box.left + 3, box.bottom - 8, box.width - 6, 5))
+    for sy in range(box.top + 22, box.bottom - 10, 22):
+        pygame.draw.line(surface, plank_dark, (box.left + 4, sy), (box.right - 4, sy), 2)
+    pygame.draw.line(surface, plank_dark, (box.left + 8, box.top + 8), (box.right - 8, box.bottom - 8), 5)
+    pygame.draw.line(surface, plank_hi, (box.left + 8, box.top + 8), (box.right - 8, box.bottom - 8), 2)
+    # Moldura lateral e pregos
+    pygame.draw.rect(surface, plank_dark, (box.left + 3, box.top + 3, 7, box.height - 6))
+    pygame.draw.rect(surface, plank_dark, (box.right - 10, box.top + 3, 7, box.height - 6))
+    for nx, ny in ((box.left + 5, box.top + 6), (box.right - 8, box.top + 6), (box.left + 5, box.bottom - 9), (box.right - 8, box.bottom - 9)):
+        pygame.draw.rect(surface, COL_GOLD, (nx, ny, 3, 3))
+    pygame.draw.rect(surface, COL_OUTLINE, box, 3)
+
+    if is_top:
+        pygame.draw.rect(surface, COL_OUTLINE, (box.left, box.top - 3, box.width, 9))
+        pygame.draw.rect(surface, moss_col, (box.left + 2, box.top - 1, box.width - 4, 6))
+        pygame.draw.rect(surface, moss_hi, (box.left + 4, box.top - 1, box.width - 8, 2))
+        for gx in range(box.left + 10, box.right - 14, 24):
+            dh = 6 if (gx // 24) % 2 == 0 else 9
+            pygame.draw.rect(surface, COL_OUTLINE, (gx - 1, box.top + 5, 8, dh + 1))
+            pygame.draw.rect(surface, moss_col, (gx, box.top + 5, 6, dh - 1))
+
+
+def _draw_stone_module(surface, box, base_col, hi_col, dark_col, vein_col, vein_hi, cap_col=None, cap_hi=None, is_top=True):
+    """Bloco facetado de basalto vulcânico ou pedra real com fissuras/frisos."""
+    pygame.draw.rect(surface, base_col, box)
+    pygame.draw.rect(surface, hi_col, (box.left + 3, box.top + 3, box.width - 6, 6))
+    pygame.draw.rect(surface, dark_col, (box.left + 3, box.bottom - 9, box.width - 6, 6))
+    # Assentamento de pedras internas
+    mid_y = box.centery
+    pygame.draw.line(surface, dark_col, (box.left + 4, mid_y), (box.right - 4, mid_y), 3)
+    pygame.draw.line(surface, dark_col, (box.centerx, box.top + 6), (box.centerx, mid_y), 3)
+    # Fissuras de lava ou frisos arcanos
+    pygame.draw.line(surface, vein_col, (box.left + 14, box.top + 14), (box.centerx - 6, mid_y - 2), 3)
+    pygame.draw.line(surface, vein_hi, (box.left + 15, box.top + 14), (box.centerx - 7, mid_y - 2), 1)
+    pygame.draw.line(surface, vein_col, (box.centerx + 10, mid_y + 4), (box.right - 14, box.bottom - 12), 3)
+    pygame.draw.line(surface, vein_hi, (box.centerx + 11, mid_y + 4), (box.right - 15, box.bottom - 12), 1)
+    pygame.draw.rect(surface, COL_OUTLINE, box, 3)
+
+    if is_top and cap_col is not None:
+        pygame.draw.rect(surface, COL_OUTLINE, (box.left, box.top - 3, box.width, 8))
+        pygame.draw.rect(surface, cap_col, (box.left + 2, box.top - 1, box.width - 4, 5))
+        if cap_hi:
+            pygame.draw.rect(surface, cap_hi, (box.left + 4, box.top - 1, box.width - 8, 2))
 
 
 def draw_arena_platforms(surface, platforms, stage_index, ground_y, show_hitboxes=False):
-    """Desenha plataformas pixel-art detalhadas com grama/musgo temático, vigas e acabamentos."""
-    stage_themes = [
-        ((102, 186, 62), (144, 222, 86), (144, 86, 40), (190, 126, 64), (92, 52, 24)),   # 1. Horta Ensolarada
-        ((72, 198, 108), (132, 236, 148), (112, 78, 46), (154, 114, 70), (70, 48, 28)),  # 2. Estufa
-        ((238, 152, 72), (255, 206, 112), (138, 72, 42), (186, 108, 66), (86, 42, 26)),  # 3. Pôr do Sol
-        ((236, 78, 42), (255, 162, 62), (92, 48, 44), (136, 72, 62), (56, 28, 26)),      # 4. Vulcânica
-        ((186, 138, 78), (228, 188, 118), (126, 82, 46), (168, 116, 68), (78, 48, 28)),  # 5. Subterrânea
-        ((158, 92, 232), (206, 152, 255), (84, 52, 116), (126, 82, 166), (48, 28, 72)),  # 6. Jardim Real
-    ]
-    accent, accent_hi, wood_mid, wood_light, wood_dark = stage_themes[stage_index % len(stage_themes)]
-
+    """Desenha os blocos sólidos apoiados no chão subdivididos em módulos temáticos por bioma."""
+    biome = stage_index % 6
     for plat in platforms:
         r = plat.rect
-        # Sombra projetada suave sob a plataforma
-        shadow_s = pygame.Surface((r.width + 8, 10), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow_s, (14, 10, 8, 90), (0, 0, r.width + 8, 10))
-        surface.blit(shadow_s, (r.left - 4, r.bottom + 4))
+        # Sombra de contato no chão quando apoiado no solo
+        if r.bottom >= ground_y - 4:
+            sh = pygame.Surface((r.width + 10, 12), pygame.SRCALPHA)
+            pygame.draw.ellipse(sh, (14, 10, 8, 110), (0, 0, r.width + 10, 12))
+            surface.blit(sh, (r.left - 5, ground_y - 5))
 
-        if plat.kind == "crates":
-            # Mãos-francesas rústicas com chanfro 16-bit
-            for bx, sign in ((r.left + 16, 1), (r.right - 34, -1)):
-                pts = [
-                    (bx, r.bottom - 2),
-                    (bx + 18, r.bottom - 2),
-                    (bx + (18 if sign < 0 else 6), r.bottom + 18),
-                    (bx + (12 if sign < 0 else 0), r.bottom + 18),
-                ]
-                pygame.draw.polygon(surface, wood_dark, pts)
-                pygame.draw.polygon(surface, COL_OUTLINE, pts, 2)
+        rows = max(1, int(round(r.height / 80.0)))
+        row_h_list = []
+        rem_h = r.height
+        for ri in range(rows):
+            h_piece = rem_h if ri == rows - 1 else rem_h // (rows - ri)
+            row_h_list.append(h_piece)
+            rem_h -= h_piece
 
-            # Corpo da prancha de madeira com veios
-            pygame.draw.rect(surface, wood_mid, r)
-            pygame.draw.rect(surface, wood_light, (r.left + 3, r.top + 6, r.width - 6, 4))
-            pygame.draw.rect(surface, wood_dark, (r.left + 3, r.bottom - 7, r.width - 6, 5))
-            # Divisórias das tábuas + braçadeiras de ferro nas pontas
-            for sx in range(r.left + 48, r.right - 24, 48):
-                pygame.draw.line(surface, wood_dark, (sx, r.top + 5), (sx, r.bottom - 3), 2)
-                pygame.draw.line(surface, COL_OUTLINE, (sx + 2, r.top + 6), (sx + 2, r.bottom - 4), 1)
-            for fx in (r.left + 6, r.right - 20):
-                band = pygame.Rect(fx, r.top + 4, 14, r.height - 8)
-                pygame.draw.rect(surface, (68, 66, 76), band)
-                pygame.draw.rect(surface, COL_OUTLINE, band, 2)
-                pygame.draw.rect(surface, COL_GOLD, (fx + 5, r.top + 10, 4, 4))
+        cols = max(1, int(round(r.width / 118.0)))
+        col_w_list = []
+        rem_w = r.width
+        for ci in range(cols):
+            w_piece = rem_w if ci == cols - 1 else rem_w // (cols - ci)
+            col_w_list.append(w_piece)
+            rem_w -= w_piece
 
-            pygame.draw.rect(surface, COL_OUTLINE, r, 3)
-
-            # Tapete pixelado de grama/musgo crescendo sobre a borda superior!
-            pygame.draw.rect(surface, COL_OUTLINE, (r.left - 2, r.top - 3, r.width + 4, 9))
-            pygame.draw.rect(surface, accent, (r.left, r.top - 1, r.width, 6))
-            pygame.draw.rect(surface, accent_hi, (r.left + 2, r.top - 1, r.width - 4, 2))
-            # Pontinhas irregulares de folhagem penduradas sobre a madeira
-            for gx in range(r.left + 10, r.right - 14, 24):
-                drop_h = 5 if (gx // 24) % 2 == 0 else 8
-                pygame.draw.rect(surface, COL_OUTLINE, (gx - 1, r.top + 4, 10, drop_h + 1))
-                pygame.draw.rect(surface, accent, (gx, r.top + 4, 8, drop_h - 1))
-            # Florzinha/brilho decorativo nas extremidades
-            for fx in (r.left + 24, r.right - 30):
-                pygame.draw.rect(surface, COL_OUTLINE, (fx - 1, r.top - 5, 6, 6))
-                pygame.draw.rect(surface, COL_GOLD, (fx, r.top - 4, 4, 4))
-        else:
-            # Ponte suspensa nobre com suportes esculpidos, gemas laterais e vinhas
-            for bx in (r.left + 18, r.right - 32):
-                corbel = pygame.Rect(bx, r.bottom - 2, 14, 14)
-                pygame.draw.rect(surface, wood_dark, corbel)
-                pygame.draw.rect(surface, COL_OUTLINE, corbel, 2)
-
-            pygame.draw.rect(surface, wood_mid, r)
-            pygame.draw.rect(surface, wood_light, (r.left + 3, r.top + 5, r.width - 6, 4))
-            pygame.draw.rect(surface, wood_dark, (r.left + 3, r.bottom - 7, r.width - 6, 5))
-            for sx in range(r.left + 44, r.right - 24, 44):
-                pygame.draw.line(surface, wood_dark, (sx, r.top + 5), (sx, r.bottom - 3), 2)
-                pygame.draw.rect(surface, COL_GOLD, (sx - 2, r.top + 11, 3, 3))
-            pygame.draw.rect(surface, COL_OUTLINE, r, 3)
-
-            # Borda superior temática + pedras/lanterninhas brilhantes nas pontas
-            pygame.draw.rect(surface, COL_OUTLINE, (r.left - 2, r.top - 3, r.width + 4, 8))
-            pygame.draw.rect(surface, accent, (r.left, r.top - 1, r.width, 5))
-            pygame.draw.rect(surface, accent_hi, (r.left + 4, r.top - 1, r.width - 8, 2))
-            for gx in (r.left + 16, r.right - 28):
-                pygame.draw.rect(surface, COL_OUTLINE, (gx - 2, r.top + 4, 12, 12))
-                pygame.draw.rect(surface, accent, (gx, r.top + 5, 8, 9))
-            for lx in (r.left + 4, r.right - 12):
-                pygame.draw.rect(surface, COL_OUTLINE, (lx - 1, r.top - 7, 10, 10))
-                pygame.draw.rect(surface, COL_GOLD, (lx + 1, r.top - 5, 6, 6))
-                pygame.draw.rect(surface, COL_WHITE, (lx + 2, r.top - 4, 2, 2))
+        cur_y = r.top
+        for ri, bh in enumerate(row_h_list):
+            is_top = ri == 0
+            cur_x = r.left
+            for ci, bw in enumerate(col_w_list):
+                box = pygame.Rect(cur_x, cur_y, bw, bh)
+                if biome == 0:
+                    # 1. Horta Ensolarada: Blocos de Feno clássicos!
+                    _draw_hay_module(
+                        surface,
+                        box,
+                        (226, 178, 56),
+                        (248, 214, 98),
+                        (174, 124, 30),
+                        (146, 72, 34),
+                        (212, 122, 58),
+                        show_tufts=is_top,
+                    )
+                elif biome == 1:
+                    # 2. Estufa da Floresta: Caixotes de Madeira com Musgo
+                    _draw_crate_module(
+                        surface,
+                        box,
+                        (134, 90, 48),
+                        (176, 126, 72),
+                        (86, 54, 28),
+                        (72, 194, 102),
+                        (142, 238, 152),
+                        is_top=is_top,
+                    )
+                elif biome == 2:
+                    # 3. Horta do Pôr do Sol: Feno Dourado/Alaranjado
+                    _draw_hay_module(
+                        surface,
+                        box,
+                        (232, 146, 54),
+                        (255, 198, 96),
+                        (176, 90, 32),
+                        (124, 48, 58),
+                        (206, 98, 72),
+                        show_tufts=is_top,
+                    )
+                elif biome == 3:
+                    # 4. Vulcânica: Blocos de Basalto & Lava
+                    _draw_stone_module(
+                        surface,
+                        box,
+                        (58, 38, 42),
+                        (88, 56, 58),
+                        (36, 22, 26),
+                        (242, 92, 34),
+                        (255, 206, 82),
+                        cap_col=(236, 82, 38),
+                        cap_hi=(255, 176, 72),
+                        is_top=is_top,
+                    )
+                elif biome == 4:
+                    # 5. Subterrânea: Blocos Terrosos & Madeira com Raízes
+                    _draw_crate_module(
+                        surface,
+                        box,
+                        (114, 76, 46),
+                        (154, 108, 68),
+                        (74, 46, 28),
+                        (176, 134, 72),
+                        (226, 186, 114),
+                        is_top=is_top,
+                    )
+                else:
+                    # 6. Jardim Noturno Real: Pedra Real com Hera Roxa
+                    _draw_stone_module(
+                        surface,
+                        box,
+                        (72, 48, 104),
+                        (106, 74, 146),
+                        (44, 28, 68),
+                        (164, 92, 214),
+                        (248, 204, 88),
+                        cap_col=(148, 86, 224),
+                        cap_hi=(212, 162, 255),
+                        is_top=is_top,
+                    )
+                cur_x += bw
+            cur_y += bh
 
         if show_hitboxes:
-            pygame.draw.rect(surface, COL_GOLD, (r.left, r.top, r.width, 6), 2)
+            pygame.draw.rect(surface, COL_GOLD, r, 2)
 
 
 def load_all_bosses(orig_enemy_surf, orig_proj_surf):

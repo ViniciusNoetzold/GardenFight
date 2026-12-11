@@ -5,17 +5,51 @@ import os
 META_FILE = "meta_progress.json"
 
 
-# Custos progressivos (desafiadores!) para desbloquear cada roupa + projétil exclusivo
+# Custos progressivos (desafiadores!) para desbloquear cada personagem + ataque + ultimate exclusivo
 SKIN_UNLOCK_COSTS = {
     "classic": 0,
-    "straw_farmer": 220,
-    "explorer": 360,
-    "winter_parka": 540,
-    "detective": 740,
-    "cowboy": 960,
-    "wizard": 1250,
-    "royal_lord": 1600,
+    "straw_farmer": 650,
+    "explorer": 1100,
+    "winter_parka": 1650,
+    "detective": 2300,
+    "cowboy": 3200,
+    "wizard": 4400,
+    "royal_lord": 6000,
+    "scarecrow_legend": -1,
+    "pumpkin_knight": -1,
+    "cyber_gardener": -1,
+    "debug_stickman": -2,
 }
+
+EASTER_EGG_SKIN_ID = "debug_stickman"
+STANDARD_SKIN_COST_IDS = tuple(k for k in SKIN_UNLOCK_COSTS if k != EASTER_EGG_SKIN_ID)
+
+SECRET_SKIN_ACHIEVEMENTS = {
+    "scarecrow_legend": "ach_wave_30",
+    "pumpkin_knight": "ach_flawless_boss",
+    "cyber_gardener": "ach_pest_slayer_2000",
+}
+
+
+def is_easter_egg_skin(skin_id):
+    return skin_id == EASTER_EGG_SKIN_ID
+
+
+def is_secret_skin(skin_id):
+    return skin_id in SECRET_SKIN_ACHIEVEMENTS or is_easter_egg_skin(skin_id)
+
+
+def check_and_unlock_easter_egg_skin(meta, total_achievements):
+    """Desbloqueia ENTITY_0x00 automaticamente ao completar 100% das outras skins e 100% dos troféus."""
+    unlocked = meta.setdefault("unlocked_skins", ["classic"])
+    if EASTER_EGG_SKIN_ID in unlocked:
+        return False
+    has_all_standard_skins = all(sid in unlocked for sid in STANDARD_SKIN_COST_IDS)
+    has_all_achievements = len(meta.get("achievements", [])) >= int(total_achievements)
+    if has_all_standard_skins and has_all_achievements:
+        unlocked.append(EASTER_EGG_SKIN_ID)
+        return True
+    return False
 
 
 # 8 Upgrades Fixos Permanentes comprados com Espólios entre partidas
@@ -25,7 +59,7 @@ META_UPGRADE_DEFS = [
         "name": "Força da Colheita",
         "desc": "+8% de dano base nos projéteis em todas as partidas.",
         "max_level": 5,
-        "costs": (45, 95, 175, 290, 450),
+        "costs": (180, 420, 820, 1450, 2400),
         "accent": (244, 112, 72),
         "bonus_fmt": lambda lv: f"+{lv * 8}% Dano",
     },
@@ -34,7 +68,7 @@ META_UPGRADE_DEFS = [
         "name": "Cadência Solar",
         "desc": "+6% velocidade de disparo permanente.",
         "max_level": 5,
-        "costs": (50, 105, 190, 310, 480),
+        "costs": (200, 460, 880, 1550, 2600),
         "accent": (252, 206, 74),
         "bonus_fmt": lambda lv: f"+{lv * 6}% Cadência",
     },
@@ -43,7 +77,7 @@ META_UPGRADE_DEFS = [
         "name": "Raiz Vital",
         "desc": "+1 coração de vida máxima já no início da run.",
         "max_level": 3,
-        "costs": (120, 280, 520),
+        "costs": (450, 1150, 2400),
         "accent": (236, 68, 92),
         "bonus_fmt": lambda lv: f"+{lv} Vida Máx.",
     },
@@ -52,16 +86,16 @@ META_UPGRADE_DEFS = [
         "name": "Botas do Vento",
         "desc": "+5% velocidade de corrida e -8% recarga do Dash.",
         "max_level": 4,
-        "costs": (55, 120, 220, 360),
+        "costs": (220, 520, 1020, 1800),
         "accent": (92, 214, 248),
-        "bonus_fmt": lambda lv: f"+{lv * 5}% Vel. / -{lv * 8}% Dash",
+        "bonus_fmt": lambda lv: f"+{lv * 5}%V / -{lv * 8}%CD",
     },
     {
         "id": "meta_crit",
         "name": "Olho de Águia",
         "desc": "+4% de chance fixa de acerto crítico (2.5x dano).",
         "max_level": 5,
-        "costs": (60, 130, 235, 380, 560),
+        "costs": (240, 560, 1080, 1850, 3000),
         "accent": (255, 182, 62),
         "bonus_fmt": lambda lv: f"+{lv * 4}% Crítico",
     },
@@ -70,7 +104,7 @@ META_UPGRADE_DEFS = [
         "name": "Saco de Espólios",
         "desc": "+12% Espólios ao fim da partida e +8% XP coletado.",
         "max_level": 5,
-        "costs": (75, 155, 270, 420, 620),
+        "costs": (300, 680, 1300, 2200, 3500),
         "accent": (118, 224, 96),
         "bonus_fmt": lambda lv: f"+{lv * 12}% Espólios",
     },
@@ -79,7 +113,7 @@ META_UPGRADE_DEFS = [
         "name": "Trevo Ancestral",
         "desc": "+1 Reroll extra nos drafts e maior chance de cartas raras.",
         "max_level": 3,
-        "costs": (110, 260, 480),
+        "costs": (420, 1050, 2200),
         "accent": (184, 124, 255),
         "bonus_fmt": lambda lv: f"+{lv} Reroll / +{lv * 18}% Sorte",
     },
@@ -88,13 +122,26 @@ META_UPGRADE_DEFS = [
         "name": "Semente Ancestral",
         "desc": "+15% recarga do Super e inicia cada partida mais carregado.",
         "max_level": 4,
-        "costs": (65, 140, 250, 410),
+        "costs": (260, 600, 1150, 2000),
         "accent": (255, 228, 108),
         "bonus_fmt": lambda lv: f"+{lv * 15}% Super",
     },
 ]
 
 META_UPGRADE_BY_ID = {u["id"]: u for u in META_UPGRADE_DEFS}
+
+
+META_STAT_KEYS = (
+    "enemies_killed",
+    "elites_killed",
+    "bosses_killed",
+    "chests_opened",
+    "jackpots",
+    "evolutions_forged",
+    "fever_activations",
+    "plants_grown",
+    "plants_harvested",
+)
 
 
 def default_meta_progress():
@@ -105,6 +152,16 @@ def default_meta_progress():
         "best_infinite_wave": 0,
         "unlocked_skins": ["classic"],
         "upgrades": {u["id"]: 0 for u in META_UPGRADE_DEFS},
+        "discovered_evolutions": [],
+        "achievements": [],
+        "equipped_relic": "none",
+        "plague_levels": {},
+        "daily_records": {},
+        "best_plague_cleared": 0,
+        "play_time_seconds": 0.0,
+        "best_wave_by_skin": {},
+        "bestiary_kills": {},
+        "stats": {k: 0 for k in META_STAT_KEYS},
     }
 
 
@@ -113,7 +170,7 @@ def normalize_meta_progress(raw):
     if not isinstance(raw, dict):
         return data
 
-    for key in ("spoils", "total_spoils_earned", "runs_played", "best_infinite_wave"):
+    for key in ("spoils", "total_spoils_earned", "runs_played", "best_infinite_wave", "best_plague_cleared"):
         if key in raw:
             try:
                 data[key] = max(0, int(raw[key]))
@@ -138,6 +195,96 @@ def normalize_meta_progress(raw):
                 except (TypeError, ValueError):
                     lv = 0
                 data["upgrades"][uid] = max(0, min(u["max_level"], lv))
+
+    disc = raw.get("discovered_evolutions")
+    if isinstance(disc, list):
+        seen = []
+        for eid in disc:
+            if isinstance(eid, str) and eid and eid not in seen:
+                seen.append(eid)
+        data["discovered_evolutions"] = seen
+
+    ach = raw.get("achievements")
+    if isinstance(ach, list):
+        seen_ach = []
+        for aid in ach:
+            if isinstance(aid, str) and aid and aid not in seen_ach:
+                seen_ach.append(aid)
+        data["achievements"] = seen_ach
+
+    eq_relic = raw.get("equipped_relic")
+    if isinstance(eq_relic, str) and eq_relic:
+        data["equipped_relic"] = eq_relic
+
+    raw_plague = raw.get("plague_levels")
+    if isinstance(raw_plague, dict):
+        cleaned_plague = {}
+        for mid, mv in raw_plague.items():
+            if isinstance(mid, str) and mid:
+                try:
+                    iv = max(0, int(mv))
+                    if iv > 0:
+                        cleaned_plague[mid] = iv
+                except (TypeError, ValueError):
+                    pass
+        data["plague_levels"] = cleaned_plague
+
+    raw_daily = raw.get("daily_records")
+    if isinstance(raw_daily, dict):
+        cleaned_daily = {}
+        for dk, dv in list(raw_daily.items())[-30:]:
+            if isinstance(dk, str) and isinstance(dv, dict):
+                try:
+                    cleaned_daily[dk] = {
+                        "best_score": max(0, int(dv.get("best_score", 0))),
+                        "best_wave": max(0, int(dv.get("best_wave", 0))),
+                        "attempts": max(0, int(dv.get("attempts", 0))),
+                        "bonus_claimed": bool(dv.get("bonus_claimed", False)),
+                    }
+                except (TypeError, ValueError):
+                    pass
+        data["daily_records"] = cleaned_daily
+
+    if "play_time_seconds" in raw:
+        try:
+            data["play_time_seconds"] = max(0.0, float(raw["play_time_seconds"]))
+        except (TypeError, ValueError):
+            pass
+
+    raw_bw = raw.get("best_wave_by_skin")
+    if isinstance(raw_bw, dict):
+        cleaned_bw = {}
+        for sid, wv in raw_bw.items():
+            if sid in SKIN_UNLOCK_COSTS:
+                try:
+                    iv = max(0, int(wv))
+                    if iv > 0:
+                        cleaned_bw[sid] = iv
+                except (TypeError, ValueError):
+                    pass
+        data["best_wave_by_skin"] = cleaned_bw
+
+    raw_best = raw.get("bestiary_kills")
+    if isinstance(raw_best, dict):
+        cleaned_best = {}
+        for bk, bv in raw_best.items():
+            if isinstance(bk, str) and bk:
+                try:
+                    iv = max(0, int(bv))
+                    if iv > 0:
+                        cleaned_best[bk] = iv
+                except (TypeError, ValueError):
+                    pass
+        data["bestiary_kills"] = cleaned_best
+
+    raw_stats = raw.get("stats")
+    if isinstance(raw_stats, dict):
+        for k in META_STAT_KEYS:
+            if k in raw_stats:
+                try:
+                    data["stats"][k] = max(0, int(raw_stats[k]))
+                except (TypeError, ValueError):
+                    pass
 
     return data
 
@@ -206,6 +353,8 @@ def unlock_skin(meta, skin_id):
     """Tenta desbloquear uma skin (e seu projétil exclusivo) usando Espólios."""
     if is_skin_unlocked(meta, skin_id):
         return True, "Skin já desbloqueada!"
+    if is_secret_skin(skin_id):
+        return False, "Desbloqueie esta skin pelo Troféu!"
     if skin_id not in SKIN_UNLOCK_COSTS:
         return False, "Skin inválida."
     cost = get_skin_cost(skin_id)
@@ -215,6 +364,98 @@ def unlock_skin(meta, skin_id):
     meta["spoils"] = spoils - cost
     meta.setdefault("unlocked_skins", ["classic"]).append(skin_id)
     return True, "Skin e projétil desbloqueados!"
+
+
+def record_daily_run(meta, date_str, score, wave):
+    """Registra resultado no Desafio Diário e concede bônus único diário (+100 Espólios)."""
+    recs = meta.setdefault("daily_records", {})
+    cur = recs.get(date_str) or {
+        "best_score": 0,
+        "best_wave": 0,
+        "attempts": 0,
+        "bonus_claimed": False,
+    }
+    score = max(0, int(score))
+    wave = max(1, int(wave))
+    is_new_best = score > int(cur.get("best_score", 0))
+    cur["best_score"] = max(int(cur.get("best_score", 0)), score)
+    cur["best_wave"] = max(int(cur.get("best_wave", 0)), wave)
+    cur["attempts"] = int(cur.get("attempts", 0)) + 1
+    daily_bonus = 0
+    if not cur.get("bonus_claimed", False):
+        cur["bonus_claimed"] = True
+        daily_bonus = 100
+        grant_instant_spoils(meta, daily_bonus)
+    recs[date_str] = cur
+    return is_new_best, daily_bonus
+
+
+def record_evolution_discovered(meta, evo_id):
+    """Registra uma evolução descoberta na enciclopédia. Retorna True se for inédita."""
+    if not isinstance(evo_id, str) or not evo_id:
+        return False
+    disc = meta.setdefault("discovered_evolutions", [])
+    if evo_id not in disc:
+        disc.append(evo_id)
+        return True
+    return False
+
+
+def add_meta_stat(meta, key, delta=1):
+    """Incrementa uma estatística persistente com segurança."""
+    if key not in META_STAT_KEYS:
+        return
+    stats = meta.setdefault("stats", {k: 0 for k in META_STAT_KEYS})
+    stats[key] = max(0, int(stats.get(key, 0)) + int(delta))
+
+
+def add_play_time(meta, seconds):
+    """Soma tempo jogado em segundos ao perfil persistente."""
+    sec = max(0.0, float(seconds))
+    if sec <= 0.0:
+        return
+    meta["play_time_seconds"] = round(float(meta.get("play_time_seconds", 0.0)) + sec, 1)
+
+
+def record_skin_best_wave(meta, skin_id, wave):
+    """Registra a melhor onda alcançada com cada skin."""
+    if skin_id not in SKIN_UNLOCK_COSTS:
+        return
+    w = max(0, int(wave))
+    if w <= 0:
+        return
+    bw = meta.setdefault("best_wave_by_skin", {})
+    if w > int(bw.get(skin_id, 0)):
+        bw[skin_id] = w
+
+
+def record_bestiary_kill(meta, enemy_key, delta=1):
+    """Incrementa abates de uma entrada específica do Bestiário."""
+    if not isinstance(enemy_key, str) or not enemy_key:
+        return
+    bk = meta.setdefault("bestiary_kills", {})
+    bk[enemy_key] = max(0, int(bk.get(enemy_key, 0)) + int(delta))
+
+
+def format_play_time(seconds):
+    """Formata segundos acumulados como 'Xh Ym' ou 'Ym Zs'."""
+    tot = max(0, int(round(float(seconds or 0.0))))
+    h = tot // 3600
+    m = (tot % 3600) // 60
+    s = tot % 60
+    if h > 0:
+        return f"{h}h {m:02d}m"
+    return f"{m}m {s:02d}s"
+
+
+def grant_instant_spoils(meta, amount):
+    """Concede Espólios imediatamente (Elites/Baús) atualizando saldo e total ganho."""
+    amt = max(0, int(amount))
+    if amt <= 0:
+        return 0
+    meta["spoils"] = int(meta.get("spoils", 0)) + amt
+    meta["total_spoils_earned"] = int(meta.get("total_spoils_earned", 0)) + amt
+    return amt
 
 
 def get_meta_bonuses(meta):
@@ -254,6 +495,7 @@ def calculate_run_spoils(
     victory=False,
     meta=None,
     skin_spoils_mult=1.0,
+    extra_spoils_mult=1.0,
 ):
     """
     Calcula o restinho de Espólios ganho ao final de uma partida.
@@ -265,27 +507,29 @@ def calculate_run_spoils(
     stage_index = max(0, int(stage_index))
     campaign_wave = max(1, int(campaign_wave))
 
-    from_score = score // 280
-    if mode == "INFINITE":
+    # Curva sublinear para pontuação (evita explosão de 20.000+ espólios em runs longas com combos altos)
+    from_score = int(round((score ** 0.44) * 0.52)) if score > 0 else 0
+    if mode in ("INFINITE", "DAILY"):
         waves_cleared = max(0, infinite_wave - 1)
-        from_progress = waves_cleared * 3 + bosses_defeated * 18
+        from_progress = waves_cleared * 4 + bosses_defeated * 20
     elif mode == "CAMPAIGN":
         waves_cleared = stage_index * 5 + max(0, campaign_wave - 1)
-        from_progress = waves_cleared * 2 + bosses_defeated * 15 + (35 if victory else 0)
+        from_progress = waves_cleared * 3 + bosses_defeated * 18 + (45 if victory else 0)
     else:  # ARCADE
-        from_progress = bosses_defeated * 16 + (25 if victory else 0)
+        from_progress = bosses_defeated * 18 + (35 if victory else 0)
 
     raw_total = from_score + from_progress
     if raw_total <= 0 and (score >= 100 or bosses_defeated > 0 or infinite_wave > 1):
         raw_total = 3
 
     meta_mult = get_meta_bonuses(meta)["spoils_mult"] if meta else 1.0
-    total = int(round(raw_total * meta_mult * float(skin_spoils_mult)))
+    total_mult = meta_mult * float(skin_spoils_mult) * float(extra_spoils_mult)
+    total = int(round(raw_total * total_mult))
     return {
         "total": max(0, total),
         "from_score": from_score,
         "from_progress": from_progress,
-        "bonus_mult": meta_mult * float(skin_spoils_mult),
+        "bonus_mult": total_mult,
     }
 
 
@@ -340,3 +584,22 @@ def infinite_wave_max_concurrent(wave_num):
     if w == 4:
         return 9
     return min(28, 8 + int(w * 0.45))
+
+
+MASTER_UNLOCK_CODE = "H0RT4_0XFF_G0D!"
+
+
+def unlock_everything_master(meta, achievement_ids, evolution_ids):
+    """Desbloqueia 100% do jogo (todas as skins + ENTITY_0x00, troféus, fusões, melhorias no máximo e 999.999 espólios)."""
+    meta["spoils"] = max(int(meta.get("spoils", 0)), 999999)
+    meta["total_spoils_earned"] = max(int(meta.get("total_spoils_earned", 0)), 999999)
+    meta["unlocked_skins"] = list(dict.fromkeys(list(SKIN_UNLOCK_COSTS.keys())))
+    ups = meta.setdefault("upgrades", {})
+    for u in META_UPGRADE_BY_ID.values():
+        ups[u["id"]] = int(u["max_level"])
+    meta["achievements"] = list(dict.fromkeys(list(meta.get("achievements", [])) + list(achievement_ids)))
+    meta["discovered_evolutions"] = list(dict.fromkeys(list(meta.get("discovered_evolutions", [])) + list(evolution_ids)))
+    meta["campaign_clears"] = max(1, int(meta.get("campaign_clears", 0)))
+    meta["best_infinite_wave"] = max(50, int(meta.get("best_infinite_wave", 0)))
+    meta["bosses_defeated_total"] = max(50, int(meta.get("bosses_defeated_total", 0)))
+    return meta

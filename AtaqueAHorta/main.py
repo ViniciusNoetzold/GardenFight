@@ -1,3 +1,5 @@
+from collections import deque
+import ctypes
 import datetime
 import math
 import os
@@ -6,12 +8,25 @@ import random
 import sys
 import threading
 
+# Ativa DPI awareness no Windows para evitar tela cheia embaçada em escalas 125%/150%
+if sys.platform == "win32":
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
 import pygame
 try:
     import pyttsx3
 except Exception:
     pyttsx3 = None
 
+from ambient_life import StageAmbientLife
+from ground_enemies import GROUND_ENEMY_SPECS, HazardZone, make_ground_enemy_sprites
+from shrine_ui import ShrineEventUI, roll_shrine_offers
 from bosses import (
     build_stage_maps,
     draw_arena_platforms,
@@ -56,6 +71,7 @@ from pixel_art import (
     draw_text_outlined,
     draw_wooden_panel,
     make_clock_sprite,
+    make_chest_sprite,
     make_empty_heart_sprite,
     make_golden_carrot_sprite,
     make_heart_sprite,
@@ -71,24 +87,62 @@ from upgrades import (
     UpgradeDraftUI,
 )
 from settings_ui import DEFAULT_SETTINGS, SettingsUI, load_settings, save_settings
-from save_system import load_game_state, save_game_state
-from player_sprites import get_skin_info, load_player_animations, make_skin_projectile_sprites
-from skins_ui import SkinsUI
+from save_system import clear_save_game, load_game_state, save_game_state
+from player_sprites import get_skin_info, load_player_animations, make_skin_projectile_sprites, make_skin_weapon_sprite
+from skins_ui import SkinsUI, draw_crosshair_style
 from meta_progression import (
+    MASTER_UNLOCK_CODE,
+    add_meta_stat,
+    add_play_time,
     buy_meta_upgrade,
     calculate_run_spoils,
+    check_and_unlock_easter_egg_skin,
     get_meta_bonuses,
+    grant_instant_spoils,
     infinite_wave_enemy_count,
     infinite_wave_max_concurrent,
     infinite_wave_sector,
     is_infinite_boss_wave,
+    is_secret_skin,
     is_skin_unlocked,
     load_meta_progress,
     next_infinite_boss_wave,
+    record_bestiary_kill,
+    record_daily_run,
+    record_evolution_discovered,
+    record_skin_best_wave,
     save_meta_progress,
+    unlock_everything_master,
     unlock_skin,
 )
 from meta_shop_ui import MetaShopUI
+from chest_ui import ArenaChest, ChestRouletteUI
+from encyclopedia_ui import EncyclopediaUI
+from attacks import ScytheBoomerang, SporeCloud, VineWhipSlash
+from events_hazards import (
+    EVENT_DEFS,
+    DynamicEventManager,
+    StealthMole,
+    load_special_enemy_sprites,
+)
+from garden_beds import (
+    CactusSpine,
+    GardenDrop,
+    PLANT_DEFS,
+    PLANT_ORDER,
+    load_garden_sprites,
+    make_garden_beds,
+)
+from replay_systems import (
+    ACHIEVEMENT_DEFS,
+    PLAGUE_BY_ID,
+    RELIC_BY_ID,
+    RunPrepUI,
+    compute_plague_summary,
+    evaluate_achievements,
+    get_daily_challenge,
+)
+from gamepad_support import GamepadManager
 
 
 # --- Resolução de Caminhos (funciona no código-fonte e em .exe empacotado) ---
@@ -109,49 +163,18 @@ def resource_path(relative_path):
 os.chdir(get_app_dir())
 
 
-# --- Voz assíncrona (não trava os 60 FPS do jogo) ---
+# --- Assistente de voz desativado (removido a pedido do usuário) ---
 class VoiceAnnouncer:
     def __init__(self):
-        self.enabled = True
-        self._queue = queue.Queue()
-        self._thread = threading.Thread(target=self._worker, daemon=True)
-        self._thread.start()
-
-    def _worker(self):
-        if pyttsx3 is None:
-            return
-        try:
-            engine = pyttsx3.init()
-            engine.setProperty("rate", 165)
-            engine.setProperty("volume", 0.9)
-        except Exception:
-            return
-        while True:
-            msg = self._queue.get()
-            if msg is None:
-                break
-            if not self.enabled:
-                continue
-            try:
-                engine.say(msg)
-                engine.runAndWait()
-            except Exception:
-                pass
+        self.enabled = False
 
     def say(self, text):
-        if not self.enabled:
-            return
-        while not self._queue.empty():
-            try:
-                self._queue.get_nowait()
-            except queue.Empty:
-                break
-        self._queue.put(text)
+        return
 
 
 # --- Efeitos Visuais: Partículas, Raios, Explosões, Rastros, Textos ---
 class Particle:
-    def __init__(self, x, y, vx, vy, color, size, life, gravity=0.22):
+    def __init__(self, x, y, vx, vy, color, size, life, gravity=0.22, shape="rect", sway=0.0, phase=0.0):
         self.x = x
         self.y = y
         self.vx = vx
@@ -161,10 +184,17 @@ class Particle:
         self.life = life
         self.max_life = life
         self.gravity = gravity
+        self.shape = shape
+        self.sway = sway
+        self.phase = phase
 
     def update(self, dt):
         step = dt * 60.0
-        self.x += self.vx * step
+        if self.shape == "leaf":
+            self.phase += dt * 9.5
+            self.x += (self.vx + math.sin(self.phase) * self.sway) * step
+        else:
+            self.x += self.vx * step
         self.y += self.vy * step
         self.vy += self.gravity * step
         self.life -= dt
@@ -174,6 +204,15 @@ class Particle:
             return
         ratio = max(0.0, self.life / self.max_life)
         sz = max(2, int(self.size * (0.4 + 0.6 * ratio)))
+        if self.shape == "leaf":
+            tilt = int(round(math.sin(self.phase) * 2.0))
+            ix, iy = int(self.x), int(self.y)
+            r1 = pygame.Rect(ix - sz // 2, iy - 2 + tilt, sz + 2, max(3, sz // 2 + 1))
+            r2 = pygame.Rect(ix - sz // 4 + 2, iy - tilt, max(3, sz // 2 + 1), max(3, sz // 2))
+            pygame.draw.rect(surface, COL_OUTLINE, r1.inflate(2, 2))
+            pygame.draw.rect(surface, self.color, r1)
+            pygame.draw.rect(surface, self.color, r2)
+            return
         rect = pygame.Rect(int(self.x - sz // 2), int(self.y - sz // 2), sz, sz)
         pygame.draw.rect(surface, COL_OUTLINE, rect.inflate(2, 2))
         pygame.draw.rect(surface, self.color, rect)
@@ -275,7 +314,7 @@ class ExplosionRing:
 
 
 class FloatingText:
-    def __init__(self, x, y, text, color, font, life=1.0, vy=-55):
+    def __init__(self, x, y, text, color, font, life=1.0, vy=-55, vx=0.0, pop_scale=1.0):
         self.x = x
         self.y = y
         self.text = text
@@ -284,8 +323,11 @@ class FloatingText:
         self.life = life
         self.max_life = life
         self.vy = vy
+        self.vx = vx
+        self.pop_scale = float(pop_scale)
 
     def update(self, dt):
+        self.x += self.vx * dt
         self.y += self.vy * dt
         self.life -= dt
 
@@ -300,6 +342,14 @@ class FloatingText:
         for ox, oy in ((0, 1), (2, 1), (1, 0), (1, 2), (2, 2)):
             temp.blit(out, (ox, oy))
         temp.blit(txt, (1, 1))
+        if self.pop_scale > 1.02:
+            age = max(0.0, self.max_life - self.life)
+            if age < 0.14:
+                cur_s = self.pop_scale - (self.pop_scale - 1.0) * (age / 0.14)
+                nw = max(4, int(round(w * cur_s)))
+                nh = max(4, int(round(h * cur_s)))
+                temp = pygame.transform.scale(temp, (nw, nh))
+                w, h = nw, nh
         temp.set_alpha(alpha)
         surface.blit(temp, (int(self.x - w // 2), int(self.y - h // 2)))
 
@@ -344,6 +394,7 @@ class PlayerShot:
         spin_speed=0.0,
         trail_colors=None,
         prism_redirect=False,
+        boomerang=False,
     ):
         self.x = float(x)
         self.y = float(y)
@@ -362,15 +413,36 @@ class PlayerShot:
         self.spin_speed = float(spin_speed)
         self.trail_colors = trail_colors or [COL_GREEN_LIGHT, COL_WHITE]
         self.prism_redirect = bool(prism_redirect)
+        self.boomerang = bool(boomerang)
+        self.returning = False
         self.angle = 0.0
         self.hit_ids = set()  # evita acertar o mesmo alvo várias vezes no mesmo frame
         self.age = 0.0
 
-    def update(self, dt, width, homing_strength=0.0, target_pos=None):
+    def update(self, dt, width, homing_strength=0.0, target_pos=None, return_pos=None, ground_y=996):
         self.age += dt
         if self.spin_speed:
             self.angle = (self.angle + self.spin_speed * dt) % 360.0
-        if homing_strength > 0 and target_pos is not None:
+        if self.boomerang:
+            if not self.returning and self.age >= 0.42:
+                self.returning = True
+                self.hit_ids.clear()  # permite acertar de novo na volta!
+            if self.returning and return_pos is not None:
+                rx, ry = return_pos
+                dx, dy = rx - self.x, ry - self.y
+                dist = math.hypot(dx, dy)
+                if dist > 6.0:
+                    spd = max(13.5, math.hypot(self.vx, self.vy))
+                    desired_vx = (dx / dist) * spd
+                    desired_vy = (dy / dist) * spd
+                    blend = min(1.0, 9.5 * dt)
+                    self.vx += (desired_vx - self.vx) * blend
+                    self.vy += (desired_vy - self.vy) * blend
+            elif not self.returning:
+                # Desacelera na direção do lançamento antes de voltar!
+                self.vx *= max(0.0, 1.0 - 1.5 * dt)
+                self.vy *= max(0.0, 1.0 - 1.5 * dt)
+        elif homing_strength > 0 and target_pos is not None:
             tx, ty = target_pos
             dx = tx - self.x
             dy = ty - self.y
@@ -387,7 +459,7 @@ class PlayerShot:
         self.x += self.vx * step
         self.y += self.vy * step
 
-        # Ricochete nas laterais e teto (com redirecionamento imediato se tiver Prisma Teleguiado!)
+        # Ricochete nas laterais, teto e chão (com redirecionamento imediato se tiver Prisma Teleguiado!)
         if self.bounces_left > 0:
             bounced = False
             if self.x < 14 and self.vx < 0:
@@ -400,6 +472,10 @@ class PlayerShot:
                 bounced = True
             if self.y < 66 and self.vy < 0:
                 self.y = 66
+                self.vy = -self.vy
+                bounced = True
+            elif self.y > ground_y - 12 and self.vy > 0:
+                self.y = ground_y - 12
                 self.vy = -self.vy
                 bounced = True
             if bounced:
@@ -437,6 +513,9 @@ class MinionEnemy:
         name="Inimigo",
         score_value=35,
         xp_gems=2,
+        is_elite=False,
+        elite_mod=None,
+        elite_split_child=False,
     ):
         self.uid = id(self)
         self.kind_idx = kind_idx
@@ -448,13 +527,16 @@ class MinionEnemy:
         self.name = name
         self.score_value = score_value
         self.xp_gems = xp_gems
+        self.is_elite = bool(is_elite)
+        self.elite_mod = elite_mod
+        self.elite_split_child = bool(elite_split_child)
 
         if archetype == "tank":
-            self.target_y = float(random.randint(145, 225))
+            self.target_y = float(random.randint(155, 255))
         elif archetype == "diver":
-            self.target_y = float(random.randint(120, 185))
+            self.target_y = float(random.randint(130, 210))
         else:
-            self.target_y = float(random.randint(115, 275))
+            self.target_y = float(random.randint(130, 315))
 
         self.hp = hp
         self.max_hp = hp
@@ -465,22 +547,140 @@ class MinionEnemy:
         self.fire_interval = fire_interval
         self.hit_flash = 0.0
         self.slow_timer = 0.0
+        self.heal_timer = random.uniform(2.6, 3.8)
 
-        # Mecânica de mergulho para inimigos 'diver'
+        # Mecânica de mergulho ('diver') e perseguição corpo-a-corpo com bote ('chaser')
         self.dive_cooldown = random.uniform(2.6, 4.4)
         self.telegraph_timer = 0.0
         self.diving = False
         self.dive_vx = 0.0
         self.dive_vy = 0.0
+        self.melee_cd = 0.0
+        self.lunge_cd = random.uniform(1.0, 2.0)
+        self.lunge_telegraph = 0.0
+        self.lunge_timer = 0.0
+        self.lunge_vx = 0.0
+        self.lunge_vy = 0.0
+        self.vy = 0.0
+        self.facing_right = True
+        self.roll_angle = 0.0
+        self.acid_timer = random.uniform(1.6, 2.6)
+        self.detonate_ready = False
 
-    def update(self, dt, width, slow_factor, player_x=None, ground_y=674):
+    def is_ground_melee(self):
+        return self.archetype in ("chaser", "acid_slug", "hopper", "boom_ant", "pill_bug")
+
+    def update(self, dt, width, slow_factor, player_x=None, player_y=None, ground_y=674):
         if self.slow_timer > 0:
             self.slow_timer = max(0.0, self.slow_timer - dt)
+        if self.melee_cd > 0:
+            self.melee_cd = max(0.0, self.melee_cd - dt)
         frost_mult = 0.65 if self.slow_timer > 0 else 1.0
         step_dt = dt * slow_factor * frost_mult
-        self.phase += step_dt * (6.4 if self.archetype == "zigzag" else 4.2)
+        self.phase += step_dt * (7.2 if self.is_ground_melee() else (6.4 if self.archetype == "zigzag" else 4.2))
         if self.hit_flash > 0:
             self.hit_flash = max(0.0, self.hit_flash - dt)
+
+        if self.is_ground_melee():
+            tx = player_x if player_x is not None else width * 0.5
+            ty = (player_y - 34.0) if player_y is not None else (ground_y - 34.0)
+            dx = tx - self.x
+            dy = ty - self.y
+            dist = max(1.0, math.hypot(dx, dy))
+            chase_spd = max(130.0, min(285.0, self.base_speed * 1.12))
+            self.facing_right = dx >= 0
+            self.fire_timer = 999.0
+
+            if self.archetype == "acid_slug":
+                # Lesma Ácida: rasteja no chão/blocos deixando poças de ácido atrás de si!
+                self.x += (1.0 if dx >= 0 else -1.0) * chase_spd * 0.68 * step_dt
+                self.y += (ground_y - 22.0 - self.y) * min(1.0, 10.0 * step_dt)
+                self.acid_timer -= step_dt
+            elif self.archetype == "hopper":
+                # Gafanhoto Saltador: pula em arcos altos até os fardos de feno atrás do jogador!
+                if self.lunge_cd > 0:
+                    self.lunge_cd = max(0.0, self.lunge_cd - step_dt)
+                if self.lunge_telegraph > 0:
+                    self.lunge_telegraph = max(0.0, self.lunge_telegraph - step_dt)
+                    if self.lunge_telegraph <= 0:
+                        self.vy = -760.0
+                        self.lunge_vx = max(-380.0, min(380.0, dx * 1.35))
+                        self.lunge_cd = 1.65
+                elif self.y < ground_y - 24.0 or self.vy < 0:
+                    self.vy += 1650.0 * step_dt
+                    self.x += self.lunge_vx * step_dt
+                    self.y += self.vy * step_dt
+                    if self.y >= ground_y - 22.0 and self.vy > 0:
+                        self.y = float(ground_y - 22.0)
+                        self.vy = 0.0
+                else:
+                    self.y = float(ground_y - 22.0)
+                    if self.lunge_cd <= 0:
+                        self.lunge_telegraph = 0.34
+            elif self.archetype == "boom_ant":
+                # Formiga Explosiva: corre até o jogador, pisca o pavio (!) e detona em área!
+                if self.lunge_telegraph > 0:
+                    self.lunge_telegraph = max(0.0, self.lunge_telegraph - step_dt)
+                    if self.lunge_telegraph <= 0:
+                        self.detonate_ready = True
+                else:
+                    self.x += (1.0 if dx >= 0 else -1.0) * chase_spd * 1.18 * step_dt
+                    self.y += (ground_y - 20.0 - self.y) * min(1.0, 12.0 * step_dt)
+                    if dist < 125.0:
+                        self.lunge_telegraph = 0.45
+            elif self.archetype == "pill_bug":
+                # Tatu-Bola: carrega giro e rola em alta velocidade pelo chão quicando nas bordas!
+                if self.lunge_cd > 0:
+                    self.lunge_cd = max(0.0, self.lunge_cd - step_dt)
+                if self.lunge_telegraph > 0:
+                    self.lunge_telegraph = max(0.0, self.lunge_telegraph - step_dt)
+                    self.roll_angle = (self.roll_angle + 900.0 * step_dt) % 360.0
+                    if self.lunge_telegraph <= 0:
+                        self.lunge_timer = 1.15
+                        self.lunge_vx = (1.0 if dx >= 0 else -1.0) * max(360.0, chase_spd * 1.75)
+                        self.lunge_cd = 1.8
+                elif self.lunge_timer > 0:
+                    self.lunge_timer = max(0.0, self.lunge_timer - step_dt)
+                    self.x += self.lunge_vx * step_dt
+                    self.roll_angle = (self.roll_angle - (1 if self.lunge_vx >= 0 else -1) * 720.0 * step_dt) % 360.0
+                    if self.x <= 42.0:
+                        self.lunge_vx = abs(self.lunge_vx)
+                    elif self.x >= width - 42.0:
+                        self.lunge_vx = -abs(self.lunge_vx)
+                else:
+                    self.x += (1.0 if dx >= 0 else -1.0) * chase_spd * 0.45 * step_dt
+                    self.roll_angle = (self.roll_angle - (1 if dx >= 0 else -1) * 260.0 * step_dt) % 360.0
+                    if self.lunge_cd <= 0:
+                        self.lunge_telegraph = 0.36
+                self.y += (ground_y - 22.0 - self.y) * min(1.0, 12.0 * step_dt)
+            else:
+                if self.lunge_cd > 0:
+                    self.lunge_cd = max(0.0, self.lunge_cd - step_dt)
+                if self.lunge_telegraph > 0:
+                    self.lunge_telegraph = max(0.0, self.lunge_telegraph - step_dt)
+                    self.x -= (dx / dist) * 35.0 * step_dt
+                    if self.lunge_telegraph <= 0:
+                        self.lunge_timer = 0.30
+                        lunge_spd = chase_spd * 1.95
+                        self.lunge_vx = (dx / dist) * lunge_spd
+                        self.lunge_vy = (dy / dist) * lunge_spd
+                        self.lunge_cd = 2.3
+                elif self.lunge_timer > 0:
+                    self.lunge_timer = max(0.0, self.lunge_timer - step_dt)
+                    self.x += self.lunge_vx * step_dt
+                    self.y += self.lunge_vy * step_dt
+                elif self.melee_cd > 0:
+                    self.x -= (dx / dist) * chase_spd * 0.55 * step_dt
+                    self.y -= (dy / dist) * chase_spd * 0.35 * step_dt
+                else:
+                    if dist < 265.0 and self.lunge_cd <= 0:
+                        self.lunge_telegraph = 0.38
+                    else:
+                        self.x += (dx / dist) * chase_spd * step_dt
+                        self.y += (dy / dist) * chase_spd * step_dt + math.sin(self.phase) * 32.0 * step_dt
+            self.x = max(36.0, min(width - 36.0, self.x))
+            self.y = max(92.0, min(ground_y - 20.0, self.y))
+            return
 
         if self.archetype == "diver":
             if self.telegraph_timer > 0:
@@ -518,7 +718,7 @@ class MinionEnemy:
         else:
             amp = 68.0 if self.archetype == "zigzag" else (16.0 if self.archetype == "tank" else 30.0)
             self.y += math.sin(self.phase) * amp * step_dt
-            self.y = max(84.0, min(330.0, self.y))
+            self.y = max(84.0, min(375.0, self.y))
 
         self.x += self.vx * step_dt
         if self.x < 100:
@@ -556,10 +756,15 @@ class XPGem:
         self.y += self.vy * step
         self.vy = min(3.4, self.vy + 0.14 * step)
         self.vx *= 0.96
-        if platforms and self.vy >= 0:
+        if platforms:
             for plat in platforms:
                 if plat.rect.left - 8 <= self.x <= plat.rect.right + 8:
-                    if prev_y <= plat.rect.top - 4 and self.y >= plat.rect.top - 8:
+                    if self.vy >= 0 and prev_y <= plat.rect.top - 2 and self.y >= plat.rect.top - 8:
+                        self.y = float(plat.rect.top - 8)
+                        self.vy = 0.0
+                        self.vx *= 0.85
+                        return
+                    if plat.rect.top <= self.y <= plat.rect.bottom:
                         self.y = float(plat.rect.top - 8)
                         self.vy = 0.0
                         self.vx *= 0.85
@@ -655,13 +860,16 @@ class SkyCollectible:
 class AtaqueAHortaGame:
     WIDTH = 1280
     HEIGHT = 720
-    GROUND_Y = 664
+    WORLD_W = 1920
+    WORLD_H = 1080
+    GROUND_Y = 996
     BASE_MAX_LIVES = 5
     CAMPAIGN_WAVES_PER_STAGE = 5
 
     MODE_LABELS = {
         "CAMPAIGN": "CAMPANHA",
         "INFINITE": "INFINITO",
+        "DAILY": "DIÁRIO",
         "ARCADE": "ARCADE",
     }
 
@@ -688,19 +896,34 @@ class AtaqueAHortaGame:
         else:
             self.display = pygame.display.set_mode(self.windowed_size, pygame.RESIZABLE)
         self.screen = pygame.Surface((self.WIDTH, self.HEIGHT))
+        self.hud_layer = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+        self._native_world_frame = False
+        self._native_world_offset = (0, 0)
         self.vp_x = 0
         self.vp_y = 0
         self.vp_w = init_w
         self.vp_h = init_h
         self._update_viewport()
         pygame.display.set_caption("Ataque à Horta - Roguelike")
+        try:
+            pygame.mouse.set_visible(False)
+        except Exception:
+            pass
+        self.cursor_pointer, self.cursor_crosshair = self._make_pixel_cursors()
+        self.crosshair_kick = 0.0
+        self.weapon_recoil = 0.0
+        self.muzzle_flash_timer = 0.0
+        self.aim_line_btn_rect = pygame.Rect(self.WIDTH - 246, 60, 118, 24)
         self.clock = pygame.time.Clock()
 
         for icone_candidato in ("recursos/gameIcon.png", "recursos/gameIcon.ico"):
             icone_path = resource_path(icone_candidato)
             if os.path.exists(icone_path):
                 try:
-                    pygame.display.set_icon(pygame.image.load(icone_path))
+                    raw_icon = pygame.image.load(icone_path).convert_alpha()
+                    if raw_icon.get_width() > 64 or raw_icon.get_height() > 64:
+                        raw_icon = pygame.transform.smoothscale(raw_icon, (64, 64))
+                    pygame.display.set_icon(raw_icon)
                     break
                 except pygame.error:
                     pass
@@ -739,6 +962,7 @@ class AtaqueAHortaGame:
         self.player_anims = load_player_animations(self.raw_player, scale=3, skin_id=self.player_skin_id)
         menu_player_anims = load_player_animations(self.raw_player, scale=4, skin_id=self.player_skin_id)
         self.skin_proj_sprites = make_skin_projectile_sprites(self.player_skin_id)
+        self.skin_weapon_sprites = make_skin_weapon_sprite(self.player_skin_id)
         self.player_img_right = self.player_anims["right"]["idle"][0]
         self.player_img_left = self.player_anims["left"]["idle"][0]
 
@@ -748,16 +972,22 @@ class AtaqueAHortaGame:
         self.boss_configs = load_all_bosses(raw_enemy, raw_proj)
         self.minion_sprites = load_minion_sprites(raw_enemy)
         self.stage_enemies = load_themed_stage_enemies(raw_enemy)
-        self.stage_maps = build_stage_maps(self.WIDTH, self.HEIGHT, raw_bg_game)
-        self.platforms = make_arena_platforms(self.WIDTH, self.GROUND_Y)
+        self.world_surface = pygame.Surface((self.WORLD_W, self.WORLD_H))
+        self.stage_maps = build_stage_maps(self.WORLD_W, self.WORLD_H, raw_bg_game)
+        self.platforms = make_arena_platforms(self.WORLD_W, self.GROUND_Y)
+        self.victory_bg = pygame.transform.scale(self.stage_maps[5], (self.WIDTH, self.HEIGHT))
         self.enemy_img = self.boss_configs[0]["frames"][0]
         self.proj_img = self.boss_configs[0]["proj_sprite"]
 
         # Monta tela de Game Over 1280x720 preservando o banner "VOCÊ PERDEU!" + cerca proporcional
         self.bg_die = pygame.Surface((self.WIDTH, self.HEIGHT))
         self.bg_die.fill((52, 134, 182))
-        fence_y = self.HEIGHT - 144
-        self.bg_die.blit(self.stage_maps[0].subsurface(pygame.Rect(0, fence_y, self.WIDTH, 144)), (0, fence_y))
+        src_fence_h = int(round(self.WORLD_H * 0.195))
+        fence_strip = pygame.transform.scale(
+            self.stage_maps[0].subsurface(pygame.Rect(0, self.WORLD_H - src_fence_h, self.WORLD_W, src_fence_h)),
+            (self.WIDTH, 144),
+        )
+        self.bg_die.blit(fence_strip, (0, self.HEIGHT - 144))
         die_header = raw_die.subsurface(pygame.Rect(0, 0, raw_die.get_width(), 260))
         self.bg_die.blit(die_header, ((self.WIDTH - raw_die.get_width()) // 2, 0))
 
@@ -767,6 +997,11 @@ class AtaqueAHortaGame:
         self.xp_gem_img = make_xp_gem_sprite(scale=3)
         self.xp_gem_tiny_img = make_tiny_xp_gem_sprite(scale=2)
         self.orbital_img = make_orbital_sprite(scale=3)
+        self.chest_img = make_chest_sprite(scale=3, opened=False)
+        self.garden_sprites = load_garden_sprites()
+        self.special_enemy_sprites = load_special_enemy_sprites()
+        self.ground_enemy_sprites = make_ground_enemy_sprites()
+        self.event_mgr = DynamicEventManager()
 
         self.collectible_sprites = {
             "tomato": make_tomato_sprite(scale=3),
@@ -782,6 +1017,7 @@ class AtaqueAHortaGame:
         self.hud_speed_icon = make_speed_sprite(scale=2)
         self.hud_clock_icon = make_clock_sprite(scale=2)
         self.show_hitboxes = False
+        self.glitch_flash = 0.0
 
         # Menu animado + Draft de Cartas Roguelike
         self.menu_scene = AnimatedMenuScene(
@@ -805,6 +1041,39 @@ class AtaqueAHortaGame:
         self.skins_return_state = "MENU"
         self.meta_shop_ui = MetaShopUI(self.WIDTH, self.HEIGHT)
         self.meta_shop_return_state = "MENU"
+        self.chest_ui = ChestRouletteUI(self.WIDTH, self.HEIGHT)
+        self.encyclopedia_ui = EncyclopediaUI(self.WIDTH, self.HEIGHT)
+        self.encyclopedia_return_state = "MENU"
+        bestiary_sprs = {}
+        for bcfg in self.boss_configs:
+            bestiary_sprs[f"boss_{bcfg['pattern']}"] = bcfg["frames"][0]
+        bestiary_sprs["mole"] = self.special_enemy_sprites["mole"]
+        bestiary_sprs["healer_bee"] = self.special_enemy_sprites["healer_bee"]
+        bestiary_sprs["armored_beetle"] = self.special_enemy_sprites["armored_beetle"]
+        if self.stage_enemies and len(self.stage_enemies[0]) >= 3:
+            bestiary_sprs["floater"] = self.stage_enemies[0][0]["sprite"]
+            bestiary_sprs["diver"] = self.stage_enemies[0][1]["sprite"]
+            bestiary_sprs["tank"] = self.stage_enemies[0][2]["sprite"]
+        self.encyclopedia_ui.set_bestiary_sprites(bestiary_sprs)
+        self.gamepad = GamepadManager()
+        self.dps_events = deque()
+        self.current_dps = 0.0
+        self.peak_dps = 0.0
+        self.run_elapsed_seconds = 0.0
+        self.draft_focus_idx = 0
+        self.run_prep_ui = RunPrepUI(self.WIDTH, self.HEIGHT)
+        self.shrine_ui = ShrineEventUI(self.WIDTH, self.HEIGHT)
+        self.extra_elite_next_wave = 0
+        self.run_prep_return_state = "MENU"
+        self.active_relic_id = "none"
+        self.active_plague_levels = {}
+        self.plague_summary = compute_plague_summary({})
+        self.daily_info = None
+        self.saved_normal_skin_id = None
+        self.ach_toasts = []
+        self.boss_took_damage = False
+        self.flawless_boss_this_run = False
+        self.run_fusions_count = 0
         self.last_run_spoils = {"total": 0, "from_score": 0, "from_progress": 0, "bonus_mult": 1.0}
         self.menu_fonts = {
             "title": self.font_title,
@@ -816,10 +1085,21 @@ class AtaqueAHortaGame:
         }
 
         # Estado global / Hub
-        self.state = "MENU"  # MENU, HOW_TO_PLAY, RANKING, SETTINGS, STORY_CUTSCENE, PLAYING, UPGRADE_DRAFT, PAUSED, GAME_OVER, VICTORY
+        self.state = "MENU"  # NICK_SETUP, MENU, HOW_TO_PLAY, RANKING, SETTINGS, STORY_CUTSCENE, PLAYING, UPGRADE_DRAFT, PAUSED, GAME_OVER, VICTORY
         self.apply_settings(apply_display=False)
         self.selected_mode = "CAMPAIGN"  # CAMPAIGN, INFINITE, ARCADE
-        self.player_name = get_last_player_name() or "Jogador"
+        saved_nick = str(self.settings.get("player_name", "") or "").strip()
+        if not saved_nick:
+            legacy_nick = (get_last_player_name() or "").strip()
+            if legacy_nick:
+                saved_nick = legacy_nick[:16]
+                self.settings["player_name"] = saved_nick
+                self.settings = save_settings(self.settings)
+        self.player_name = saved_nick
+        if self.player_name.strip().upper() == MASTER_UNLOCK_CODE:
+            unlock_everything_master(self.meta, [a["id"] for a in ACHIEVEMENT_DEFS], list(EVOLUTION_BY_ID.keys()))
+            self.meta = save_meta_progress(self.meta)
+        self.nick_setup_draft = ""
         self.input_active = False
         self.voice_listening = False
         self.menu_feedback = ""
@@ -843,6 +1123,10 @@ class AtaqueAHortaGame:
         self.story_map_name = ""
         self.pause_feedback = ""
         self.pause_feedback_timer = 0.0
+        self.pause_confirm_give_up = False
+        self.pause_confirm_menu = False
+        self.last_run_gave_up = False
+        self._vignette_cache = {}
 
         # Roguelike Build & Draft state
         self.build = PlayerBuild()
@@ -856,23 +1140,28 @@ class AtaqueAHortaGame:
         self.sun_angle = 0.0
         self.orbital_angle = 0.0
         self.clouds = [
-            {"x": 110.0, "y": 118.0, "speed": 14.0, "scale": 1.1},
-            {"x": 460.0, "y": 165.0, "speed": 9.0, "scale": 0.9},
-            {"x": 790.0, "y": 135.0, "speed": 12.0, "scale": 1.0},
+            {"x": 140.0, "y": 140.0, "speed": 15.0, "scale": 1.15},
+            {"x": 580.0, "y": 210.0, "speed": 10.0, "scale": 0.95},
+            {"x": 1060.0, "y": 165.0, "speed": 13.0, "scale": 1.05},
+            {"x": 1520.0, "y": 235.0, "speed": 11.0, "scale": 0.9},
+            {"x": 340.0, "y": 395.0, "speed": 7.5, "scale": 0.85},
+            {"x": 1240.0, "y": 430.0, "speed": 6.5, "scale": 0.8},
         ]
         self.ambient_motes = [
             {
-                "x": random.uniform(20, self.WIDTH - 20),
-                "y": random.uniform(95, 540),
+                "x": random.uniform(20, self.WORLD_W - 20),
+                "y": random.uniform(95, self.GROUND_Y - 110),
                 "vx": random.uniform(-12, 12),
                 "vy": random.uniform(-22, -8),
                 "phase": random.uniform(0, 6.28),
                 "size": random.choice([3, 4, 5]),
             }
-            for _ in range(24)
+            for _ in range(28)
         ]
+        self.ambient_life = StageAmbientLife(self.WORLD_W, self.WORLD_H)
 
-        self._init_run_state()
+        self._init_run_state(show_story=False)
+        self.state = "MENU" if self.player_name else "NICK_SETUP"
 
     # --- Gerenciamento de Janela Responsiva, Proporção e Tela Cheia ---
     def _update_viewport(self):
@@ -919,18 +1208,189 @@ class AtaqueAHortaGame:
         if sync_setting and hasattr(self, "settings"):
             self.settings["fullscreen"] = self.is_fullscreen
             save_settings(self.settings)
+        try:
+            pygame.mouse.set_visible(False)
+        except Exception:
+            pass
         self._update_viewport()
 
+    def _make_pixel_cursors(self):
+        """Gera cursores pixel-art próprios (ponteiro dourado para menus + mira para combate)."""
+        from pixel_art import _render_pixel_grid
+        ptr_grid = [
+            "OO........",
+            "OWO.......",
+            "OWYO......",
+            "OWYYO.....",
+            "OWYYYO....",
+            "OWYYYYO...",
+            "OWYYYYYO..",
+            "OWYYDDYYO.",
+            "OWYYOOOOOO",
+            "OWYOYO....",
+            "OWO.OYO...",
+            "OO...OYO..",
+            "......OO..",
+        ]
+        ptr_pal = {
+            "O": COL_OUTLINE,
+            "W": (255, 252, 224),
+            "Y": COL_GOLD,
+            "D": (196, 134, 34),
+        }
+        pointer = _render_pixel_grid(ptr_grid, ptr_pal, 3)
+
+        aim_grid = [
+            "....OO....",
+            "....OY....",
+            "..OOYYOO..",
+            ".OY....YO.",
+            "OY..WW..YO",
+            "OY..WW..YO",
+            ".OY....YO.",
+            "..OOYYOO..",
+            "....OY....",
+            "....OO....",
+        ]
+        aim_pal = {
+            "O": COL_OUTLINE,
+            "Y": COL_GOLD,
+            "W": COL_GREEN_LIGHT,
+        }
+        crosshair = _render_pixel_grid(aim_grid, aim_pal, 3)
+        return pointer, crosshair
+
+    def get_aim_world_pos(self):
+        mx, my = self.get_virtual_mouse()
+        wx = mx * self.WORLD_W / float(self.WIDTH)
+        wy = my * self.WORLD_H / float(self.HEIGHT)
+        return (wx, wy)
+
+    def _draw_hotline_crosshair(self, surface, mx, my):
+        """Renderiza o estilo de mira escolhido na tela de Personagens."""
+        style = self.settings.get("crosshair_style", "hotline")
+        draw_crosshair_style(surface, style, mx, my, kick=getattr(self, "crosshair_kick", 0.0))
+        if self.player_skin_id == "debug_stickman":
+            # Hitbox wireframe + coordenadas em tempo real ao redor da mira!
+            t = pygame.time.get_ticks() / 1000.0
+            pulse = 18 + int(round(math.sin(t * 14.0) * 2.0))
+            box = pygame.Rect(int(mx - pulse), int(my - pulse), pulse * 2, pulse * 2)
+            pygame.draw.rect(surface, (72, 255, 118), box, 1)
+            # Cantoneiras magenta de debug
+            c_len = 5
+            mc = (255, 56, 224)
+            pygame.draw.line(surface, mc, (box.left - 2, box.top - 2), (box.left + c_len, box.top - 2), 2)
+            pygame.draw.line(surface, mc, (box.left - 2, box.top - 2), (box.left - 2, box.top + c_len), 2)
+            pygame.draw.line(surface, mc, (box.right + 1, box.bottom + 1), (box.right - c_len, box.bottom + 1), 2)
+            pygame.draw.line(surface, mc, (box.right + 1, box.bottom + 1), (box.right + 1, box.bottom - c_len), 2)
+            wx, wy = self.get_aim_world_pos()
+            coord_txt = f"[{int(wx)},{int(wy)}]"
+            draw_text_outlined(surface, coord_txt, self.font_small, (72, 255, 118), (int(mx), box.bottom + 11), center=True, offset=1)
+
+    def _draw_player_weapon(self, world):
+        """Desenha a arma exclusiva do personagem girando 360° na direção da mira, com recuo e muzzle flash!"""
+        wpack = getattr(self, "skin_weapon_sprites", None)
+        if not wpack:
+            return
+        sx = self.player_x
+        sy = self.player_y - 40.0
+        ax, ay = self.get_aim_world_pos()
+        ang = math.atan2(ay - sy, ax - sx)
+        aim_left = math.cos(ang) < 0
+        base_spr = wpack["left"] if aim_left else wpack["right"]
+        rot_spr = pygame.transform.rotate(base_spr, -math.degrees(ang))
+        recoil_px = self.weapon_recoil * 9.0
+        reach = 22.0 - recoil_px
+        ux, uy = math.cos(ang), math.sin(ang)
+        px_v, py_v = -uy, ux
+
+        offsets = [(px_v * 11.0, py_v * 11.0), (-px_v * 11.0, -py_v * 11.0)] if wpack.get("dual") else [(0.0, 0.0)]
+        for ox, oy in offsets:
+            wx = sx + ox + ux * reach
+            wy = sy + oy + uy * reach
+            world.blit(rot_spr, rot_spr.get_rect(center=(int(wx), int(wy))))
+            if self.muzzle_flash_timer > 0:
+                tip_x = int(sx + ox + ux * (reach + 18.0))
+                tip_y = int(sy + oy + uy * (reach + 18.0))
+                fl_r = int(8 + 6 * (self.muzzle_flash_timer / 0.075))
+                pygame.draw.circle(world, COL_GOLD, (tip_x, tip_y), fl_r)
+                pygame.draw.circle(world, COL_WHITE, (tip_x, tip_y), max(3, fl_r // 2))
+
+    def _draw_aim_line(self, world):
+        """Desenha linha de mira tracejada animada do herói até o cursor no mundo."""
+        if not self.settings.get("show_aim_line", True):
+            return
+        sx = self.player_x
+        sy = self.player_y - 54.0
+        tx, ty = self.get_aim_world_pos()
+        dx = tx - sx
+        dy = ty - sy
+        dist = math.hypot(dx, dy)
+        if dist < 24.0:
+            return
+        ux, uy = dx / dist, dy / dist
+        t = pygame.time.get_ticks() / 1000.0
+        dash_len = 16.0
+        step = 30.0
+        offset = (t * 95.0) % step
+        line_surf = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+        d = 26.0 + offset
+        while d < dist - 14.0:
+            d2 = min(d + dash_len, dist - 10.0)
+            p1 = (int(sx + ux * d), int(sy + uy * d))
+            p2 = (int(sx + ux * d2), int(sy + uy * d2))
+            pygame.draw.line(line_surf, (255, 96, 178, 120), p1, p2, 5)
+            pygame.draw.line(line_surf, (255, 244, 180, 210), p1, p2, 2)
+            d += step
+        world.blit(line_surf, (0, 0))
+
+    def _draw_custom_cursor(self, surface):
+        if getattr(self, "gamepad", None) and self.gamepad.using_gamepad:
+            return
+        mx, my = self.get_virtual_mouse()
+        if mx < 0 or my < 0 or mx > self.WIDTH or my > self.HEIGHT:
+            return
+        if self.state == "PLAYING":
+            self._draw_hotline_crosshair(surface, mx, my)
+        else:
+            surface.blit(self.cursor_pointer, (mx - 1, my - 1))
+
     def _present_frame(self):
+        native_play = (
+            self._native_world_frame
+            and self.state == "PLAYING"
+            and self.vp_w > self.WIDTH
+            and self.vp_h > self.HEIGHT
+        )
+        self._native_world_frame = False
+        target_hud = self.hud_layer if native_play else self.screen
+
         if self.settings.get("show_fps", False):
             fps_val = int(round(self.clock.get_fps()))
-            fps_rect = pygame.Rect(self.WIDTH - 94, self.HEIGHT - 64, 82, 22)
-            pygame.draw.rect(self.screen, (18, 12, 10), fps_rect)
-            pygame.draw.rect(self.screen, COL_GOLD, fps_rect, 2)
-            draw_text_outlined(self.screen, f"FPS: {fps_val}", self.font_small, COL_GOLD, fps_rect.center, center=True, offset=1)
+            fps_y = 60 if self.state == "PLAYING" else (self.HEIGHT - 34)
+            fps_rect = pygame.Rect(self.WIDTH - 96, fps_y, 84, 24)
+            bg_f = pygame.Surface((fps_rect.width, fps_rect.height), pygame.SRCALPHA)
+            pygame.draw.rect(bg_f, (18, 16, 22, 210), (0, 0, fps_rect.width, fps_rect.height), border_radius=5)
+            target_hud.blit(bg_f, fps_rect.topleft)
+            pygame.draw.rect(target_hud, (118, 198, 142), fps_rect, 1, border_radius=5)
+            draw_text_outlined(target_hud, f"FPS {fps_val}", self.font_small, COL_GREEN_LIGHT, fps_rect.center, center=True, offset=1)
+
+        self._draw_custom_cursor(target_hud)
 
         self.display.fill((14, 10, 8))
-        if self.vp_w == self.WIDTH and self.vp_h == self.HEIGHT:
+        if native_play:
+            # Renderização nítida nativa 1920x1080 sem downscale->upscale borrado em Tela Cheia!
+            ox, oy = self._native_world_offset
+            sx_o = int(round(ox * self.vp_w / float(self.WIDTH)))
+            sy_o = int(round(oy * self.vp_h / float(self.HEIGHT)))
+            if self.vp_w == self.WORLD_W and self.vp_h == self.WORLD_H:
+                self.display.blit(self.world_surface, (self.vp_x + sx_o, self.vp_y + sy_o))
+            else:
+                w_scaled = pygame.transform.scale(self.world_surface, (self.vp_w, self.vp_h))
+                self.display.blit(w_scaled, (self.vp_x + sx_o, self.vp_y + sy_o))
+            hud_scaled = pygame.transform.scale(self.hud_layer, (self.vp_w, self.vp_h))
+            self.display.blit(hud_scaled, (self.vp_x, self.vp_y))
+        elif self.vp_w == self.WIDTH and self.vp_h == self.HEIGHT:
             self.display.blit(self.screen, (self.vp_x, self.vp_y))
         else:
             if self.settings.get("smooth_scale", False):
@@ -965,7 +1425,7 @@ class AtaqueAHortaGame:
                 pygame.mixer.music.set_volume(mus_vol)
             except Exception:
                 pass
-            in_match = self.state in ("PLAYING", "UPGRADE_DRAFT", "STORY_CUTSCENE")
+            in_match = self.state in ("PLAYING", "UPGRADE_DRAFT", "STORY_CUTSCENE", "CHEST_ROULETTE")
             if mus_on and in_match:
                 if not pygame.mixer.music.get_busy():
                     pygame.mixer.music.play(-1)
@@ -983,25 +1443,48 @@ class AtaqueAHortaGame:
 
     def open_settings(self, return_state="MENU"):
         self.settings_draft = dict(self.settings)
+        self.settings_draft["player_name"] = self.player_name
+        self.settings_ui.editing_nick = False
         self.settings_return_state = return_state
         self.state = "SETTINGS"
 
+    def _check_master_unlock_nickname(self, nick):
+        if str(nick or "").strip().upper() == MASTER_UNLOCK_CODE:
+            unlock_everything_master(self.meta, [a["id"] for a in ACHIEVEMENT_DEFS], list(EVOLUTION_BY_ID.keys()))
+            self.meta = save_meta_progress(self.meta)
+            self.sfx.play("jackpot")
+            self.ach_toasts.append({
+                "ach": {"name": "MODO DEUS [0xFF] ATIVADO!", "desc": "100% Skins, Troféus, Fusões, Melhorias e Espólios!"},
+                "timer": 5.5,
+            })
+            self.menu_feedback = "MODO DEUS ATIVADO! 100% DO JOGO DESBLOQUEADO!"
+            self.menu_feedback_timer = 5.0
+            return True
+        return False
+
     def _save_and_apply_settings(self):
+        self.settings_ui.editing_nick = False
+        new_nick = str(self.settings_draft.get("player_name", "") or "").strip()[:16]
+        if new_nick:
+            self.player_name = new_nick
+            self.settings_draft["player_name"] = new_nick
         self.settings = save_settings(self.settings_draft)
         self.apply_settings(apply_display=True)
-        if self.settings_return_state == "MENU":
+        unlocked_all = self._check_master_unlock_nickname(self.player_name)
+        if self.settings_return_state == "MENU" and not unlocked_all:
             self.menu_feedback = "Configurações gravadas e aplicadas!"
             self.menu_feedback_timer = 2.6
         self.state = self.settings_return_state
 
-    def apply_player_skin(self, skin_id, persist=True):
+    def apply_player_skin(self, skin_id, persist=True, allow_locked=False):
         info = get_skin_info(skin_id)
-        if not is_skin_unlocked(self.meta, info["id"]):
+        if not allow_locked and not is_skin_unlocked(self.meta, info["id"]):
             info = get_skin_info("classic")
         self.player_skin_id = info["id"]
         self.player_anims = load_player_animations(self.raw_player, scale=3, skin_id=self.player_skin_id)
         menu_anims = load_player_animations(self.raw_player, scale=4, skin_id=self.player_skin_id)
         self.skin_proj_sprites = make_skin_projectile_sprites(self.player_skin_id)
+        self.skin_weapon_sprites = make_skin_weapon_sprite(self.player_skin_id)
         self.player_img_right = self.player_anims["right"]["idle"][0]
         self.player_img_left = self.player_anims["left"]["idle"][0]
         self.menu_scene.set_player_anims(menu_anims, skin_name=info["name"])
@@ -1010,8 +1493,14 @@ class AtaqueAHortaGame:
             self.settings = save_settings(self.settings)
         return info
 
+    def _restore_daily_skin(self):
+        if self.saved_normal_skin_id is not None:
+            orig = self.saved_normal_skin_id
+            self.saved_normal_skin_id = None
+            self.apply_player_skin(orig, persist=False)
+
     def open_skins(self, return_state="MENU"):
-        self.skins_ui.open(self.player_skin_id)
+        self.skins_ui.open(self.player_skin_id, crosshair_style=self.settings.get("crosshair_style", "hotline"))
         self.skins_return_state = return_state
         self.state = "SKINS"
 
@@ -1020,16 +1509,106 @@ class AtaqueAHortaGame:
         self.meta_shop_return_state = return_state
         self.state = "META_SHOP"
 
-    def is_roguelike_mode(self):
-        return self.selected_mode in ("CAMPAIGN", "INFINITE")
+    def open_encyclopedia(self, return_state="MENU", tab="FUSIONS"):
+        build_ref = self.build if return_state == "PAUSED" else None
+        self.encyclopedia_ui.open(tab=tab, build=build_ref)
+        self.encyclopedia_return_state = return_state
+        self.state = "ENCYCLOPEDIA"
 
-    def _init_run_state(self, keep_score=False, next_loop=False):
-        self.player_x = self.WIDTH / 2.0
-        self.player_y = float(self.GROUND_Y)
+    def open_run_prep(self, return_state="MENU"):
+        self.run_prep_return_state = return_state
+        self.state = "RUN_PREP"
+
+    def is_roguelike_mode(self):
+        return self.selected_mode in ("CAMPAIGN", "INFINITE", "DAILY")
+
+    def is_infinite_like(self):
+        return self.selected_mode in ("INFINITE", "DAILY")
+
+    def _max_jumps(self):
+        air_bonus = self.build.lv("air_jump") + (1 if self.active_relic_id == "spring_boots" else 0)
+        return 1 + min(3, air_bonus)
+
+    def _is_boss_enraged(self):
+        return self.boss_hp <= self.boss_max_hp * self.plague_summary.get("boss_rage_hp_ratio", 0.5)
+
+    def _relic_spoils_mult(self):
+        return 1.45 if self.active_relic_id == "dark_scarecrow" else 1.0
+
+    def _total_spoils_mult(self):
+        return (
+            get_meta_bonuses(self.meta)["spoils_mult"]
+            * self.event_mgr.spoils_mult
+            * self.plague_summary.get("spoils_mult", 1.0)
+            * self._relic_spoils_mult()
+        )
+
+    def _check_achievements(self, victory=False, plague_boss_cleared=0):
+        run_ctx = {
+            "infinite_wave": self.infinite_wave if self.is_infinite_like() else 0,
+            "flawless_boss": self.flawless_boss_this_run,
+            "run_fusions": self.run_fusions_count,
+            "campaign_victory": bool(victory and self.selected_mode == "CAMPAIGN"),
+            "plague_boss_cleared": int(plague_boss_cleared),
+        }
+        newly = evaluate_achievements(self.meta, run_ctx)
+        easter_new = check_and_unlock_easter_egg_skin(self.meta, len(ACHIEVEMENT_DEFS))
+        if newly or easter_new:
+            self.meta = save_meta_progress(self.meta)
+            for ach in newly:
+                self.ach_toasts.append({"ach": ach, "timer": 4.2})
+            if easter_new:
+                self.ach_toasts.append({
+                    "ach": {"name": "EASTER EGG: ENTITY_0x00", "desc": "100% Skins + 100% Troféus!"},
+                    "timer": 5.5,
+                })
+            self.sfx.play("jackpot")
+        return newly
+
+    def _find_safe_floor_y(self, x, half_w=16):
+        best_y = float(self.GROUND_Y)
+        for plat in self.platforms:
+            if getattr(plat, "solid", True):
+                if plat.rect.left - half_w <= x <= plat.rect.right + half_w:
+                    if plat.rect.top < best_y:
+                        best_y = float(plat.rect.top)
+        return best_y
+
+    def _init_run_state(self, keep_score=False, next_loop=False, show_story=True):
+        if not keep_score:
+            if self.selected_mode == "DAILY":
+                self.daily_info = get_daily_challenge()
+                random.seed(self.daily_info["seed_int"])
+                self.active_relic_id = self.daily_info["relic_id"]
+                self.active_plague_levels = dict(self.daily_info["plague_levels"])
+                if self.saved_normal_skin_id is None:
+                    self.saved_normal_skin_id = self.player_skin_id
+                self.apply_player_skin(self.daily_info["skin_id"], persist=False, allow_locked=True)
+            else:
+                self._restore_daily_skin()
+                self.daily_info = None
+                if self.is_roguelike_mode():
+                    eq = self.meta.get("equipped_relic", "none")
+                    self.active_relic_id = eq if eq in RELIC_BY_ID else "none"
+                    self.active_plague_levels = dict(self.meta.get("plague_levels", {}))
+                else:
+                    self.active_relic_id = "none"
+                    self.active_plague_levels = {}
+            self.plague_summary = compute_plague_summary(self.active_plague_levels if self.is_roguelike_mode() else {})
+            self.boss_took_damage = False
+            self.flawless_boss_this_run = False
+            self.run_fusions_count = 0
+            self.dps_events.clear()
+            self.current_dps = 0.0
+            self.peak_dps = 0.0
+            self.run_elapsed_seconds = 0.0
+
+        self.player_x = self.WORLD_W / 2.0
+        self.player_y = self._find_safe_floor_y(self.player_x)
         self.player_vx = 0.0
         self.player_vy = 0.0
         self.on_ground = True
-        self.jumps_left = 2
+        self.jumps_left = self._max_jumps()
         self.coyote_timer = 0.0
         self.drop_through_timer = 0.0
         self.facing_right = True
@@ -1041,7 +1620,10 @@ class AtaqueAHortaGame:
 
         meta_b = get_meta_bonuses(self.meta)
         if not keep_score:
-            self.max_lives = min(9, self.BASE_MAX_LIVES + meta_b["bonus_max_hp"])
+            hp_base = self.BASE_MAX_LIVES + meta_b["bonus_max_hp"] - self.plague_summary.get("max_hp_penalty", 0)
+            if self.active_relic_id == "glass_scythe":
+                hp_base -= 2
+            self.max_lives = max(2, min(9, hp_base))
             self.lives = self.max_lives
             self.score = 0
             self.loop_num = 1
@@ -1050,9 +1632,10 @@ class AtaqueAHortaGame:
             self.carrots_dodged = 0
             self.best_combo = 1
             self.build.reset()
+            self.build.has_relic_air_jump = self.active_relic_id == "spring_boots"
             self.xp = 0
             self.xp_level = 1
-            self.xp_to_next = 135
+            self.xp_to_next = 180
             self.infinite_wave = 1
         else:
             self.lives = min(self.max_lives, self.lives + 1)
@@ -1060,7 +1643,7 @@ class AtaqueAHortaGame:
                 self.loop_num += 1
 
         self.invuln_timer = 0.0
-        self.has_shield = False
+        self.has_shield = (not keep_score) and (self.active_relic_id == "dew_chalice")
         self.speed_timer = 0.0
         self.speed_duration = 7.0
         self.slow_timer = 0.0
@@ -1069,12 +1652,18 @@ class AtaqueAHortaGame:
         self.dash_timer = 0.0
         self.dash_duration = 0.22
         self.dash_cooldown = 0.0
-        self.dash_max_cooldown = round(2.0 * meta_b["dash_cd_mult"], 3)
+        self.dash_max_cooldown = round(2.0 * meta_b["dash_cd_mult"] * self.build.dash_cd_mult, 3)
         self.dash_dir = 1
         self.afterimages = []
         self.trail_tick = 0.0
 
         self.player_shots = []
+        self.scythes = []
+        self.whip_slashes = []
+        self.spore_clouds = []
+        self.scythe_timer = 0.6
+        self.whip_timer = 0.5
+        self.spore_timer = 1.0
         self.shoot_cooldown = 0.0
         self.auto_fire = False
         self.super_charge = min(100.0, meta_b["start_super_charge"])
@@ -1093,11 +1682,53 @@ class AtaqueAHortaGame:
         self.shatter_shards = []
         self.lightnings = []
         self.explosions = []
+        self.ult_effects = []
+        self.hazard_zones = []
+        self.boss_phase2_announced = False
+        self.boss_phase2_timer = 2.2
+        self.boss_wind_dir = 0
+        self.boss_wind_timer = 0.0
+        self.boss_clone_pos = None
         self.floating_texts = []
         self.collectible_timer = 2.2
         self.shake_timer = 0.0
         self.shake_intensity = 0
         self.damage_flash = 0.0
+        self.glitch_flash = 0.0
+        self.hitstop_timer = 0.0
+        self.arena_chests = []
+        self.moles = []
+        self.mole_spawn_timer = 5.5
+        self.event_mgr.reset()
+        self.wave_elites_pending = 0
+        self.combo_fever_active = False
+        self.fever_charge_timer = 0.0
+        self.used_double_jump_or_fastfall = False
+        self.garden_beds = make_garden_beds(self.WORLD_W, self.GROUND_Y, self.platforms)
+        self.garden_drops = []
+        self.cactus_spines = []
+        self.auto_water_timer = 0.0
+        self.garden_auto_cd = 0.0
+        if not keep_score:
+            self.run_bonus_spoils = 0
+            self.run_elites_killed = 0
+            self.run_chests_opened = 0
+            self.elites_since_chest = 0
+            self.bosses_since_chest = 0
+            self.pause_confirm_give_up = False
+            self.last_run_gave_up = False
+            self.garden_seeds = (4 if self.active_relic_id == "alchemist_pouch" else 1) if self.is_roguelike_mode() else 0
+            self.garden_water = (3 if self.active_relic_id == "alchemist_pouch" else 0) if self.is_roguelike_mode() else 0
+            self.selected_plant_idx = 0
+            self.vortex_xp_bank = 0
+            if self.is_roguelike_mode() and self.active_relic_id == "chaos_seed":
+                epic_pool = [u for u in UPGRADE_BY_ID.values() if u["rarity"] == "ÉPICO" and self.build.can_pick_base(u["id"])]
+                if epic_pool:
+                    pick_ep = random.choice(epic_pool)
+                    self.build.add(pick_ep["id"])
+                    self.floating_texts.append(
+                        FloatingText(self.player_x, self.player_y - 130, f"CAOS: {pick_ep['name'].upper()}!", COL_PURPLE, self.font_float, life=1.8)
+                    )
 
         self.stage_clear_timer = 0.0
         self.wave_pending_spawns = 0
@@ -1109,14 +1740,20 @@ class AtaqueAHortaGame:
         self.boss_max_hp = 1
         self.boss_hp = 0
         self.boss_alive = False
-        self.boss_x = self.WIDTH / 2.0
-        self.boss_y_base = 198.0
+        self.boss_x = self.WORLD_W / 2.0
+        self.boss_y_base = 220.0
         self.boss_dir = 1
         self.boss_bob_t = 0.0
         self.boss_anim_t = 0.0
         self.boss_recoil = 0.0
         self.boss_hit_flash = 0.0
         self.boss_attack_timer = 1.1
+        self.boss_phase2_announced = False
+        self.boss_phase2_timer = 2.0
+        self.boss_wind_dir = 0
+        self.boss_wind_timer = 0.0
+        self.boss_clone_pos = None
+        self.hazard_zones = []
         self.boss_pattern_step = 0
         self.boss_teleport_timer = 3.6
         self.stage_banner_timer = 0.0
@@ -1128,10 +1765,10 @@ class AtaqueAHortaGame:
         self.transition_alpha = 0.0
         self.transition_target_stage = 0
 
-        if self.selected_mode == "INFINITE":
+        if self.is_infinite_like():
             self._start_infinite_wave(1)
         elif self.selected_mode == "CAMPAIGN":
-            self._start_campaign_stage(0, show_story=True)
+            self._start_campaign_stage(0, show_story=show_story)
         else:
             self.campaign_phase = "BOSS"
             self._load_stage(0)
@@ -1165,9 +1802,10 @@ class AtaqueAHortaGame:
         self.stage_index = stage_index % len(self.boss_configs)
         self.campaign_phase = "WAVES"
         self.stage_exit_open = False
+        self.arena_chests.clear()
         if not keep_player_x:
-            self.player_x = self.WIDTH / 2.0
-            self.player_y = float(self.GROUND_Y)
+            self.player_x = self.WORLD_W / 2.0
+            self.player_y = self._find_safe_floor_y(self.player_x)
             self.player_vx = 0.0
             self.player_vy = 0.0
             self.on_ground = True
@@ -1184,47 +1822,77 @@ class AtaqueAHortaGame:
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.moles.clear()
+        self.scythes.clear()
+        self.whip_slashes.clear()
+        self.spore_clouds.clear()
 
         cfg = self.boss_configs[self.stage_index]
         base_counts = {1: 4, 2: 6, 3: 7, 4: 9, 5: 10}
         cnt = base_counts.get(wave_num, 6) + self.stage_index + (wave_num == 5) * self.stage_index
         self.wave_pending_spawns = cnt
         self.wave_total_spawns = max(1, cnt)
+        self.wave_elites_pending = 1 if wave_num >= 4 else 0
         self.minion_spawn_timer = 0.35
-        self.stage_banner_title = f"FASE {self.stage_index + 1}/6 — ONDA {wave_num}/{self.CAMPAIGN_WAVES_PER_STAGE}"
-        self.stage_banner_sub = f"{cfg['map_name']}  •  Derrote {cnt} inimigos!"
-        self.stage_banner_timer = 2.1
+        ev_cfg = self.event_mgr.maybe_trigger_for_wave(
+            wave_num,
+            is_boss=False,
+            mode=self.selected_mode,
+            stage_index=self.stage_index,
+            force_storm=self.plague_summary.get("event_storm", False),
+        )
+        if ev_cfg:
+            self.sfx.play("event_start")
+            self.stage_banner_title = f"EVENTO: {ev_cfg['name']}!"
+            self.stage_banner_sub = ev_cfg["banner_sub"]
+            self.stage_banner_timer = 3.0
+        else:
+            self.stage_banner_title = f"FASE {self.stage_index + 1}/6 — ONDA {wave_num}/{self.CAMPAIGN_WAVES_PER_STAGE}"
+            self.stage_banner_sub = f"{cfg['map_name']}  •  Derrote {cnt} inimigos!"
+            self.stage_banner_timer = 2.1
 
     def _load_stage(self, stage_index, announce=True):
         self.stage_index = stage_index % len(self.boss_configs)
         cfg = self.boss_configs[self.stage_index]
-        scale_factor = 1.0 + (self.loop_num - 1) * 0.55
-        if self.selected_mode == "INFINITE":
+        scale_factor = (1.10 + self.stage_index * 0.18) * (1.0 + (self.loop_num - 1) * 0.65)
+        if self.is_infinite_like():
             sector = infinite_wave_sector(self.infinite_wave)
-            scale_factor = (1.0 + sector * 0.24) * (1.0 + (self.loop_num - 1) * 0.45)
+            scale_factor = (1.25 + sector * 0.65 + (sector ** 1.5) * 0.25) * (1.0 + (self.loop_num - 1) * 0.65)
         self.campaign_phase = "BOSS"
         self.stage_exit_open = False
-        self.boss_max_hp = int(cfg["hp"] * scale_factor)
+        boss_hp_m = self.plague_summary.get("boss_hp_mult", 1.0) * (1.25 if self.active_relic_id == "dark_scarecrow" else 1.0)
+        self.boss_max_hp = int(cfg["hp"] * scale_factor * boss_hp_m)
         self.boss_hp = self.boss_max_hp
+        self.boss_took_damage = False
         self.boss_alive = True
-        self.boss_x = self.WIDTH / 2.0
-        self.boss_y_base = 198.0
+        self.boss_x = self.WORLD_W / 2.0
+        self.boss_y_base = 220.0
         self.boss_dir = random.choice([-1, 1])
         self.boss_bob_t = 0.0
         self.boss_anim_t = 0.0
         self.boss_recoil = 0.0
         self.boss_hit_flash = 0.0
-        self.boss_attack_timer = 1.1
-        self.boss_add_timer = 5.2
+        self.boss_attack_timer = 0.95
+        self.boss_phase2_announced = False
+        self.boss_phase2_timer = 2.0
+        self.boss_wind_dir = 0
+        self.boss_wind_timer = 0.0
+        self.boss_clone_pos = None
+        self.hazard_zones = []
+        self.boss_add_timer = 4.2
         self.boss_pattern_step = 0
         self.boss_teleport_timer = 3.6
 
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.moles.clear()
+        self.scythes.clear()
+        self.whip_slashes.clear()
+        self.spore_clouds.clear()
 
         if announce:
-            if self.selected_mode == "INFINITE":
+            if self.is_infinite_like():
                 boss_num = infinite_wave_sector(self.infinite_wave) + 1
                 self.stage_banner_title = f"ONDA {self.infinite_wave} - CHEFE #{boss_num}: {cfg['name']}!"
                 self.stage_banner_sub = f"Mapa: {cfg['map_name']}  •  Derrote para evoluir!"
@@ -1244,10 +1912,15 @@ class AtaqueAHortaGame:
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.moles.clear()
+        self.scythes.clear()
+        self.whip_slashes.clear()
+        self.spore_clouds.clear()
 
         if is_infinite_boss_wave(wave_num):
             # Onda de Chefe!
             self.wave_pending_spawns = 0
+            self.wave_elites_pending = 0
             self._load_stage(theme_idx, announce=True)
             self.voice.say(f"Onda {wave_num}! Chefe {self.current_boss()['name']}!")
         else:
@@ -1256,14 +1929,34 @@ class AtaqueAHortaGame:
             self.boss_hp = 0
             self.wave_pending_spawns = infinite_wave_enemy_count(wave_num)
             self.wave_total_spawns = max(1, self.wave_pending_spawns)
+            self.wave_elites_pending = (
+                (1 if wave_num < 12 else (2 if wave_num < 24 else 3)) if wave_num >= 4 else 0
+            ) + self.extra_elite_next_wave
+            self.extra_elite_next_wave = 0
+            # A cada 5 ondas (5, 15, 25...), aparece o Espantalho Mercador com ofertas táticas!
+            if wave_num >= 5 and wave_num % 10 == 5 and self.state == "PLAYING":
+                self._open_shrine_event()
             self.minion_spawn_timer = 0.25
             cfg = self.boss_configs[theme_idx]
             nxt_boss = next_infinite_boss_wave(wave_num)
-            self.stage_banner_title = f"ONDA {wave_num} - HORDA DE {self.wave_pending_spawns} INIMIGOS!"
-            self.stage_banner_sub = (
-                f"{cfg['map_name']}  •  Chefe na Onda {nxt_boss}!"
+            ev_cfg = self.event_mgr.maybe_trigger_for_wave(
+                wave_num,
+                is_boss=False,
+                mode=self.selected_mode,
+                stage_index=theme_idx,
+                force_storm=self.plague_summary.get("event_storm", False),
             )
-            self.stage_banner_timer = 2.4
+            if ev_cfg:
+                self.sfx.play("event_start")
+                self.stage_banner_title = f"EVENTO: {ev_cfg['name']}!"
+                self.stage_banner_sub = ev_cfg["banner_sub"]
+                self.stage_banner_timer = 3.2
+            else:
+                self.stage_banner_title = f"ONDA {wave_num} - HORDA DE {self.wave_pending_spawns} INIMIGOS!"
+                self.stage_banner_sub = (
+                    f"{cfg['map_name']}  •  Chefe na Onda {nxt_boss}!"
+                )
+                self.stage_banner_timer = 2.4
 
     def _open_upgrade_draft(self, title, subtitle, after_callback=None, guarantee_evo=False):
         meta_b = get_meta_bonuses(self.meta)
@@ -1275,7 +1968,8 @@ class AtaqueAHortaGame:
         self.draft_choices = choices
         self.draft_title = title
         self.draft_subtitle = subtitle
-        self.draft_rerolls = 1 + meta_b["bonus_rerolls"]
+        self.draft_rerolls = 0 if self.active_relic_id == "chaos_seed" else (1 + meta_b["bonus_rerolls"])
+        self.draft_focus_idx = 0
         self.draft_after_callback = after_callback
         self.state = "UPGRADE_DRAFT"
         self.sfx.play("draft")
@@ -1285,16 +1979,51 @@ class AtaqueAHortaGame:
             return
         upg = self.draft_choices[idx]
         uid = upg["id"]
+        if upg.get("is_bonus"):
+            if uid == "bonus_heal":
+                if self.lives < self.max_lives:
+                    self.lives += 1
+                self.has_shield = True
+                self.sfx.play("level_up")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 125, "POÇÃO DA HORTA! +VIDA & ESCUDO!", COL_GREEN_LIGHT, self.font_float)
+                )
+            elif uid == "bonus_spoils":
+                sp = int(upg.get("spoils_extra", 25))
+                grant_instant_spoils(self.meta, sp)
+                self.run_bonus_spoils += sp
+                self.meta = save_meta_progress(self.meta)
+                self.sfx.play("golden")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 125, f"+{sp} ESPÓLIOS!", COL_GOLD, self.font_float)
+                )
+            elif uid == "bonus_super":
+                self.super_charge = self.super_max
+                self.add_score(400, self.player_x, self.player_y - 100, label="+400 ENERGIA SOLAR!", color=COL_GOLD, apply_combo=False)
+                self.sfx.play("level_up")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 128, "ESPECIAL 100%!", COL_GOLD, self.font_float)
+                )
+            cb = self.draft_after_callback
+            self.draft_after_callback = None
+            self.state = "PLAYING"
+            if cb:
+                cb()
+            return
+
         is_evo = bool(upg.get("is_evolution", False))
         new_lv = self.build.add(uid)
 
         if is_evo:
+            record_evolution_discovered(self.meta, uid)
+            add_meta_stat(self.meta, "evolutions_forged", 1)
+            self.meta = save_meta_progress(self.meta)
             self.sfx.play("boss_defeat")
             self.shake_timer = max(self.shake_timer, 0.25)
             self.shake_intensity = max(self.shake_intensity, 6)
             self.spawn_burst(self.player_x, self.player_y - 68, [COL_GOLD, COL_RED_LIGHT, COL_WHITE], count=28, speed_max=6.8, size=6)
             self.floating_texts.append(
-                FloatingText(self.player_x, self.player_y - 135, f">> FUSÃO: {upg['name'].upper()}! <<", COL_GOLD, self.font_float, life=1.5)
+                FloatingText(self.player_x, self.player_y - 135, f">> FUSÃO: {upg['name'].upper()}! <<", COL_GOLD, self.font_float, life=1.5, pop_scale=1.35)
             )
         else:
             self.sfx.play("level_up")
@@ -1336,6 +2065,8 @@ class AtaqueAHortaGame:
     def _go_to_menu(self):
         if self.music_loaded:
             pygame.mixer.music.stop()
+        self.sfx.set_dynamic_layer(None)
+        self._restore_daily_skin()
         self.save_summary = load_game_state()
         self.state = "MENU"
 
@@ -1360,9 +2091,24 @@ class AtaqueAHortaGame:
             "items_collected": self.items_collected,
             "carrots_dodged": self.carrots_dodged,
             "best_combo": self.best_combo,
+            "run_bonus_spoils": self.run_bonus_spoils,
+            "run_elites_killed": self.run_elites_killed,
+            "run_chests_opened": self.run_chests_opened,
+            "elites_since_chest": self.elites_since_chest,
+            "bosses_since_chest": self.bosses_since_chest,
             "boss_hp": self.boss_hp if self.boss_alive else 0,
             "build_levels": dict(self.build.levels),
+            "consumed_upgrades": sorted(self.build.consumed_upgrades),
             "evolutions": sorted(self.build.evolutions),
+            "garden_seeds": self.garden_seeds,
+            "garden_water": self.garden_water,
+            "selected_plant_idx": self.selected_plant_idx,
+            "active_relic_id": self.active_relic_id,
+            "active_plague_levels": dict(self.active_plague_levels),
+            "garden_beds": [
+                {"plant_type": b.plant_type, "growth": round(b.growth, 2)}
+                for b in self.garden_beds
+            ],
         }
         self.save_summary = save_game_state(data)
         self.pause_feedback = "JOGO SALVO COM SUCESSO!"
@@ -1380,7 +2126,7 @@ class AtaqueAHortaGame:
         self.selected_mode = data["selected_mode"]
         self.player_name = (str(data.get("player_name", "Jogador")).strip() or "Jogador")[:16]
         self.state = "PLAYING"
-        self._init_run_state(keep_score=False, next_loop=False)
+        self._init_run_state(keep_score=False, next_loop=False, show_story=False)
 
         self.loop_num = max(1, int(data.get("loop_num", 1)))
         self.max_lives = max(1, min(8, int(data.get("max_lives", self.BASE_MAX_LIVES))))
@@ -1395,14 +2141,36 @@ class AtaqueAHortaGame:
         self.items_collected = int(data.get("items_collected", 0))
         self.carrots_dodged = int(data.get("carrots_dodged", 0))
         self.best_combo = max(1, int(data.get("best_combo", 1)))
+        self.run_bonus_spoils = max(0, int(data.get("run_bonus_spoils", 0)))
+        self.run_elites_killed = max(0, int(data.get("run_elites_killed", 0)))
+        self.run_chests_opened = max(0, int(data.get("run_chests_opened", 0)))
+        self.elites_since_chest = max(0, int(data.get("elites_since_chest", 0)))
+        self.bosses_since_chest = max(0, int(data.get("bosses_since_chest", 0)))
+        self.garden_seeds = max(0, min(9, int(data.get("garden_seeds", 1 if self.is_roguelike_mode() else 0))))
+        self.garden_water = max(0, min(9, int(data.get("garden_water", 0))))
+        self.selected_plant_idx = int(data.get("selected_plant_idx", 0)) % len(PLANT_ORDER)
+        saved_beds = data.get("garden_beds", [])
+        if isinstance(saved_beds, list):
+            for idx, b_data in enumerate(saved_beds[: len(self.garden_beds)]):
+                if isinstance(b_data, dict):
+                    pt = b_data.get("plant_type")
+                    if pt in PLANT_DEFS:
+                        self.garden_beds[idx].plant(pt)
+                        self.garden_beds[idx].growth = max(0.0, min(100.0, float(b_data.get("growth", 0.0))))
 
         self.build.reset()
+        self.build.has_relic_air_jump = self.active_relic_id == "spring_boots"
         saved_lvls = data.get("build_levels", {})
         if isinstance(saved_lvls, dict):
             for uid, lv in saved_lvls.items():
                 if uid in UPGRADE_BY_ID:
-                    for _ in range(int(lv)):
-                        self.build.add(uid)
+                    self.build.levels[uid] = max(1, min(UPGRADE_BY_ID[uid]["max_level"], int(lv)))
+        saved_consumed = data.get("consumed_upgrades", [])
+        if isinstance(saved_consumed, list):
+            for cid in saved_consumed:
+                if cid in UPGRADE_BY_ID:
+                    self.build.consumed_upgrades.add(cid)
+                    self.build.levels.pop(cid, None)
         saved_evos = data.get("evolutions", [])
         if isinstance(saved_evos, list):
             for eid in saved_evos:
@@ -1410,10 +2178,15 @@ class AtaqueAHortaGame:
                     self.build.add(eid)
 
         st_idx = max(0, min(len(self.boss_configs) - 1, int(data.get("stage_index", 0))))
-        if self.selected_mode == "INFINITE":
+        if data.get("active_relic_id") in RELIC_BY_ID:
+            self.active_relic_id = data["active_relic_id"]
+        if isinstance(data.get("active_plague_levels"), dict):
+            self.active_plague_levels = dict(data["active_plague_levels"])
+            self.plague_summary = compute_plague_summary(self.active_plague_levels if self.is_roguelike_mode() else {})
+        if self.is_infinite_like():
             iw = max(1, int(data.get("infinite_wave", 1)))
             self._start_infinite_wave(iw)
-            if iw % 3 == 0 and int(data.get("boss_hp", 0)) > 0:
+            if is_infinite_boss_wave(iw) and int(data.get("boss_hp", 0)) > 0:
                 self.boss_hp = min(self.boss_max_hp, int(data["boss_hp"]))
         elif self.selected_mode == "ARCADE":
             self._load_stage(st_idx, announce=True)
@@ -1463,7 +2236,9 @@ class AtaqueAHortaGame:
         self.best_score = get_best_score()
         self.sfx.play("level_up")
         if self.state == "PLAYING":
-            if self.selected_mode == "INFINITE":
+            if self.selected_mode == "DAILY":
+                self.voice.say(f"Desafio Diário! Boa sorte, {self.player_name}!")
+            elif self.selected_mode == "INFINITE":
                 self.voice.say(f"Sobrevivência infinita! Boa sorte, {self.player_name}!")
             else:
                 self.voice.say(self.current_boss()["voice"])
@@ -1504,6 +2279,7 @@ class AtaqueAHortaGame:
 
     def _award_run_spoils(self, victory=False):
         skin_proj = get_skin_info(self.player_skin_id)["projectile"]
+        extra_sp_m = self.plague_summary.get("spoils_mult", 1.0) * self._relic_spoils_mult()
         res = calculate_run_spoils(
             mode=self.selected_mode,
             score=self.score,
@@ -1514,41 +2290,72 @@ class AtaqueAHortaGame:
             victory=victory,
             meta=self.meta,
             skin_spoils_mult=skin_proj.get("spoils_mult", 1.0),
+            extra_spoils_mult=extra_sp_m,
         )
         self.last_run_spoils = res
         gained = res["total"]
         self.meta["spoils"] = int(self.meta.get("spoils", 0)) + gained
         self.meta["total_spoils_earned"] = int(self.meta.get("total_spoils_earned", 0)) + gained
         self.meta["runs_played"] = int(self.meta.get("runs_played", 0)) + 1
+        add_play_time(self.meta, self.run_elapsed_seconds)
+        self.run_elapsed_seconds = 0.0
+        if self.is_infinite_like():
+            record_skin_best_wave(self.meta, self.player_skin_id, self.infinite_wave)
         if self.selected_mode == "INFINITE":
             self.meta["best_infinite_wave"] = max(int(self.meta.get("best_infinite_wave", 0)), self.infinite_wave)
+        elif self.selected_mode == "DAILY" and self.daily_info:
+            _nb, d_bonus = record_daily_run(self.meta, self.daily_info["date_str"], self.score, self.infinite_wave)
+            if d_bonus > 0:
+                res["total"] += d_bonus
+                self.last_run_spoils = res
         self.meta = save_meta_progress(self.meta)
 
-    def trigger_game_over(self):
+    def trigger_game_over(self, gave_up=False):
         if self.music_loaded:
             pygame.mixer.music.stop()
+        self.sfx.set_dynamic_layer(None)
+        self.sfx.set_biome_ambience(None)
+        self.last_run_gave_up = bool(gave_up)
+        self.pause_confirm_give_up = False
+        clear_save_game()
+        self.save_summary = None
         self.sfx.play("gameover")
         self._save_run_record()
         self._award_run_spoils(victory=False)
+        self._check_achievements(victory=False)
+        self._restore_daily_skin()
         self.state = "GAME_OVER"
         if self.is_new_record:
             self.voice.say(f"Novo recorde! {self.score} pontos!")
+        elif gave_up:
+            self.voice.say(f"Retirada tática! Você garantiu {self.score} pontos.")
         else:
             self.voice.say(f"Fim de jogo! Você fez {self.score} pontos.")
 
     def trigger_victory(self):
         if self.music_loaded:
             pygame.mixer.music.stop()
+        self.sfx.set_dynamic_layer(None)
+        self.sfx.set_biome_ambience(None)
+        self.last_run_gave_up = False
+        clear_save_game()
+        self.save_summary = None
         self.sfx.play("boss_defeat")
         self._save_run_record()
         self._award_run_spoils(victory=True)
+        self._check_achievements(victory=True)
+        self._restore_daily_skin()
         self.state = "VICTORY"
         self.voice.say(f"Vitória! Parabéns {self.player_name}, você salvou a horta com {self.score} pontos!")
 
     def spawn_burst(self, x, y, colors, count=14, speed_min=1.5, speed_max=5.5, size=6):
         if not self.settings.get("particles_enabled", True):
             return
-        for _ in range(count):
+        q = self.settings.get("graphics_quality", "high")
+        q_mult = {"low": 0.45, "medium": 0.85, "high": 1.0, "ultra": 1.4}.get(q, 1.0)
+        q_cap = {"low": 90, "medium": 170, "high": 220, "ultra": 320}.get(q, 220)
+        eff_count = max(1, int(round(count * q_mult)))
+        for _ in range(eff_count):
             ang = random.uniform(0, math.tau)
             spd = random.uniform(speed_min, speed_max)
             self.particles.append(
@@ -1562,10 +2369,252 @@ class AtaqueAHortaGame:
                     random.uniform(0.32, 0.72),
                 )
             )
+        if len(self.particles) > q_cap:
+            del self.particles[: len(self.particles) - q_cap]
+
+    def _get_vignette_surface(self, strength):
+        key = int(strength)
+        surf = self._vignette_cache.get(key)
+        if surf is not None:
+            return surf
+        # Gera vinheta radial sedosa em baixa resolução e faz smoothscale uma única vez (zero faixas/banding!)
+        sw, sh = 160, 90
+        small = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        cx, cy = sw * 0.5, sh * 0.5
+        for y in range(sh):
+            dy = (y - cy) / cy
+            dy2 = dy * dy
+            for x in range(sw):
+                dx = (x - cx) / cx
+                dist = math.sqrt(dx * dx + dy2)
+                if dist > 0.62:
+                    t_v = min(1.0, (dist - 0.62) / 0.78)
+                    a = int(strength * (t_v * t_v))
+                    if a > 0:
+                        small.set_at((x, y), (8, 6, 16, a))
+        surf = pygame.transform.smoothscale(small, (self.WORLD_W, self.WORLD_H))
+        self._vignette_cache[key] = surf
+        return surf
+
+    def _draw_graphics_quality_fx(self, world, t_now):
+        """Efeitos visuais atmosféricos controlados pela Qualidade Gráfica (BAIXO / MÉDIO / ALTO / ULTRA)."""
+        q = self.settings.get("graphics_quality", "high")
+        if q in ("low", "medium"):
+            return
+        is_ultra = q == "ultra"
+        # Paleta de iluminação atmosférica por bioma
+        biome_rays = [
+            (255, 240, 168),  # 0: Horta Ensolarada (raios dourados)
+            (255, 198, 126),  # 1: Entardecer (âmbar quente)
+            (158, 186, 255),  # 2: Noite Lunar (luar azulado)
+            (178, 134, 255),  # 3: Caverna / Místico (violeta)
+            (255, 132, 84),   # 4: Vulcão / Estufa Quente (brasa)
+            (132, 238, 255),  # 5: Reino Cristalino (aurora ciano)
+        ]
+        ray_col = biome_rays[self.stage_index % len(biome_rays)]
+
+        # 1. Feixes de luz (God Rays) suaves descendo do topo
+        ray_surf = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+        ray_count = 5 if is_ultra else 3
+        ray_alpha = 26 if is_ultra else 16
+        for i in range(ray_count):
+            base_x = int((self.WORLD_W / (ray_count + 1)) * (i + 1) + math.sin(t_now * 0.45 + i * 1.7) * 48)
+            w_top = 62 if is_ultra else 48
+            w_bot = 165 if is_ultra else 125
+            pts = [
+                (base_x - w_top // 2, 0),
+                (base_x + w_top // 2, 0),
+                (base_x + 110 + w_bot // 2, self.GROUND_Y),
+                (base_x + 110 - w_bot // 2, self.GROUND_Y),
+            ]
+            pygame.draw.polygon(ray_surf, (*ray_col, ray_alpha), pts)
+        if is_ultra:
+            # Brilho sutil de horizonte no ULTRA
+            hz = pygame.Surface((self.WORLD_W, 110), pygame.SRCALPHA)
+            for hy in range(110):
+                ha = int(28 * (1.0 - hy / 110.0))
+                pygame.draw.line(hz, (*ray_col, ha), (0, 109 - hy), (self.WORLD_W, 109 - hy))
+            ray_surf.blit(hz, (0, max(0, self.GROUND_Y - 110)))
+        world.blit(ray_surf, (0, 0))
+
+        # 2. Pólen / Vagalumes atmosféricos em paralaxe
+        mote_count = 30 if is_ultra else 14
+        for i in range(mote_count):
+            mx = int((i * 97 + t_now * (14 + (i % 5) * 6) + math.sin(t_now * 1.2 + i) * 28) % self.WORLD_W)
+            my = int(84 + ((i * 53 + math.cos(t_now * 0.9 + i * 1.3) * 32) % max(100, self.GROUND_Y - 110)))
+            tw = 0.45 + 0.55 * abs(math.sin(t_now * 2.2 + i * 0.8))
+            mr = 3 if (is_ultra and i % 3 == 0) else 2
+            ms = pygame.Surface((mr * 4, mr * 4), pygame.SRCALPHA)
+            pygame.draw.circle(ms, (*ray_col, int(90 * tw)), (mr * 2, mr * 2), mr * 2)
+            pygame.draw.circle(ms, (255, 255, 240, int(190 * tw)), (mr * 2, mr * 2), max(1, mr - 1))
+            world.blit(ms, (mx - mr * 2, my - mr * 2))
+
+        # 3. Bloom / Halo luminoso suave em projéteis, gemas e coletáveis (exclusivo ULTRA)
+        if is_ultra:
+            bloom = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+            for ps in self.player_shots[:32]:
+                pcol = ps.trail_colors[0] if getattr(ps, "trail_colors", None) else ray_col
+                pygame.draw.circle(bloom, (*pcol, 42), (int(ps.x), int(ps.y)), 18)
+            for gem in self.xp_gems[:24]:
+                pygame.draw.circle(bloom, (84, 245, 255, 38), (int(gem.x), int(gem.y)), 15)
+            for col_it in self.collectibles[:12]:
+                pygame.draw.circle(bloom, (255, 224, 96, 44), (int(col_it.x), int(col_it.y)), 22)
+            world.blit(bloom, (0, 0))
+
+        # 4. Vinheta cinematográfica suave (em cache p/ manter 60 FPS)
+        vig_strength = 92 if is_ultra else 54
+        world.blit(self._get_vignette_surface(vig_strength), (0, 0))
+
+    def _trigger_hitstop(self, duration):
+        if self.settings.get("animations_enabled", True):
+            self.hitstop_timer = max(self.hitstop_timer, min(0.045, float(duration)))
+
+    def _spawn_damage_number(self, x, y, dmg, is_crit=False, tag=None, color=COL_WHITE):
+        if tag or is_crit:
+            txt = f"{tag} -{dmg}!" if tag else f"CRÍTICO -{dmg}!"
+            col = COL_GOLD if is_crit and not tag else color
+            font = self.font_h2 if tag else self.font_float
+            self.floating_texts.append(
+                FloatingText(
+                    x,
+                    y - 12,
+                    txt,
+                    col,
+                    font,
+                    life=0.72,
+                    vy=-62,
+                    vx=random.uniform(-22, 22),
+                    pop_scale=1.35,
+                )
+            )
+        elif len(self.floating_texts) < 34:
+            self.floating_texts.append(
+                FloatingText(
+                    x + random.uniform(-10, 10),
+                    y - 8,
+                    f"-{dmg}",
+                    color,
+                    self.font_small,
+                    life=0.38,
+                    vy=-44,
+                    vx=random.uniform(-18, 18),
+                )
+            )
+
+    def _spawn_dash_leaves(self, direction, count=4):
+        if not self.settings.get("particles_enabled", True):
+            return
+        leaf_cols = ((82, 198, 62), (134, 232, 82), (242, 208, 64))
+        for _ in range(count):
+            self.particles.append(
+                Particle(
+                    self.player_x + random.uniform(-12, 12),
+                    self.player_y - random.uniform(18, 56),
+                    -direction * random.uniform(1.4, 3.4),
+                    random.uniform(-1.8, -0.2),
+                    random.choice(leaf_cols),
+                    random.randint(5, 7),
+                    random.uniform(0.36, 0.62),
+                    gravity=0.06,
+                    shape="leaf",
+                    sway=0.75,
+                    phase=random.uniform(0.0, math.tau),
+                )
+            )
+        if len(self.particles) > 200:
+            del self.particles[: len(self.particles) - 200]
+
+    def _spawn_landing_dust(self, y_surf, fall_vy):
+        if not self.settings.get("particles_enabled", True) or fall_vy <= 180:
+            return
+        dust_cols = ((188, 154, 114), (225, 208, 175), (160, 126, 90))
+        cnt = 3 if fall_vy > 420 else 2
+        for side in (-1, 1):
+            for _ in range(cnt):
+                self.particles.append(
+                    Particle(
+                        self.player_x + side * random.uniform(4, 14),
+                        y_surf - 3,
+                        side * random.uniform(1.4, 3.3),
+                        random.uniform(-1.3, -0.35),
+                        random.choice(dust_cols),
+                        random.randint(4, 6),
+                        random.uniform(0.24, 0.42),
+                        gravity=0.08,
+                    )
+                )
+        if len(self.particles) > 200:
+            del self.particles[: len(self.particles) - 200]
+
+    def _open_chest_roulette(self, chest):
+        if chest in self.arena_chests:
+            self.arena_chests.remove(chest)
+        skin_proj = get_skin_info(self.player_skin_id)["projectile"]
+        extra_sp_m = self.plague_summary.get("spoils_mult", 1.0) * self._relic_spoils_mult()
+        rewards, spoils_bonus = self.chest_ui.roll_rewards(
+            self.build,
+            self.meta,
+            is_boss=chest.is_boss,
+            skin_spoils_mult=skin_proj.get("spoils_mult", 1.0) * self.event_mgr.spoils_mult * extra_sp_m,
+        )
+        self.chest_ui.open(rewards, spoils_bonus, is_boss=chest.is_boss, after_callback=chest.after_callback)
+        self.state = "CHEST_ROULETTE"
+        self.sfx.play("draft")
+
+    def _apply_chest_rewards(self):
+        if self.chest_ui.applied:
+            return
+        self.chest_ui.applied = True
+        rewards = self.chest_ui.rewards
+        extra_sp = 0
+        evo_forged = False
+
+        for rew in rewards:
+            if rew.get("is_bonus"):
+                extra_sp += int(rew.get("spoils_extra", 35))
+                continue
+            uid = rew["id"]
+            self.build.add(uid)
+            if rew.get("is_evolution"):
+                evo_forged = True
+                self.run_fusions_count += 1
+                record_evolution_discovered(self.meta, uid)
+                add_meta_stat(self.meta, "evolutions_forged", 1)
+            elif uid == "max_hp":
+                self.max_lives = min(9, self.max_lives + 1)
+                self.lives = min(self.max_lives, self.lives + 1)
+            elif uid == "regen_shield" and not self.has_shield:
+                self.has_shield = True
+
+        if extra_sp > 0:
+            self.chest_ui.spoils_bonus += extra_sp
+        total_sp = int(self.chest_ui.spoils_bonus)
+        grant_instant_spoils(self.meta, total_sp)
+        self.run_bonus_spoils += total_sp
+        self.run_chests_opened += 1
+        add_meta_stat(self.meta, "chests_opened", 1)
+        if len(rewards) >= 3:
+            add_meta_stat(self.meta, "jackpots", 1)
+        self.meta = save_meta_progress(self.meta)
+        self._check_achievements()
+
+        if len(rewards) >= 2 or evo_forged:
+            self.sfx.play("jackpot")
+            self.shake_timer = max(self.shake_timer, 0.25)
+            self.shake_intensity = max(self.shake_intensity, 6)
+            if evo_forged:
+                self.spawn_burst(self.player_x, self.player_y - 68, [COL_GOLD, COL_GREEN_LIGHT, COL_WHITE], count=26, speed_max=6.5, size=6)
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 135, "FUSÃO FORJADA! +1 ESPAÇO LIBERADO!", COL_GOLD, self.font_float, life=1.6, pop_scale=1.3)
+                )
+        else:
+            self.sfx.play("chest_open")
 
     def add_score(self, base_points, x, y, label=None, color=COL_GOLD, apply_combo=True):
         mult = self.get_combo_multiplier() if apply_combo else 1
-        gained = int(round(base_points * mult * self.build.score_mult))
+        fever_mult = 1.25 if self.combo_fever_active else 1.0
+        plague_m = self.plague_summary.get("score_mult", 1.0)
+        gained = int(round(base_points * mult * self.build.score_mult * fever_mult * plague_m))
         self.score += gained
         self.score_pop = 0.22
         if self.score > self.best_score:
@@ -1586,20 +2635,36 @@ class AtaqueAHortaGame:
     def add_xp(self, amount):
         if not self.is_roguelike_mode() or self.transition_active or self.state != "PLAYING":
             return
-        xp_mult = get_meta_bonuses(self.meta)["xp_mult"]
-        self.xp += int(round(amount * xp_mult))
+        xp_mult = get_meta_bonuses(self.meta)["xp_mult"] * (0.85 if self.active_relic_id == "dew_chalice" else 1.0)
+        gained_xp = int(round(amount * xp_mult * self.event_mgr.xp_mult))
+        self.xp += gained_xp
+        # Sinergia Chapéu de Palha (Colheita Farta): XP carrega +20% mais Ultimate!
+        if self.player_skin_id == "straw_farmer":
+            self.add_super_charge(max(0.4, gained_xp * 0.08))
+        if self.build.has_evo("evo_fortune_vortex"):
+            self.vortex_xp_bank += gained_xp
+            if self.vortex_xp_bank >= 55:
+                packs = self.vortex_xp_bank // 55
+                self.vortex_xp_bank %= 55
+                sp_gain = packs * 2
+                grant_instant_spoils(self.meta, sp_gain)
+                self.run_bonus_spoils += sp_gain
+                self.meta = save_meta_progress(self.meta)
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 118, f"+{sp_gain} ESPÓLIOS (VÓRTICE)!", COL_GOLD, self.font_hud, life=0.9)
+                )
         if self.xp >= self.xp_to_next:
             self.xp -= self.xp_to_next
             self.xp_level += 1
-            self.xp_to_next = int(self.xp_to_next * 1.28 + 65)
+            self.xp_to_next = int(self.xp_to_next * 1.38 + 95)
             has_evo_ready = bool(self.build.available_evolutions())
-            title = f">> FUSÃO DISPONÍVEL! (NV. {self.xp_level}) <<" if has_evo_ready else f"SUBIU PARA O NÍVEL {self.xp_level}!"
+            title = f"SUBIU PARA O NÍVEL {self.xp_level}!"
             sub = (
-                "Uma habilidade no NÍVEL MÁXIMO pode evoluir agora!"
+                "FUSÃO PRONTA! Abra um BAÚ para fundir! Escolha uma carta:"
                 if has_evo_ready
                 else "Escolha uma carta para montar sua build!"
             )
-            self._open_upgrade_draft(title, sub, guarantee_evo=has_evo_ready)
+            self._open_upgrade_draft(title, sub)
 
     # --- Ataques dos 6 Bosses ---
     def _boss_fire_pattern(self):
@@ -1607,7 +2672,7 @@ class AtaqueAHortaGame:
         pat = cfg["pattern"]
         spr = cfg["proj_sprite"]
         kind = cfg["proj_kind"]
-        rage = self.boss_hp <= self.boss_max_hp * 0.5
+        rage = self._is_boss_enraged()
         loop_spd = 1.0 + (self.loop_num - 1) * 0.16
         bx, by = self.boss_x, self.boss_y_base + 48
         self.boss_pattern_step += 1
@@ -1617,7 +2682,7 @@ class AtaqueAHortaGame:
             spd = (4.0 + (0.8 if rage else 0.0)) * loop_spd
             self.projectiles.append(BossProjectile(kind, spr, bx, by, spd))
             if rage or self.boss_pattern_step % 2 == 0:
-                wx = random.randint(60, self.WIDTH - 60)
+                wx = random.randint(60, self.WORLD_W - 60)
                 vx = random.uniform(-1.2, 1.2) if rage else 0.0
                 self.projectiles.append(BossProjectile(kind, spr, wx, 102, spd * 1.1, vx=vx, warning_time=0.45))
             self.spawn_burst(bx, by, [(244, 132, 34), COL_GREEN_LIGHT], count=6, speed_max=2.8, size=4)
@@ -1638,8 +2703,8 @@ class AtaqueAHortaGame:
         elif pat == "onion":
             spd = (3.7 + (0.7 if rage else 0.0)) * loop_spd
             if self.boss_pattern_step % 3 == 0:
-                gap_x = random.randint(170, self.WIDTH - 170)
-                for rx in range(70, self.WIDTH - 60, 145):
+                gap_x = random.randint(170, self.WORLD_W - 170)
+                for rx in range(70, self.WORLD_W - 60, 145):
                     if abs(rx - gap_x) < 95:
                         continue
                     self.projectiles.append(
@@ -1664,14 +2729,14 @@ class AtaqueAHortaGame:
                 self.projectiles.append(BossProjectile(kind, spr, bx, by, spd * 0.95, vx=aim_vx - 1.5, gravity=0.018))
                 self.projectiles.append(BossProjectile(kind, spr, bx, by, spd * 0.95, vx=aim_vx + 1.5, gravity=0.018))
             if self.boss_pattern_step % 2 == 0:
-                mx = random.randint(70, self.WIDTH - 70)
+                mx = random.randint(70, self.WORLD_W - 70)
                 self.projectiles.append(BossProjectile(kind, spr, mx, 102, spd * 1.05, warning_time=0.45))
             self.spawn_burst(bx, by, [COL_RED, (255, 162, 32), COL_GOLD], count=10, speed_max=3.8, size=5)
 
         elif pat == "potato":
             spd = (4.2 + (0.7 if rage else 0.0)) * loop_spd
             if self.boss_pattern_step % 2 == 0:
-                lanes = random.sample(range(90, self.WIDTH - 90, 130), k=4 if rage else 3)
+                lanes = random.sample(range(90, self.WORLD_W - 90, 130), k=4 if rage else 3)
                 for lx in lanes:
                     self.projectiles.append(
                         BossProjectile(
@@ -1696,7 +2761,7 @@ class AtaqueAHortaGame:
                     )
             elif mode == 1:
                 for offset in (-85, 0, 85):
-                    sx = max(60, min(self.WIDTH - 60, bx + offset))
+                    sx = max(60, min(self.WORLD_W - 60, bx + offset))
                     self.projectiles.append(
                         BossProjectile(kind, spr, sx, by, spd * 0.9, sway_amp=38.0, sway_speed=5.6, gravity=0.014)
                     )
@@ -1708,7 +2773,16 @@ class AtaqueAHortaGame:
                     self.projectiles.append(BossProjectile(kind, spr, bx, by, spd * 1.1, vx=aim_vx + dv, gravity=0.015))
             self.spawn_burst(bx, by, [COL_PURPLE, COL_GOLD, COL_CYAN], count=12, speed_max=4.0, size=5)
 
-    def _spawn_stage_enemy(self, stage_idx, variant_idx=None, wave_num=1):
+    def _spawn_stage_enemy(
+        self,
+        stage_idx,
+        variant_idx=None,
+        wave_num=1,
+        force_elite=False,
+        elite_mod_override=None,
+        split_pos=None,
+        split_hp=None,
+    ):
         pool = self.stage_enemies[stage_idx % len(self.stage_enemies)]
         if variant_idx is None:
             if wave_num <= 1:
@@ -1725,50 +2799,165 @@ class AtaqueAHortaGame:
         else:
             spec = pool[variant_idx % len(pool)]
 
-        if self.selected_mode == "INFINITE":
-            diff_scale = 1.0 + (self.infinite_wave - 1) * 0.045 + (self.loop_num - 1) * 0.30
-            spd = min(255.0, (94.0 + self.infinite_wave * 2.2) * spec["speed_mult"])
-            f_int = max(0.90, (2.30 - self.infinite_wave * 0.022) * spec["fire_mult"])
+        if self.is_infinite_like():
+            w0 = max(0, self.infinite_wave - 1)
+            diff_scale = (1.0 + w0 * 0.14 + (w0 ** 1.45) * 0.025) * (1.0 + (self.loop_num - 1) * 0.55)
+            spd = min(310.0, (100.0 + self.infinite_wave * 3.2) * spec["speed_mult"])
+            f_int = max(0.62, (2.15 - self.infinite_wave * 0.032) * spec["fire_mult"])
         else:
-            diff_scale = 1.0 + stage_idx * 0.14 + (wave_num - 1) * 0.10 + (self.loop_num - 1) * 0.45
-            spd = min(245.0, (92.0 + stage_idx * 8.0 + wave_num * 6.0) * spec["speed_mult"])
-            f_int = max(0.95, (2.35 - stage_idx * 0.08 - wave_num * 0.05) * spec["fire_mult"])
-        hp = int(round(26 * spec["hp_mult"] * diff_scale))
-        x = random.randint(120, self.WIDTH - 120)
-        self.minions.append(
-            MinionEnemy(
-                stage_idx,
-                spec["sprite"],
-                spec["flash_sprite"],
-                x,
-                74,
-                hp,
-                spd,
-                f_int,
-                archetype=spec["archetype"],
-                name=spec["name"],
-                score_value=spec["score"],
-                xp_gems=spec["xp_gems"],
+            diff_scale = 1.0 + stage_idx * 0.22 + (wave_num - 1) * 0.14 + (self.loop_num - 1) * 0.55
+            spd = min(285.0, (98.0 + stage_idx * 10.0 + wave_num * 7.0) * spec["speed_mult"])
+            f_int = max(0.75, (2.20 - stage_idx * 0.09 - wave_num * 0.06) * spec["fire_mult"])
+
+        spr = spec["sprite"]
+        flash_spr = spec["flash_sprite"]
+        hp_plague = self.plague_summary.get("enemy_hp_mult", 1.0) * (1.25 if self.active_relic_id == "dark_scarecrow" else 1.0)
+        hp = int(round(26 * spec["hp_mult"] * diff_scale * hp_plague))
+        spd *= self.plague_summary.get("enemy_speed_mult", 1.0)
+        f_int /= max(0.5, self.plague_summary.get("enemy_fire_mult", 1.0))
+        score_val = spec["score"]
+        xp_cnt = spec["xp_gems"]
+        archetype = spec["archetype"]
+        e_name = spec["name"]
+        is_elite = False
+        elite_mod = None
+        is_split_child = False
+
+        # Fase 3: novos arquétipos táticos (Abelha Curandeira e Besouro Blindado)
+        eligible_special = (
+            variant_idx is None
+            and split_pos is None
+            and not force_elite
+            and (
+                (self.is_infinite_like() and self.infinite_wave >= 3)
+                or (self.selected_mode == "CAMPAIGN" and stage_idx >= 1)
             )
         )
+        if eligible_special:
+            r_spec = random.random()
+            healer_cnt = sum(1 for m_ex in self.minions if m_ex.archetype == "healer_bee")
+            if healer_cnt < 2 and r_spec < 0.14:
+                archetype = "healer_bee"
+                e_name = "Abelha Curandeira"
+                spr = self.special_enemy_sprites["healer_bee"]
+                flash_spr = self.special_enemy_sprites["healer_bee_flash"]
+                hp = int(round(hp * 1.15))
+                score_val += 25
+            elif r_spec < 0.30:
+                archetype = "armored_beetle"
+                e_name = "Besouro Blindado"
+                spr = self.special_enemy_sprites["armored_beetle"]
+                flash_spr = self.special_enemy_sprites["armored_beetle_flash"]
+                hp = int(round(hp * 1.45))
+                spd *= 0.88
+                score_val += 30
+
+        if split_pos is not None:
+            x, y = float(split_pos[0]), float(split_pos[1])
+            hp = max(10, int(split_hp or max(12, hp // 2)))
+            spd *= 1.15
+            score_val = max(15, score_val // 2)
+            xp_cnt = 1
+            is_split_child = True
+            nw = max(18, int(round(spr.get_width() * 0.85)))
+            nh = max(18, int(round(spr.get_height() * 0.85)))
+            spr = pygame.transform.scale(spr, (nw, nh))
+            flash_spr = pygame.transform.scale(flash_spr, (nw, nh))
+        else:
+            # ~38% dos inimigos de onda são 1 dos 4 inimigos terrestres exclusivos (nunca atiram!)
+            if archetype not in ("healer_bee", "armored_beetle", "tank") and random.random() < 0.38:
+                g_kind = random.choice(("acid_slug", "hopper", "boom_ant", "pill_bug"))
+                gs = GROUND_ENEMY_SPECS[g_kind]
+                archetype = g_kind
+                e_name = gs["name"]
+                spr = self.ground_enemy_sprites[g_kind]
+                flash_spr = self.ground_enemy_sprites[f"{g_kind}_flash"]
+                side_left = random.random() < 0.5
+                x = 54.0 if side_left else float(self.WORLD_W - 54)
+                y = float(self.GROUND_Y - 22)
+                f_int = 999.0
+                hp = max(12, int(round(hp * gs["hp_mult"])))
+                spd *= gs["speed_mult"]
+                score_val = gs["score"]
+                xp_cnt = gs["xp_gems"]
+            else:
+                x = random.randint(120, self.WORLD_W - 120)
+                y = 74
+            if force_elite:
+                is_elite = True
+            elif self.wave_elites_pending > 0 and (
+                self.wave_pending_spawns <= self.wave_elites_pending or random.random() < (0.25 + self.plague_summary.get("elite_bonus_chance", 0.0))
+            ):
+                is_elite = True
+                self.wave_elites_pending -= 1
+            elif self.is_roguelike_mode() and self.plague_summary.get("elite_bonus_chance", 0.0) > 0 and random.random() < (0.14 * self.plague_summary["elite_bonus_chance"] / 0.30):
+                is_elite = True
+
+            if is_elite:
+                elite_mod = elite_mod_override or random.choice(("veloz", "blindado", "divisor"))
+                nw = max(24, int(round(spr.get_width() * 1.32)))
+                nh = max(24, int(round(spr.get_height() * 1.32)))
+                spr = pygame.transform.scale(spr, (nw, nh))
+                flash_spr = pygame.transform.scale(flash_spr, (nw, nh))
+                hp = int(round(hp * 3.4 * (1.45 if elite_mod == "blindado" else 1.0)))
+                f_int *= 0.80
+                if elite_mod == "veloz":
+                    spd *= 1.45
+                    f_int *= 0.78
+                score_val = spec["score"] * 3
+                xp_cnt = max(3, spec["xp_gems"] + 2)
+                self.sfx.play("elite_spawn")
+                self.floating_texts.append(
+                    FloatingText(x, 108, f"ELITE {elite_mod.upper()}!", COL_PURPLE, self.font_float, life=1.3, pop_scale=1.25)
+                )
+
+        enemy = MinionEnemy(
+            stage_idx,
+            spr,
+            flash_spr,
+            x,
+            y,
+            hp,
+            spd,
+            f_int,
+            archetype=archetype,
+            name=e_name,
+            score_value=score_val,
+            xp_gems=xp_cnt,
+            is_elite=is_elite,
+            elite_mod=elite_mod,
+            elite_split_child=is_split_child,
+        )
+        self.minions.append(enemy)
+        return enemy
 
     def _spawn_minion(self):
-        w = self.infinite_wave if self.selected_mode == "INFINITE" else self.campaign_wave
+        w = self.infinite_wave if self.is_infinite_like() else self.campaign_wave
         self._spawn_stage_enemy(self.stage_index, variant_idx=None, wave_num=w)
 
     def _spawn_collectible(self):
         greed = self.build.lv("greed")
-        weights = [
-            ("tomato", 32),
-            ("golden", 18 + greed * 10),
-            ("shield", 7 if self.has_shield else 16),
-            ("speed", 16),
-            ("clock", 10),
-            ("heart", 26 if self.lives < self.max_lives else 5),
-        ]
+        if self.event_mgr.is_active("golden_rain"):
+            weights = [
+                ("tomato", 40),
+                ("golden", 38 + greed * 10),
+                ("shield", 4 if self.has_shield else 8),
+                ("speed", 10),
+                ("clock", 4),
+                ("heart", 12 if self.lives < self.max_lives else 4),
+            ]
+        else:
+            weights = [
+                ("tomato", 32),
+                ("golden", 18 + greed * 10),
+                ("shield", 7 if self.has_shield else 16),
+                ("speed", 16),
+                ("clock", 10),
+                ("heart", 26 if self.lives < self.max_lives else 5),
+            ]
         kinds, probs = zip(*weights)
         kind = random.choices(kinds, weights=probs, k=1)[0]
-        x = random.randint(140, self.WIDTH - 140)
+        x = random.randint(140, self.WORLD_W - 140)
         vy = 2.5 if kind not in ("golden", "speed") else 3.0
         self.collectibles.append(SkyCollectible(kind, x, 92, vy))
 
@@ -1826,7 +3015,7 @@ class AtaqueAHortaGame:
             return []
         cx = self.player_x
         cy = self.player_y - 42
-        rad = 68.0 if self.build.has_evo("evo_holy_bastion") else 58.0
+        rad = 70.0 if self.build.has_evo("evo_thunder_lord") else 58.0
         pts = []
         for i in range(cnt):
             ang = self.orbital_angle + (i * math.tau / cnt)
@@ -1849,17 +3038,18 @@ class AtaqueAHortaGame:
         return best
 
     def _trigger_jump(self):
+        j_mult = self.build.jump_vel_mult
         if self.on_ground or self.coyote_timer > 0:
-            self.player_vy = -810.0
+            self.player_vy = -810.0 * j_mult
             self.on_ground = False
             self.coyote_timer = 0.0
-            self.jumps_left = 1
+            self.jumps_left = self._max_jumps() - 1
             self.sfx.play("jump")
             self.spawn_burst(
                 self.player_x, self.player_y - 4, [(210, 185, 145), COL_CREAM], count=7, speed_min=0.8, speed_max=3.0, size=4
             )
         elif self.jumps_left > 0:
-            self.player_vy = -740.0
+            self.player_vy = -740.0 * j_mult
             self.jumps_left -= 1
             self.sfx.play("double_jump")
             self.spawn_burst(
@@ -1869,14 +3059,470 @@ class AtaqueAHortaGame:
             js_lv = self.build.lv("jump_shot")
             if js_lv > 0:
                 self._spawn_fan_shots(1 + js_lv, damage_mult=0.75)
+            if self.build.has_evo("evo_acrobat_meteor"):
+                self.used_double_jump_or_fastfall = True
+                if self.settings.get("particles_enabled", True):
+                    self.explosions.append(ExplosionRing(self.player_x, self.player_y - 40, 135, color=COL_GOLD, life=0.26))
+                for p in self.projectiles[:]:
+                    if p.warning_time <= 0 and p.destructible and math.hypot(p.x - self.player_x, p.y - (self.player_y - 40)) <= 135:
+                        self.projectiles.remove(p)
+                        self.spawn_burst(p.x, p.y, [COL_GOLD, COL_WHITE], count=4, size=3)
 
     def _trigger_drop_through(self):
-        if self.on_ground and self.player_y < self.GROUND_Y:
-            self.drop_through_timer = 0.22
-            self.on_ground = False
-            self.coyote_timer = 0.0
-            self.player_y += 4.0
-            self.player_vy = 110.0
+        if not self.on_ground:
+            self.player_vy = max(self.player_vy, 680.0)
+            self.used_double_jump_or_fastfall = True
+
+    def _trigger_meteor_landing(self, land_y):
+        if not self.build.has_evo("evo_acrobat_meteor") or not self.used_double_jump_or_fastfall:
+            self.used_double_jump_or_fastfall = False
+            return
+        self.used_double_jump_or_fastfall = False
+        rad = 185.0 * self.build.area_mult
+        if self.settings.get("particles_enabled", True):
+            self.explosions.append(ExplosionRing(self.player_x, land_y - 10, rad, color=(255, 134, 42), life=0.32))
+        self.shake_timer = max(self.shake_timer, 0.18)
+        self.shake_intensity = max(self.shake_intensity, 7)
+        self.sfx.play("explosion")
+        for p in self.projectiles[:]:
+            if p.warning_time <= 0 and p.destructible and math.hypot(p.x - self.player_x, p.y - (land_y - 16)) <= rad:
+                self.projectiles.remove(p)
+                self.spawn_burst(p.x, p.y, [COL_GOLD, (255, 134, 42)], count=5, size=4)
+        dmg = max(18, int(round(self.build.shot_damage * 1.6)))
+        for m in self.minions[:]:
+            if math.hypot(m.x - self.player_x, m.y - (land_y - 20)) <= rad:
+                self._damage_minion(m, dmg, m.x, m.y, from_proc=True)
+        if self.boss_alive:
+            b_rect, _ = self._get_boss_rect()
+            if math.hypot(b_rect.centerx - self.player_x, b_rect.centery - (land_y - 20)) <= rad + 60:
+                self._damage_boss(dmg, b_rect.centerx, b_rect.centery, from_proc=True)
+        if len(self.spore_clouds) < 7:
+            sp_dmg = max(8, int(round(10 * (1.0 + 0.14 * self.build.lv("heavy_caliber")) * get_meta_bonuses(self.meta)["damage_mult"])))
+            self.spore_clouds.append(
+                SporeCloud(self.player_x, land_y - 36, radius=96.0 * self.build.area_mult, damage=sp_dmg, meteor_toxic=True, duration=4.6)
+            )
+        self.floating_texts.append(
+            FloatingText(self.player_x, land_y - 98, "METEORO TÓXICO!", (255, 152, 62), self.font_h2, life=0.75, pop_scale=1.35)
+        )
+
+    def _nearest_garden_bed(self, max_dx=165, max_dy=110):
+        if not self.is_roguelike_mode():
+            return None
+        best = None
+        best_d = 1e9
+        for bed in self.garden_beds:
+            dx = abs(self.player_x - bed.x)
+            dy = abs(self.player_y - bed.y)
+            if dx <= max_dx and dy <= max_dy:
+                d = dx + dy
+                if d < best_d:
+                    best_d = d
+                    best = bed
+        return best
+
+    def _harvest_garden_bed(self, bed):
+        ptype = bed.harvest()
+        if not ptype:
+            return False
+        p_info = PLANT_DEFS[ptype]
+        self.sfx.play("harvest")
+        self._trigger_hitstop(0.030)
+        self.shake_timer = max(self.shake_timer, 0.24)
+        self.shake_intensity = max(self.shake_intensity, 8)
+        if self.settings.get("particles_enabled", True):
+            self.explosions.append(ExplosionRing(bed.x, bed.y - 24, 230, color=COL_GOLD, life=0.35))
+        self.spawn_burst(bed.x, bed.y - 22, p_info["particles"] + [COL_GOLD], count=26, speed_max=6.8, size=6)
+
+        sp = max(
+            1,
+            int(
+                round(
+                    random.randint(10, 18)
+                    * self.build.garden_harvest_spoils_mult
+                    * self._total_spoils_mult()
+                )
+            ),
+        )
+        grant_instant_spoils(self.meta, sp)
+        self.run_bonus_spoils += sp
+        add_meta_stat(self.meta, "plants_harvested", 1)
+        self.meta = save_meta_progress(self.meta)
+        self._check_achievements()
+
+        if self.build.has_evo("evo_eden_bloom"):
+            self.garden_seeds = min(9, self.garden_seeds + 1)
+            self.spawn_burst(bed.x, bed.y - 38, [COL_GOLD, COL_GREEN_LIGHT, COL_WHITE], count=14, speed_max=5.2, size=5)
+            self.floating_texts.append(
+                FloatingText(bed.x, bed.y - 110, "+1 SEMENTE (ÉDEN)!", COL_GREEN_LIGHT, self.font_small, life=1.1)
+            )
+
+        if self.lives < self.max_lives:
+            self.lives += 1
+            self.floating_texts.append(
+                FloatingText(bed.x, bed.y - 84, f"COLHEITA! +1 VIDA +{sp} ESP!", COL_GOLD, self.font_float, life=1.4, pop_scale=1.3)
+            )
+        else:
+            self.add_score(150, bed.x, bed.y - 60, label=f"COLHEITA! +{sp} ESPÓLIOS!", color=COL_GOLD)
+            self.add_super_charge(25.0)
+
+        rad = 230.0
+        for p in self.projectiles[:]:
+            if p.warning_time <= 0 and p.destructible and math.hypot(p.x - bed.x, p.y - (bed.y - 24)) <= rad:
+                self.projectiles.remove(p)
+                self.spawn_burst(p.x, p.y, [COL_GOLD, COL_WHITE], count=4, size=3)
+
+        aoe_dmg = max(20, int(round(35 * self.build.garden_power_mult)))
+        for m in self.minions[:]:
+            if math.hypot(m.x - bed.x, m.y - (bed.y - 24)) <= rad:
+                self._damage_minion(m, aoe_dmg, m.x, m.y, from_proc=True)
+        if self.boss_alive:
+            b_rect, _ = self._get_boss_rect()
+            if math.hypot(b_rect.centerx - bed.x, b_rect.centery - (bed.y - 24)) <= rad + 60:
+                self._damage_boss(aoe_dmg, b_rect.centerx, b_rect.centery, from_proc=True)
+        return True
+
+    def _interact_garden_bed(self, bed=None, silent_no_seeds=False):
+        if not self.is_roguelike_mode():
+            return False
+        if bed is None:
+            bed = self._nearest_garden_bed()
+        if bed is None:
+            return False
+        if bed.is_mature:
+            self.garden_auto_cd = 0.35
+            return self._harvest_garden_bed(bed)
+        if bed.plant_type is None:
+            if self.garden_seeds <= 0:
+                if not silent_no_seeds:
+                    self.floating_texts.append(
+                        FloatingText(bed.x, bed.y - 46, "SEM SEMENTES!", COL_RED_LIGHT, self.font_small, life=0.8)
+                    )
+                return False
+            self.garden_seeds -= 1
+            self.garden_auto_cd = 0.45
+            ptype = PLANT_ORDER[self.selected_plant_idx % len(PLANT_ORDER)]
+            bed.plant(ptype)
+            self.sfx.play("plant")
+            self.spawn_burst(bed.x, bed.y - 12, PLANT_DEFS[ptype]["particles"], count=14, size=5)
+            add_meta_stat(self.meta, "plants_grown", 1)
+            self.meta = save_meta_progress(self.meta)
+            self.floating_texts.append(
+                FloatingText(bed.x, bed.y - 54, f"PLANTOU {PLANT_DEFS[ptype]['short'].upper()}!", PLANT_DEFS[ptype]["accent"], self.font_hud, life=1.0)
+            )
+            return True
+        if self.garden_water > 0:
+            self.garden_water -= 1
+            self.garden_auto_cd = 0.40
+            _new_stg, now_mat = bed.water(40.0)
+            self.sfx.play("water")
+            self.spawn_burst(bed.x, bed.y - 20, [COL_CYAN, COL_WHITE], count=12, size=4)
+            lbl = "PLANTA MADURA!" if now_mat else "REGADO! +40%"
+            self.floating_texts.append(FloatingText(bed.x, bed.y - 54, lbl, COL_GOLD if now_mat else COL_CYAN, self.font_hud, life=0.95))
+            return True
+        return False
+
+    def _trigger_thorns_burst(self, lv_t):
+        if lv_t <= 0:
+            return
+        rad = int(round((145 + 22 * lv_t) * self.build.area_mult))
+        dmg = max(14, int(round((22 + 10 * lv_t) * self.build.area_mult)))
+        if self.settings.get("particles_enabled", True):
+            self.explosions.append(ExplosionRing(self.player_x, self.player_y - 46, rad, color=COL_GREEN_LIGHT, life=0.28))
+        for p in self.projectiles[:]:
+            if p.warning_time <= 0 and p.destructible and math.hypot(p.x - self.player_x, p.y - (self.player_y - 46)) <= rad * 0.85:
+                self.projectiles.remove(p)
+                self.spawn_burst(p.x, p.y, [COL_GREEN_LIGHT, COL_GOLD], count=4, size=3)
+        for m in self.minions[:]:
+            if math.hypot(m.x - self.player_x, m.y - (self.player_y - 46)) <= rad:
+                self._damage_minion(m, dmg, m.x, m.y, from_proc=True)
+        if self.boss_alive:
+            b_rect, _ = self._get_boss_rect()
+            if math.hypot(b_rect.centerx - self.player_x, b_rect.centery - (self.player_y - 46)) <= rad + 50:
+                self._damage_boss(dmg, b_rect.centerx, b_rect.centery, from_proc=True)
+
+    def _apply_player_hit(self):
+        """Processa escudo, bloqueio da Armadura de Espinhos ou dano ao jogador. Retorna True se morreu."""
+        lv_t = self.build.lv("thorns_armor")
+        if self.has_shield:
+            self.has_shield = False
+            self.invuln_timer = 0.9 + self.build.thorns_invuln_bonus
+            self.shake_timer = 0.18
+            self.shake_intensity = 6
+            self.sfx.play("shield_break")
+            self.spawn_burst(self.player_x, self.player_y - 52, [COL_CYAN, COL_WHITE, (130, 230, 255)], count=20, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "ESCUDO BLOQUEOU!", COL_CYAN, self.font_float))
+            self._trigger_thorns_burst(lv_t)
+            return False
+        if self.invuln_timer > 0:
+            return False
+        if lv_t > 0 and random.random() < self.build.thorns_block_chance:
+            self.invuln_timer = 1.0 + self.build.thorns_invuln_bonus
+            self.shake_timer = 0.18
+            self.shake_intensity = 6
+            self.sfx.play("shield_break")
+            self.spawn_burst(self.player_x, self.player_y - 52, [COL_GREEN_LIGHT, COL_GOLD, COL_WHITE], count=18, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, "ESPINHOS! BLOQUEADO!", COL_GREEN_LIGHT, self.font_float))
+            self._trigger_thorns_burst(lv_t)
+            return False
+
+        self.lives -= 1
+        if self.campaign_phase == "BOSS":
+            self.boss_took_damage = True
+        self.hurt_anim_timer = 0.36
+        self.streak = 0
+        self.combo_fever_active = False
+        self.fever_charge_timer = 0.0
+        self.invuln_timer = 1.6 + self.build.thorns_invuln_bonus
+        self.shake_timer = 0.30
+        self.shake_intensity = 10
+        self.damage_flash = 0.35
+        self.sfx.play("hit")
+        if self.player_skin_id == "debug_stickman":
+            self.glitch_flash = 0.52
+            self.spawn_burst(self.player_x, self.player_y - 52, [(72, 255, 118), (255, 48, 220), (0, 240, 255)], count=24, size=5)
+            err_pool = ["Err0", "Bug", "0101010", "F4t4l", "NULL_PTR", "0xDEAD", "SEGFAULT"]
+            err_cols = [(72, 255, 118), (255, 48, 220), (0, 240, 255), (255, 72, 92)]
+            for idx_e, err_txt in enumerate(random.sample(err_pool, 4)):
+                ex = self.player_x + random.uniform(-68, 68)
+                ey = self.player_y - 78 - idx_e * 22 + random.uniform(-10, 10)
+                self.floating_texts.append(FloatingText(ex, ey, err_txt, err_cols[idx_e % len(err_cols)], self.font_float))
+        else:
+            self.spawn_burst(self.player_x, self.player_y - 52, [COL_RED, COL_GOLD, (255, 130, 40)], count=20, size=6)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "-1 VIDA!", COL_RED_LIGHT, self.font_float))
+        self._trigger_thorns_burst(lv_t)
+        if self.lives <= 0:
+            self.trigger_game_over()
+            return True
+        return False
+
+    def _update_new_attacks(self, dt, boss_hitbox, can_attack=True):
+        meta_dmg = get_meta_bonuses(self.meta)["damage_mult"] * (1.35 if self.active_relic_id == "glass_scythe" else 1.0)
+        heavy_mult = 1.0 + 0.14 * self.build.lv("heavy_caliber")
+        area_m = self.build.area_mult
+
+        # 1. Foice Bumerangue (+ Ciclone Prismático)
+        sc_int = self.build.scythe_interval
+        if can_attack and sc_int > 0:
+            self.scythe_timer -= dt
+            if self.scythe_timer <= 0:
+                self.scythe_timer = sc_int
+                prism = self.build.has_evo("evo_prism_seeker")
+                lv_sc = self.build.lv("scythe_boomerang")
+                cnt = 3 if prism else (2 if lv_sc >= 4 else 1)
+                tpos = self._nearest_target_pos(self.player_x, self.player_y - 46)
+                if tpos:
+                    dx = tpos[0] - self.player_x
+                    dy = tpos[1] - (self.player_y - 46)
+                    base_ang = math.atan2(dy, dx)
+                else:
+                    base_ang = -0.35 if self.facing_right else (-math.pi + 0.35)
+                sc_dmg = max(8, int(round((14 + 4 * (lv_sc - 1)) * (1.35 if prism else 1.0) * heavy_mult * meta_dmg)))
+                sc_rad = 24.0 * area_m * (1.22 if prism else 1.0)
+                spd = 580.0 if prism else 490.0
+                for i in range(cnt):
+                    ang = base_ang + (i - (cnt - 1) / 2.0) * 0.42
+                    self.scythes.append(
+                        ScytheBoomerang(
+                            self.player_x,
+                            self.player_y - 46,
+                            math.cos(ang) * spd,
+                            math.sin(ang) * spd,
+                            radius=sc_rad,
+                            damage=sc_dmg,
+                            prism=prism,
+                        )
+                    )
+                self.sfx.play("shoot")
+
+        for sc in self.scythes[:]:
+            sc.update(dt, self.player_x, self.player_y, self.WORLD_W, self.GROUND_Y)
+            if sc.prism:
+                for p in self.projectiles[:]:
+                    if p.warning_time <= 0 and p.destructible and math.hypot(p.x - sc.x, p.y - sc.y) <= sc.radius + 10:
+                        self.projectiles.remove(p)
+                        self.spawn_burst(p.x, p.y, [COL_CYAN, COL_WHITE], count=3, size=3)
+            if self.boss_alive and sc.can_hit("boss") and boss_hitbox.collidepoint(int(sc.x), int(sc.y)):
+                sc.mark_hit("boss")
+                self._damage_boss(sc.damage, sc.x, sc.y, from_proc=True)
+            for m in self.minions[:]:
+                if sc.can_hit(m) and math.hypot(m.x - sc.x, m.y - sc.y) <= sc.radius + max(18, m.sprite.get_width() * 0.4):
+                    sc.mark_hit(m)
+                    self._damage_minion(m, sc.damage, m.x, m.y, from_proc=True, armor_pierce=True)
+            for ml in self.moles[:]:
+                if ml.state == "EMERGED" and sc.can_hit(ml) and math.hypot(ml.x - sc.x, (ml.ground_y - 20) - sc.y) <= sc.radius + 22:
+                    sc.mark_hit(ml)
+                    self._damage_mole(ml, sc.damage, ml.x, ml.ground_y - 24, from_proc=True)
+            if sc.done and sc in self.scythes:
+                self.scythes.remove(sc)
+
+        # 2. Chicote de Cipó (+ Ceifa Carmesim 360°)
+        wh_int = self.build.whip_interval
+        if can_attack and wh_int > 0:
+            self.whip_timer -= dt
+            if self.whip_timer <= 0:
+                self.whip_timer = wh_int
+                crimson = self.build.has_evo("evo_crimson_harvest")
+                lv_w = self.build.lv("vine_whip")
+                reach = (195.0 if crimson else 135.0 + 16.0 * (lv_w - 1)) * area_m
+                wh_h = (145.0 if crimson else 68.0 + 8.0 * (lv_w - 1)) * area_m
+                wh_dmg = max(10, int(round((16 + 5 * (lv_w - 1)) * (1.40 if crimson else 1.0) * heavy_mult * meta_dmg)))
+                if crimson:
+                    self.whip_slashes.append(
+                        VineWhipSlash(self.player_x, self.player_y, direction=0, reach=reach, height=wh_h, damage=wh_dmg, crimson=True)
+                    )
+                elif lv_w >= 3:
+                    self.whip_slashes.append(
+                        VineWhipSlash(self.player_x, self.player_y, direction=1, reach=reach, height=wh_h, damage=wh_dmg)
+                    )
+                    self.whip_slashes.append(
+                        VineWhipSlash(self.player_x, self.player_y, direction=-1, reach=reach, height=wh_h, damage=wh_dmg)
+                    )
+                else:
+                    self.whip_slashes.append(
+                        VineWhipSlash(self.player_x, self.player_y, direction=(1 if self.facing_right else -1), reach=reach, height=wh_h, damage=wh_dmg)
+                    )
+                self.sfx.play("dash")
+
+        for wh in self.whip_slashes[:]:
+            wh.update(dt, self.player_x, self.player_y)
+            hb = wh.get_hitbox()
+            for p in self.projectiles[:]:
+                if p.warning_time <= 0 and p.destructible and hb.colliderect(p.get_rect()):
+                    self.projectiles.remove(p)
+                    self.spawn_burst(p.x, p.y, [COL_RED_LIGHT if wh.crimson else COL_GREEN_LIGHT, COL_WHITE], count=4, size=3)
+            if self.boss_alive and wh.can_hit("boss") and hb.colliderect(boss_hitbox):
+                wh.mark_hit("boss")
+                self._damage_boss(wh.damage, boss_hitbox.centerx, boss_hitbox.centery, from_proc=True)
+                if wh.crimson:
+                    self.build.hits_for_lifesteal += 2
+            for m in self.minions[:]:
+                if wh.can_hit(m) and hb.colliderect(m.get_rect()):
+                    wh.mark_hit(m)
+                    if not m.diving:
+                        push = -18.0 if m.x < self.player_x else 18.0
+                        m.x = max(60.0, min(float(self.WORLD_W - 60), m.x + push))
+                    self._damage_minion(m, wh.damage, m.x, m.y, from_proc=True, armor_pierce=True)
+                    if wh.crimson:
+                        self.build.hits_for_lifesteal += 2
+            for ml in self.moles[:]:
+                if ml.state == "EMERGED" and wh.can_hit(ml) and hb.colliderect(ml.get_rect()):
+                    wh.mark_hit(ml)
+                    self._damage_mole(ml, wh.damage, ml.x, ml.ground_y - 24, from_proc=True)
+                    if wh.crimson:
+                        self.build.hits_for_lifesteal += 2
+            if wh.done and wh in self.whip_slashes:
+                self.whip_slashes.remove(wh)
+
+        # 3. Nuvem de Esporos (+ Cataclismo Tóxico)
+        sp_int = self.build.spore_interval
+        if can_attack and sp_int > 0:
+            self.spore_timer -= dt
+            if self.spore_timer <= 0:
+                self.spore_timer = sp_int
+                if len(self.spore_clouds) < 6:
+                    m_toxic = self.build.has_evo("evo_acrobat_meteor")
+                    lv_sp = self.build.lv("spore_cloud")
+                    tpos = self._nearest_target_pos(self.player_x, self.player_y - 46)
+                    sx = tpos[0] if tpos else (self.player_x + (130 if self.facing_right else -130))
+                    sy = tpos[1] if tpos else (self.player_y - 80)
+                    sp_r = (92.0 if m_toxic else 60.0 + 8.0 * (lv_sp - 1)) * area_m
+                    sp_d = max(5, int(round((6 + 3 * (lv_sp - 1)) * (1.45 if m_toxic else 1.0) * heavy_mult * meta_dmg)))
+                    self.spore_clouds.append(
+                        SporeCloud(
+                            max(80.0, min(float(self.WORLD_W - 80), sx)),
+                            max(110.0, min(float(self.GROUND_Y - 28), sy)),
+                            radius=sp_r,
+                            damage=sp_d,
+                            meteor_toxic=m_toxic,
+                        )
+                    )
+
+        for sp in self.spore_clouds[:]:
+            sp.update(dt)
+            if sp.tick_ready:
+                for m in self.minions[:]:
+                    if math.hypot(m.x - sp.x, m.y - sp.y) <= sp.radius + 18:
+                        m.slow_timer = max(m.slow_timer, 0.75)
+                        self._damage_minion(m, sp.damage, m.x, m.y, from_proc=True, armor_pierce=True)
+                for ml in self.moles[:]:
+                    if ml.state == "EMERGED" and math.hypot(ml.x - sp.x, (ml.ground_y - 20) - sp.y) <= sp.radius + 22:
+                        ml.slow_timer = max(ml.slow_timer, 0.75)
+                        self._damage_mole(ml, sp.damage, ml.x, ml.ground_y - 24, from_proc=True)
+                if self.boss_alive and math.hypot(boss_hitbox.centerx - sp.x, boss_hitbox.centery - sp.y) <= sp.radius + 46:
+                    self._damage_boss(sp.damage, boss_hitbox.centerx, boss_hitbox.centery, from_proc=True)
+            if sp.done and sp in self.spore_clouds:
+                self.spore_clouds.remove(sp)
+
+    def _open_shrine_event(self, after_callback=None):
+        can_blood = self.max_lives > 2
+        has_upg = any(self.build.can_pick_base(uid) for uid in self.build.levels)
+        offers = roll_shrine_offers(can_blood=can_blood, has_upgradable=has_upg)
+        self.shrine_ui.open(offers, after_callback=after_callback)
+        self.state = "SHRINE_EVENT"
+        self.sfx.play("chest_drop")
+
+    def _apply_shrine_offer(self, offer_id):
+        if offer_id == "blood_pact":
+            self.max_lives = max(2, self.max_lives - 1)
+            self.lives = min(self.lives, self.max_lives)
+            self.add_super_charge(25.0)
+            choices = self.build.roll_choices(1, rare_luck_mult=2.2)
+            if choices:
+                self.build.add(choices[0]["id"])
+                self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, f"PACTO: +{choices[0]['name'].upper()}!", COL_PURPLE, self.font_hud, life=1.5))
+        elif offer_id == "combo_alchemy":
+            self.streak = int(self.streak * 0.6)
+            upgradables = [uid for uid in self.build.levels if self.build.can_pick_base(uid)]
+            if upgradables:
+                pick = random.choice(upgradables)
+                self.build.add(pick)
+                self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, f"ALQUIMIA: {UPGRADE_BY_ID[pick]['name'].upper()} +1!", COL_GOLD, self.font_hud, life=1.5))
+        elif offer_id == "greedy_harvest":
+            grant_instant_spoils(self.meta, 45)
+            self.run_bonus_spoils += 45
+            self.meta = save_meta_progress(self.meta)
+            self.garden_seeds += 2
+            self.garden_water += 2
+            self.extra_elite_next_wave += 1
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, "+45 ESPÓLIOS +2 SEM/ÁGUA!", COL_GOLD, self.font_hud, life=1.5))
+        elif offer_id == "dew_blessing":
+            self.score = int(self.score * 0.8)
+            self.lives = self.max_lives
+            self.has_shield = True
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, "VIDA CHEIA + ESCUDO!", COL_CYAN, self.font_hud, life=1.5))
+        elif offer_id == "quick_forge":
+            self.lives = max(1, self.lives - 1)
+            self.draft_rerolls += 1
+            self.super_charge = self.super_max
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, "+1 REROLL + ULTIMATE 100%!", COL_RED_LIGHT, self.font_hud, life=1.5))
+        elif offer_id == "forbidden_garden":
+            if self.has_shield:
+                self.has_shield = False
+            else:
+                self.score = int(self.score * 0.9)
+            self.garden_water += 2
+            for b in self.garden_beds:
+                if b.plant_type is None:
+                    b.plant("sunflower")
+                    b.growth = 100.0
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, "GIRASSÓIS MADUROS PLANTADOS!", COL_GREEN_LIGHT, self.font_hud, life=1.5))
+        self.sfx.play("level_up")
+
+    def _handle_shrine_event(self, evento):
+        action, oid = self.shrine_ui.handle_event(evento, self.to_virtual_pos, sfx=self.sfx)
+        if action == "pick" and oid:
+            self._apply_shrine_offer(oid)
+            cb = self.shrine_ui.after_callback
+            self.shrine_ui.after_callback = None
+            self.state = "PLAYING"
+            if cb:
+                cb()
+        elif action == "skip":
+            cb = self.shrine_ui.after_callback
+            self.shrine_ui.after_callback = None
+            self.state = "PLAYING"
+            if cb:
+                cb()
 
     def _trigger_dash(self, move_dir):
         if self.dash_cooldown > 0:
@@ -1884,21 +3530,55 @@ class AtaqueAHortaGame:
         d_dir = move_dir if move_dir != 0 else (1 if self.facing_right else -1)
         self.dash_dir = d_dir
         self.facing_right = d_dir > 0
-        self.dash_timer = self.dash_duration
         meta_b = get_meta_bonuses(self.meta)
-        self.dash_max_cooldown = (1.0 if self.speed_timer > 0 else 2.0) * meta_b["dash_cd_mult"]
+        self.dash_max_cooldown = (1.0 if self.speed_timer > 0 else 2.0) * meta_b["dash_cd_mult"] * self.build.dash_cd_mult
         self.dash_cooldown = self.dash_max_cooldown
         if not self.on_ground:
             self.player_vy = 0.0
         self.sfx.play("dash")
-        self.spawn_burst(
-            self.player_x, self.player_y - 8, [COL_CYAN, COL_WHITE, (220, 200, 160)], count=10, speed_min=1.2, speed_max=4.2, size=5
-        )
-        # Sinergia Dash Explosivo + Evolução Ceifa Vampírica!
+        if self.player_skin_id == "debug_stickman":
+            # Glitch Teleport Dash (TP instantâneo com rastros RGB!)
+            old_x, old_y = self.player_x, self.player_y
+            half_w = self.player_img_right.get_width() // 2
+            new_x = max(half_w + 12, min(self.WORLD_W - half_w - 12, old_x + d_dir * 260.0))
+            p_spr = self._get_current_player_sprite()
+            if self.settings.get("particles_enabled", True):
+                rgb_cols = [(0, 240, 255), (255, 48, 220), (72, 255, 118)]
+                for step_i, col_g in enumerate(rgb_cols):
+                    frac = step_i / 3.0
+                    gx = old_x + (new_x - old_x) * frac
+                    gy = old_y + random.uniform(-6, 6)
+                    self.afterimages.append(Afterimage(p_spr, (gx, gy), col_g, life=0.28))
+            self.player_x = new_x
+            safe_y = self._find_safe_floor_y(self.player_x)
+            if self.player_y > safe_y:
+                self.player_y = safe_y
+                self.player_vy = 0.0
+                self.on_ground = True
+            self.dash_timer = 0.0
+            self.invuln_timer = max(self.invuln_timer, 0.30)
+            self.glitch_flash = max(self.glitch_flash, 0.16)
+            self.spawn_burst(old_x, old_y - 44, [(0, 240, 255), (255, 48, 220)], count=8, size=4)
+            self.spawn_burst(self.player_x, self.player_y - 44, [(72, 255, 118), COL_WHITE], count=10, size=4)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 102, "TP::0xFF", (0, 240, 255), self.font_small))
+        else:
+            self.dash_timer = self.dash_duration
+            self.spawn_burst(
+                self.player_x, self.player_y - 8, [COL_CYAN, COL_WHITE, (220, 200, 160)], count=10, speed_min=1.2, speed_max=4.2, size=5
+            )
+            self._spawn_dash_leaves(d_dir, count=6)
+        # Sinergia Cavaleiro Abóbora (Brasa Espectral): Dash libera onda de fogo!
+        if self.player_skin_id == "pumpkin_knight":
+            f_rad = 105
+            self.explosions.append(ExplosionRing(self.player_x, self.player_y - 44, f_rad, color=(255, 128, 34), life=0.28))
+            for m in self.minions[:]:
+                if math.hypot(m.x - self.player_x, m.y - (self.player_y - 44)) <= f_rad:
+                    self._damage_minion(m, max(14, int(self.build.shot_damage * 1.1)), m.x, m.y, from_proc=True)
+        # Sinergia Dash Explosivo + Evolução Ceifa Carmesim!
         dn_lv = self.build.lv("dash_nova")
         if dn_lv > 0:
             crimson = self.build.has_evo("evo_crimson_harvest")
-            rad = (165 if crimson else 75 + 20 * dn_lv)
+            rad = int(round((165 if crimson else 75 + 20 * dn_lv) * self.build.area_mult))
             ring_col = (232, 46, 82) if crimson else COL_CYAN
             if self.settings.get("particles_enabled", True):
                 self.explosions.append(ExplosionRing(self.player_x, self.player_y - 52, rad, color=ring_col))
@@ -1916,42 +3596,68 @@ class AtaqueAHortaGame:
 
     def _spawn_fan_shots(self, count, damage_mult=1.0, is_super=False):
         sx = self.player_x
-        sy = self.player_y - 76
+        sy = self.player_y - 54
         meta_b = get_meta_bonuses(self.meta)
         skin_p = get_skin_info(self.player_skin_id)["projectile"]
         base_dmg = 18 if is_super else self.build.shot_damage
-        dmg = max(1, int(round(base_dmg * damage_mult * meta_b["damage_mult"] * skin_p.get("damage_mult", 1.0))))
+        relic_dmg = 1.35 if self.active_relic_id == "glass_scythe" else 1.0
+        dmg = max(1, int(round(base_dmg * damage_mult * meta_b["damage_mult"] * relic_dmg * skin_p.get("damage_mult", 1.0))))
         pierce = self.build.pierce_count + skin_p.get("pierce_bonus", 0) + (1 if is_super else 0)
         bounces = self.build.bounce_count + skin_p.get("bounce_bonus", 0)
-        scale_b = 1.0 + 0.12 * self.build.lv("heavy_caliber")
-        spread_step = 1.45 if not is_super else 1.35
+        scale_b = (1.0 + 0.12 * self.build.lv("heavy_caliber")) * (1.0 + 0.08 * self.build.lv("area_lens"))
         spd_mult = skin_p.get("speed_mult", 1.0) * (1.22 if is_super else 1.0)
+        shot_spd = (16.0 if is_super else 15.0) * spd_mult
         prism_on = self.build.has_evo("evo_prism_seeker")
-        for i in range(count):
-            offset = i - (count - 1) / 2.0
-            vx = offset * spread_step
-            vy = (-15.5 if is_super else -14.5) * spd_mult
-            self.player_shots.append(
-                PlayerShot(
-                    sx + offset * 6,
-                    sy,
-                    vx=vx,
-                    vy=vy,
-                    damage=dmg,
-                    is_super=is_super,
-                    pierce=pierce,
-                    bounces=bounces,
-                    scale_bonus=scale_b,
-                    homing_bonus=skin_p.get("homing_bonus", 0.0),
-                    crit_bonus=skin_p.get("crit_bonus", 0.0),
-                    splash_radius=skin_p.get("splash_radius", 0),
-                    slow_duration=skin_p.get("slow_duration", 0.0),
-                    knockback=skin_p.get("knockback", 0.0),
-                    spin_speed=skin_p.get("spin_speed", 0.0),
-                    trail_colors=skin_p.get("colors", [COL_GREEN_LIGHT, COL_WHITE]),
-                    prism_redirect=prism_on,
+        is_boom = bool(skin_p.get("boomerang", False))
+        dual_guns = bool(skin_p.get("dual_guns", False)) and not is_super
+        eff_count = count + (int(skin_p.get("extra_shots", 0)) if not is_super else 0)
+
+        # Mira livre 360° estilo Cuphead na direção do cursor!
+        aim_wx, aim_wy = self.get_aim_world_pos()
+        dx_a = aim_wx - sx
+        dy_a = aim_wy - sy
+        if math.hypot(dx_a, dy_a) < 8.0:
+            base_angle = -math.pi * 0.5
+        else:
+            base_angle = math.atan2(dy_a, dx_a)
+            self.facing_right = dx_a >= 0
+
+        perp_x = -math.sin(base_angle)
+        perp_y = math.cos(base_angle)
+        origins = [(sx + perp_x * 16, sy + perp_y * 16), (sx - perp_x * 16, sy - perp_y * 16)] if dual_guns else [(sx, sy)]
+        ang_step = 0.085 if dual_guns else 0.11
+        self.crosshair_kick = min(1.0, self.crosshair_kick + 0.55)
+        self.weapon_recoil = min(1.0, self.weapon_recoil + 0.85)
+        self.muzzle_flash_timer = 0.075
+
+        for ox, oy in origins:
+            for i in range(eff_count):
+                offset = i - (eff_count - 1) / 2.0
+                ang = base_angle + offset * ang_step
+                vx = math.cos(ang) * shot_spd
+                vy = math.sin(ang) * shot_spd
+                self.player_shots.append(
+                    PlayerShot(
+                        ox + perp_x * offset * 5,
+                        oy + perp_y * offset * 5,
+                        vx=vx,
+                        vy=vy,
+                        damage=dmg,
+                        is_super=is_super,
+                        pierce=pierce,
+                        bounces=bounces,
+                        scale_bonus=scale_b,
+                        homing_bonus=skin_p.get("homing_bonus", 0.0),
+                        crit_bonus=skin_p.get("crit_bonus", 0.0) + (0.35 if (self.player_skin_id == "detective" and self.build.shot_volley_counter % 5 == 0) else 0.0),
+                        splash_radius=skin_p.get("splash_radius", 0),
+                        slow_duration=skin_p.get("slow_duration", 0.0),
+                        knockback=skin_p.get("knockback", 0.0),
+                        spin_speed=skin_p.get("spin_speed", 0.0),
+                        trail_colors=skin_p.get("colors", [COL_GREEN_LIGHT, COL_WHITE]),
+                        prism_redirect=prism_on,
+                        boomerang=is_boom,
+                    )
                 )
-            )
 
     def _fire_player_shot(self):
         if self.shoot_cooldown > 0:
@@ -1959,7 +3665,12 @@ class AtaqueAHortaGame:
         meta_b = get_meta_bonuses(self.meta)
         skin_p = get_skin_info(self.player_skin_id)["projectile"]
         base_cd = 0.14 if self.speed_timer > 0 else 0.21
-        self.shoot_cooldown = max(0.068, base_cd * self.build.fire_interval_mult * meta_b["fire_interval_mult"])
+        fever_cd = (1.0 / 1.20) if self.combo_fever_active else 1.0
+        relic_cd = (1.0 / 0.85) if self.active_relic_id == "alchemist_pouch" else 1.0
+        skin_cd = 1.0 / max(0.5, float(skin_p.get("fire_rate_mult", 1.0)))
+        # Sinergia Jardineiro Cyber (Overclock Neon): Combo x3+ acelera cadência em +15%!
+        cyber_cd = (1.0 / 1.15) if (self.player_skin_id == "cyber_gardener" and self.get_combo_multiplier() >= 3) else 1.0
+        self.shoot_cooldown = max(0.052, base_cd * self.build.fire_interval_mult * meta_b["fire_interval_mult"] * fever_cd * relic_cd * skin_cd * cyber_cd)
         self.shoot_anim_timer = 0.20
         self.build.shot_volley_counter += 1
         turbo_volley = self.build.has_evo("evo_gatling_storm") and (self.build.shot_volley_counter % 4 == 0)
@@ -1968,30 +3679,401 @@ class AtaqueAHortaGame:
             damage_mult=1.20 if turbo_volley else 1.0,
             is_super=turbo_volley,
         )
-        self.sfx.play("shoot")
+        skin_sfx_map = {
+            "explorer": "shoot_knife",
+            "winter_parka": "shoot_ice",
+            "wizard": "shoot_arcane",
+            "cowboy": "shoot_pistol",
+            "detective": "shoot_pistol",
+            "royal_lord": "shoot_star",
+            "straw_farmer": "shoot_rake",
+            "scarecrow_legend": "shoot_rake",
+            "pumpkin_knight": "shoot_corn",
+            "cyber_gardener": "shoot_plasma",
+            "debug_stickman": "shoot_plasma",
+        }
+        shoot_key = skin_sfx_map.get(self.player_skin_id, "shoot")
+        self.sfx.play(shoot_key if shoot_key in self.sfx.sounds else "shoot")
         muzzle_cols = [COL_GOLD, COL_WHITE] if turbo_volley else skin_p.get("colors", [COL_GREEN_LIGHT, COL_WHITE])
-        self.spawn_burst(
-            self.player_x,
-            self.player_y - 68,
-            muzzle_cols,
-            count=5 if turbo_volley else 3,
-            speed_min=0.8,
-            speed_max=2.6,
-            size=3,
-        )
+        if skin_p.get("dual_guns", False):
+            for mx in (self.player_x - 18, self.player_x + 18):
+                self.spawn_burst(mx, self.player_y - 64, muzzle_cols, count=3, speed_min=0.9, speed_max=2.8, size=3)
+        else:
+            self.spawn_burst(
+                self.player_x,
+                self.player_y - 68,
+                muzzle_cols,
+                count=5 if turbo_volley else 3,
+                speed_min=0.8,
+                speed_max=2.6,
+                size=3,
+            )
 
     def _fire_super_attack(self):
         if self.super_charge < self.super_max:
             return
         self.super_charge = 0.0
-        self.shoot_anim_timer = 0.32
-        total = 7 + self.build.super_extra_shots
-        self._spawn_fan_shots(total, damage_mult=1.0, is_super=True)
-        self.shake_timer = 0.22
-        self.shake_intensity = 6
+        self.shoot_anim_timer = 0.34
+        self.shake_timer = 0.26
+        self.shake_intensity = 7
         self.sfx.play("super_shot")
-        self.spawn_burst(self.player_x, self.player_y - 98, [COL_GOLD, COL_WHITE, COL_GREEN_LIGHT], count=24, speed_max=6.5, size=6)
-        self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, "SUPER CHUVA DE SEMENTES!", COL_GOLD, self.font_float))
+
+        skin_info = get_skin_info(self.player_skin_id)
+        ult = skin_info.get("ultimate", {"id": "heal_aura", "name": "Bênção da Horta", "color": COL_GOLD})
+        uid = ult.get("id", "heal_aura")
+        ucol = ult.get("color", COL_GOLD)
+        uname = ult.get("name", "SUPER").upper()
+        meta_b = get_meta_bonuses(self.meta)
+        relic_dmg = 1.35 if self.active_relic_id == "glass_scythe" else 1.0
+        base_ult_dmg = max(24, int(round((22 + self.build.shot_damage * 1.4) * meta_b["damage_mult"] * relic_dmg)))
+        extra_s = self.build.super_extra_shots
+
+        if uid == "heal_aura":
+            # Clássico: BÊNÇÃO DA HORTA — harpa/sino suave + cura em área!
+            self.sfx.play("ult_heal_harp")
+            healed = 0
+            if self.lives < self.max_lives:
+                old_hp = self.lives
+                self.lives = min(self.max_lives, self.lives + 2)
+                healed = self.lives - old_hp
+            else:
+                self.has_shield = True
+            if healed > 0 and self.player_skin_id == "classic":
+                self.add_super_charge(15.0)
+            self.invuln_timer = max(self.invuln_timer, 1.5)
+            # Limpa projéteis inimigos próximos e empurra/causa dano em área
+            aura_rad = 360.0
+            for p in self.projectiles[:]:
+                if math.hypot(p.x - self.player_x, p.y - (self.player_y - 45)) <= aura_rad:
+                    self.projectiles.remove(p)
+                    self.spawn_burst(p.x, p.y, [COL_GREEN_LIGHT, COL_GOLD, COL_WHITE], count=4, size=3)
+            for m in self.minions[:]:
+                d = math.hypot(m.x - self.player_x, m.y - (self.player_y - 45))
+                if d <= aura_rad:
+                    m.y = max(92.0, m.y - 75.0)
+                    self._damage_minion(m, int(base_ult_dmg * 1.25), m.x, m.y, is_super=True, armor_pierce=True)
+            if self.boss_alive and math.hypot(self.boss_x - self.player_x, self.boss_y - self.player_y) <= aura_rad + 120:
+                self._damage_boss(int(base_ult_dmg * 1.4), self.boss_x, self.boss_y, is_super=True)
+            self.ult_effects.append({
+                "type": "heal_aura",
+                "x": self.player_x,
+                "y": self.player_y - 44,
+                "t": 0.0,
+                "dur": 1.45,
+                "rad": aura_rad,
+                "color": ucol,
+            })
+            self.explosions.append(ExplosionRing(self.player_x, self.player_y - 44, int(aura_rad), color=COL_GREEN_LIGHT, life=0.55))
+            self.explosions.append(ExplosionRing(self.player_x, self.player_y - 44, int(aura_rad * 0.65), color=COL_GOLD, life=0.45))
+            self.spawn_burst(self.player_x, self.player_y - 52, [COL_GREEN_LIGHT, COL_GOLD, COL_WHITE], count=34, speed_max=6.8, size=6)
+            tag = f"BÊNÇÃO DA HORTA! +{healed} VIDA!" if healed > 0 else "BÊNÇÃO DA HORTA! +ESCUDO!"
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, tag, COL_GREEN_LIGHT, self.font_float))
+
+        elif uid == "rake_storm":
+            # Chapéu de Palha: 12 ancinhos bumerangue gigantes + puxa todo XP da arena
+            total = 12 + extra_s
+            for i in range(total):
+                ang = -math.pi * 0.92 + (math.pi * 0.84) * (i / max(1, total - 1))
+                vx = math.cos(ang) * 14.5
+                vy = math.sin(ang) * 14.5
+                self.player_shots.append(
+                    PlayerShot(
+                        self.player_x, self.player_y - 68, vx=vx, vy=vy,
+                        damage=int(base_ult_dmg * 1.15), is_super=True, pierce=4, scale_bonus=1.45,
+                        spin_speed=780.0, trail_colors=[COL_GOLD, COL_WHITE], boomerang=True,
+                    )
+                )
+            for g in self.xp_gems:
+                g.magnetized = True
+            self.spawn_burst(self.player_x, self.player_y - 76, [COL_GOLD, COL_WHITE], count=26, speed_max=6.5, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "dagger_barrage":
+            # Explorador: 18 facas teleguiadas perfurantes
+            total = 18 + extra_s * 2
+            for i in range(total):
+                off = i - (total - 1) / 2.0
+                self.player_shots.append(
+                    PlayerShot(
+                        self.player_x + off * 4, self.player_y - 72,
+                        vx=off * 1.15, vy=-15.8 - abs(off) * 0.15,
+                        damage=int(base_ult_dmg * 0.72), is_super=True, pierce=2,
+                        homing_bonus=8.0, crit_bonus=0.30, spin_speed=840.0,
+                        trail_colors=[COL_GREEN_LIGHT, COL_WHITE],
+                    )
+                )
+            self.spawn_burst(self.player_x, self.player_y - 76, [COL_GREEN_LIGHT, COL_WHITE], count=24, speed_max=6.2, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "blizzard":
+            # Casaco de Inverno: congela toda a horda + chuva de 16 lanças de gelo do céu
+            for m in self.minions:
+                m.slow_timer = max(m.slow_timer, 3.5)
+            total = 16 + extra_s * 2
+            for i in range(total):
+                rx = random.uniform(60, self.WORLD_W - 60)
+                ry = random.uniform(68, 120)
+                self.player_shots.append(
+                    PlayerShot(
+                        rx, ry, vx=random.uniform(-1.5, 1.5), vy=13.5,
+                        damage=int(base_ult_dmg * 1.1), is_super=True, pierce=3,
+                        slow_duration=3.5, scale_bonus=1.3,
+                        trail_colors=[COL_CYAN, COL_WHITE],
+                    )
+                )
+            self.ult_effects.append({"type": "blizzard", "t": 0.0, "dur": 1.6, "color": ucol})
+            self.spawn_burst(self.player_x, self.player_y - 76, [COL_CYAN, COL_WHITE], count=28, speed_max=7.0, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "case_closed":
+            # Detetive: marca até 10 alvos com raios críticos certeiros (3x dano!)
+            targets = list(self.minions[:10])
+            for m in targets:
+                self.lightnings.append(LightningBeam(m.x, m.y))
+                self.explosions.append(ExplosionRing(m.x, m.y, 68, color=COL_GOLD, life=0.35))
+                self._damage_minion(m, int(base_ult_dmg * 2.4), m.x, m.y, is_super=True, extra_crit=1.0, armor_pierce=True)
+            if self.boss_alive:
+                self.lightnings.append(LightningBeam(self.boss_x, self.boss_y))
+                self.explosions.append(ExplosionRing(self.boss_x, self.boss_y, 96, color=COL_GOLD, life=0.4))
+                self._damage_boss(int(base_ult_dmg * 2.8), self.boss_x, self.boss_y, is_super=True, extra_crit=1.0)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "high_noon":
+            # Xerife da Horta: 16 balas douradas com +3 ricochetes pela arena!
+            total = 16 + extra_s * 2
+            for i in range(total):
+                off = i - (total - 1) / 2.0
+                self.player_shots.append(
+                    PlayerShot(
+                        self.player_x + (18 if i % 2 else -18), self.player_y - 68,
+                        vx=off * 1.55, vy=-17.5,
+                        damage=int(base_ult_dmg * 0.95), is_super=True, bounces=3 + self.build.bounce_count,
+                        crit_bonus=0.25, trail_colors=[COL_GOLD, (255, 146, 56)],
+                    )
+                )
+            self.spawn_burst(self.player_x, self.player_y - 76, [COL_GOLD, COL_WHITE], count=26, speed_max=7.2, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "arcane_vortex":
+            # Mago Botânico: vórtice violeta gigante no centro puxando inimigos e detonando em cadeia!
+            vx_c = self.boss_x if self.boss_alive else self.WORLD_W * 0.5
+            vy_c = self.boss_y if self.boss_alive else self.GROUND_Y * 0.42
+            self.ult_effects.append({
+                "type": "vortex",
+                "x": vx_c,
+                "y": vy_c,
+                "t": 0.0,
+                "dur": 2.4,
+                "tick": 0.0,
+                "dmg": int(base_ult_dmg * 0.85),
+                "color": ucol,
+            })
+            self.explosions.append(ExplosionRing(vx_c, vy_c, 160, color=COL_PURPLE, life=0.5))
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "royal_decree":
+            # Lorde da Horta: 8 pilares de luz dourada pela arena + 3s invulnerabilidade!
+            self.invuln_timer = max(self.invuln_timer, 3.0)
+            pillars = 8
+            step_x = self.WORLD_W / float(pillars + 1)
+            for i in range(pillars):
+                px = step_x * (i + 1)
+                self.ult_effects.append({
+                    "type": "pillar",
+                    "x": px,
+                    "t": 0.0,
+                    "dur": 0.95,
+                    "color": ucol,
+                })
+                for m in self.minions[:]:
+                    if abs(m.x - px) <= 95:
+                        self._damage_minion(m, int(base_ult_dmg * 2.1), m.x, m.y, is_super=True, armor_pierce=True)
+                if self.boss_alive and abs(self.boss_x - px) <= 120:
+                    self._damage_boss(int(base_ult_dmg * 1.4), self.boss_x, self.boss_y, is_super=True)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}! +3s IMUNE!", ucol, self.font_float))
+
+        elif uid == "harvest_curse":
+            # Espantalho Lendário: 14 corvos flamejantes teleguiados + drena 1 HP + slow global
+            if self.lives < self.max_lives:
+                self.lives = min(self.max_lives, self.lives + 1)
+            for m in self.minions:
+                m.slow_timer = max(m.slow_timer, 2.5)
+            total = 14 + extra_s * 2
+            for i in range(total):
+                ang = (2.0 * math.pi * i) / total
+                self.player_shots.append(
+                    PlayerShot(
+                        self.player_x, self.player_y - 68,
+                        vx=math.cos(ang) * 12.5, vy=math.sin(ang) * 12.5 - 4.0,
+                        damage=int(base_ult_dmg * 1.05), is_super=True, pierce=2,
+                        homing_bonus=6.5, splash_radius=54,
+                        trail_colors=[COL_GOLD, (248, 92, 42)],
+                    )
+                )
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "pumpkin_meteor":
+            # Cavaleiro Abóbora: 10 abóboras meteóricas gigantes chovendo do céu
+            total = 10 + extra_s
+            for i in range(total):
+                rx = random.uniform(80, self.WORLD_W - 80)
+                self.player_shots.append(
+                    PlayerShot(
+                        rx, 66.0 + random.uniform(0, 35),
+                        vx=random.uniform(-2.0, 2.0), vy=12.5,
+                        damage=int(base_ult_dmg * 1.55), is_super=True, pierce=2,
+                        bounces=1, splash_radius=95, scale_bonus=1.55, spin_speed=520.0,
+                        trail_colors=[(255, 134, 34), COL_GOLD],
+                    )
+                )
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "orbital_overload":
+            # Jardineiro Cyber: 14 raios orbitais ciano + limpa projéteis inimigos
+            self.projectiles.clear()
+            targets = list(self.minions[:14])
+            for m in targets:
+                self.lightnings.append(LightningBeam(m.x, m.y))
+                self.explosions.append(ExplosionRing(m.x, m.y, 76, color=COL_CYAN, life=0.35))
+                self._damage_minion(m, int(base_ult_dmg * 2.0), m.x, m.y, is_super=True, armor_pierce=True)
+            if self.boss_alive:
+                for ox in (-36, 0, 36):
+                    self.lightnings.append(LightningBeam(self.boss_x + ox, self.boss_y))
+                self._damage_boss(int(base_ult_dmg * 2.5), self.boss_x, self.boss_y, is_super=True)
+            self.spawn_burst(self.player_x, self.player_y - 76, [COL_CYAN, COL_WHITE], count=30, speed_max=7.5, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+        elif uid == "system_wipe":
+            # ENTITY_0x00: SYSTEM.KILL_ALL() — explosão de glitch que limpa a tela e mata TUDO, inclusive Chefes!
+            self.projectiles.clear()
+            self.hazard_zones.clear()
+            self.boss_clone_pos = None
+            self.boss_wind_timer = 0.0
+            for m in self.minions[:]:
+                self.explosions.append(ExplosionRing(m.x, m.y, 70, color=(72, 255, 118), life=0.32))
+                kill_dmg = max(999999, int(getattr(m, "hp", 999)) + 99999)
+                self._damage_minion(m, kill_dmg, m.x, m.y, is_super=True, armor_pierce=True)
+            for ml in self.moles[:]:
+                self.explosions.append(ExplosionRing(ml.x, ml.y, 58, color=(255, 48, 220), life=0.28))
+                self.moles.remove(ml)
+                self.score += 150
+            if self.boss_alive:
+                for ox_b in (-48, 0, 48):
+                    self.lightnings.append(LightningBeam(self.boss_x + ox_b, self.boss_y))
+                self.explosions.append(ExplosionRing(self.boss_x, self.boss_y, 160, color=(255, 48, 220), life=0.45))
+                self._damage_boss(int(self.boss_hp) + 99999, self.boss_x, self.boss_y, is_super=True)
+            self.glitch_flash = 0.85
+            self.shake_timer = 0.45
+            self.shake_intensity = 12
+            self.ult_effects.append({"type": "system_wipe", "t": 0.0, "dur": 1.1})
+            self.spawn_burst(self.player_x, self.player_y - 60, [(72, 255, 118), (255, 48, 220), (0, 240, 255)], count=45, speed_max=9.0, size=5)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, "SYSTEM.KILL_ALL() // 0x00", (72, 255, 118), self.font_float))
+            for idx_w, wtxt in enumerate(["0101010", "PURGED", "0xDEAD", "NULL"]):
+                self.floating_texts.append(
+                    FloatingText(self.WORLD_W * (0.2 + 0.2 * idx_w), 210 + (idx_w % 2) * 70, wtxt, (255, 48, 220) if idx_w % 2 else (0, 240, 255), self.font_float)
+                )
+
+        else:
+            total = 7 + extra_s
+            self._spawn_fan_shots(total, damage_mult=1.0, is_super=True)
+            self.spawn_burst(self.player_x, self.player_y - 98, [COL_GOLD, COL_WHITE, COL_GREEN_LIGHT], count=24, speed_max=6.5, size=6)
+            self.floating_texts.append(FloatingText(self.player_x, self.player_y - 118, f"{uname}!", ucol, self.font_float))
+
+    def _update_ult_effects(self, dt):
+        for ef in self.ult_effects[:]:
+            ef["t"] += dt
+            if ef["t"] >= ef["dur"]:
+                self.ult_effects.remove(ef)
+                continue
+            et = ef["type"]
+            if et == "heal_aura":
+                # Mantém a aura acompanhando o jogador e solta partículas de cura subindo
+                ef["x"] = self.player_x
+                ef["y"] = self.player_y - 44
+                if random.random() < 0.55 and self.settings.get("particles_enabled", True):
+                    ang = random.uniform(0, 6.28)
+                    dist = random.uniform(14, ef["rad"] * min(1.0, ef["t"] / 0.55))
+                    px = ef["x"] + math.cos(ang) * dist
+                    py = ef["y"] + math.sin(ang) * dist * 0.55
+                    self.particles.append(Particle(px, py, random.uniform(-0.6, 0.6), random.uniform(-3.8, -1.6), random.choice([COL_GREEN_LIGHT, COL_GOLD, COL_WHITE]), size=4, life=0.45))
+            elif et == "vortex":
+                vx_c, vy_c = ef["x"], ef["y"]
+                for m in self.minions:
+                    dx, dy = vx_c - m.x, vy_c - m.y
+                    d = math.hypot(dx, dy)
+                    if 18 < d < 460:
+                        pull = 340.0 * dt
+                        m.x += (dx / d) * pull
+                        m.y += (dy / d) * pull
+                ef["tick"] += dt
+                if ef["tick"] >= 0.35:
+                    ef["tick"] = 0.0
+                    self.explosions.append(ExplosionRing(vx_c, vy_c, 150, color=COL_PURPLE, life=0.32))
+                    for m in self.minions[:]:
+                        if math.hypot(m.x - vx_c, m.y - vy_c) <= 175:
+                            self._damage_minion(m, ef["dmg"], m.x, m.y, is_super=True, armor_pierce=True)
+                    if self.boss_alive and math.hypot(self.boss_x - vx_c, self.boss_y - vy_c) <= 210:
+                        self._damage_boss(ef["dmg"], self.boss_x, self.boss_y, is_super=True)
+
+    def _draw_ult_effects(self, surface):
+        for ef in self.ult_effects:
+            p = max(0.0, min(1.0, ef["t"] / max(0.01, ef["dur"])))
+            et = ef["type"]
+            if et == "heal_aura":
+                cx, cy = int(ef["x"]), int(ef["y"])
+                max_r = int(ef["rad"])
+                cur_r = int(max_r * min(1.0, p * 2.1))
+                alpha = int(170 * (1.0 - p))
+                if cur_r > 8 and alpha > 6:
+                    aura = pygame.Surface((cur_r * 2 + 8, cur_r * 2 + 8), pygame.SRCALPHA)
+                    ac = (cur_r + 4, cur_r + 4)
+                    pygame.draw.circle(aura, (88, 236, 118, max(0, alpha // 3)), ac, cur_r)
+                    pygame.draw.circle(aura, (124, 255, 138, alpha), ac, cur_r, 4)
+                    r2 = max(6, int(cur_r * 0.68))
+                    pygame.draw.circle(aura, (255, 224, 88, alpha), ac, r2, 3)
+                    # Cruz de cura pulsante acima do herói
+                    plus_s = 14
+                    pygame.draw.rect(aura, (240, 255, 220, alpha), (ac[0] - 3, ac[1] - plus_s, 6, plus_s * 2))
+                    pygame.draw.rect(aura, (240, 255, 220, alpha), (ac[0] - plus_s, ac[1] - 3, plus_s * 2, 6))
+                    surface.blit(aura, (cx - cur_r - 4, cy - cur_r - 4))
+            elif et == "vortex":
+                cx, cy = int(ef["x"]), int(ef["y"])
+                rad = int(135 * (1.0 - 0.25 * p) + math.sin(ef["t"] * 12.0) * 10)
+                alpha = int(190 * (1.0 - p * 0.6))
+                if rad > 10 and alpha > 8:
+                    vs = pygame.Surface((rad * 2 + 8, rad * 2 + 8), pygame.SRCALPHA)
+                    vc = (rad + 4, rad + 4)
+                    pygame.draw.circle(vs, (132, 64, 224, alpha // 3), vc, rad)
+                    pygame.draw.circle(vs, (196, 134, 255, alpha), vc, rad, 4)
+                    pygame.draw.circle(vs, (126, 250, 178, alpha), vc, max(8, rad // 2), 3)
+                    surface.blit(vs, (cx - rad - 4, cy - rad - 4))
+            elif et == "pillar":
+                px = int(ef["x"])
+                w = int(68 * (1.0 - p * 0.65))
+                alpha = int(200 * (1.0 - p))
+                if w > 4 and alpha > 8:
+                    ps = pygame.Surface((w + 16, self.GROUND_Y), pygame.SRCALPHA)
+                    pygame.draw.rect(ps, (255, 218, 78, alpha // 2), (0, 56, w + 16, self.GROUND_Y - 56))
+                    pygame.draw.rect(ps, (255, 252, 220, alpha), (8, 56, w, self.GROUND_Y - 56))
+                    surface.blit(ps, (px - (w + 16) // 2, 0))
+            elif et == "blizzard":
+                alpha = int(68 * (1.0 - p))
+                if alpha > 4:
+                    bs = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+                    bs.fill((120, 224, 255, alpha))
+                    surface.blit(bs, (0, 0))
+            elif et == "system_wipe":
+                alpha = int(170 * (1.0 - p))
+                if alpha > 6:
+                    ws = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+                    ws.fill((18, 255, 108, max(0, alpha // 3)))
+                    rad_w = int(self.WORLD_W * p * 1.15)
+                    pygame.draw.circle(ws, (72, 255, 118, alpha), (int(self.player_x), int(self.player_y - 44)), max(12, rad_w), 6)
+                    pygame.draw.circle(ws, (255, 48, 220, alpha), (int(self.player_x), int(self.player_y - 44)), max(8, int(rad_w * 0.72)), 4)
+                    for gy in range(0, self.WORLD_H, 28):
+                        if ((gy // 28) + int(ef["t"] * 24)) % 3 == 0:
+                            pygame.draw.rect(ws, (0, 240, 255, max(0, alpha // 2)), (0, gy, self.WORLD_W, 5))
+                    surface.blit(ws, (0, 0))
 
     def _trigger_hit_synergies(self, hit_x, hit_y, is_crit, is_super):
         # 1. Seiva Vampírica (Lifesteal balanceado + Ceifa Vampírica!)
@@ -2007,21 +4089,26 @@ class AtaqueAHortaGame:
                         FloatingText(self.player_x, self.player_y - 122, "SEIVA +1 VIDA!", COL_RED_LIGHT, self.font_float)
                     )
 
-        # 2. Semente Explosiva (AoE balanceado) + Evolução Cometa Supernova!
+        # 2. Bomba de Pimenta (AoE) + Evolução Lança Supernova!
         exp_r = self.build.explosive_radius
         if exp_r > 0:
-            supernova = self.build.has_evo("evo_nova_comet")
+            supernova = self.build.has_evo("evo_plasma_lance")
             ring_col = (255, 92, 48) if (supernova and is_crit) else (255, 142, 36)
             eff_r = int(exp_r * 1.2) if (supernova and is_crit) else exp_r
             if self.settings.get("particles_enabled", True):
                 self.explosions.append(ExplosionRing(hit_x, hit_y, eff_r, color=ring_col))
             self.sfx.play("explosion")
+            if supernova and is_crit:
+                self._trigger_hitstop(0.028)
+                self.floating_texts.append(
+                    FloatingText(hit_x, hit_y - 26, "SUPERNOVA!", (255, 118, 68), self.font_h2, life=0.75, vy=-62, pop_scale=1.4)
+                )
             splash_mult = 0.58 if supernova else 0.35
             splash_dmg = max(5, int(self.build.shot_damage * splash_mult))
             for m in self.minions[:]:
                 if math.hypot(m.x - hit_x, m.y - hit_y) <= eff_r:
                     self._damage_minion(m, splash_dmg, m.x, m.y, from_proc=True)
-            # Apenas a evolução Cometa Supernova apaga projéteis inimigos com a explosão!
+            # Apenas a evolução Lança Supernova apaga projéteis inimigos com a explosão!
             if supernova:
                 for p in self.projectiles[:]:
                     if p.warning_time <= 0 and p.destructible and math.hypot(p.x - hit_x, p.y - hit_y) <= eff_r * 0.75:
@@ -2068,12 +4155,26 @@ class AtaqueAHortaGame:
             self.shake_timer = max(self.shake_timer, 0.10)
             self.shake_intensity = max(self.shake_intensity, 4)
 
+    def _record_dps(self, dmg):
+        if dmg <= 0:
+            return
+        now_s = pygame.time.get_ticks() / 1000.0
+        self.dps_events.append((now_s, float(dmg)))
+        cutoff = now_s - 3.0
+        while self.dps_events and self.dps_events[0][0] < cutoff:
+            self.dps_events.popleft()
+        total_d = sum(v for _t, v in self.dps_events)
+        self.current_dps = total_d / 3.0
+        if self.current_dps > self.peak_dps:
+            self.peak_dps = self.current_dps
+
     def _damage_boss(self, dmg, hit_x, hit_y, is_super=False, from_proc=False, extra_crit=0.0):
         if not self.boss_alive:
             return
-        crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + extra_crit)
+        crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + (0.10 if self.active_relic_id == "glass_scythe" else 0.0) + extra_crit)
         is_crit = (not from_proc) and (random.random() < crit_p)
         final_dmg = int(round(dmg * self.build.crit_mult)) if is_crit else dmg
+        self._record_dps(final_dmg)
         self.boss_hp = max(0, self.boss_hp - final_dmg)
         self.boss_hit_flash = 0.08
         self.boss_recoil = max(self.boss_recoil, 0.07)
@@ -2089,9 +4190,13 @@ class AtaqueAHortaGame:
             size=6 if (is_crit or is_super) else 4,
         )
         if is_crit:
-            self.floating_texts.append(FloatingText(hit_x, hit_y - 12, f"CRÍTICO -{final_dmg}!", COL_GOLD, self.font_float, life=0.7))
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, is_crit=True)
+            self.shake_timer = max(self.shake_timer, 0.065)
+            self.shake_intensity = max(self.shake_intensity, 3)
         elif is_super:
-            self.floating_texts.append(FloatingText(hit_x, hit_y, f"-{final_dmg}!", COL_GOLD, self.font_hud, life=0.55, vy=-45))
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, tag="SUPER", color=COL_GOLD)
+        elif not from_proc:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, color=COL_WHITE)
 
         # Solta um cristalzinho de XP com cadência equilibrada em modo roguelike
         if self.is_roguelike_mode() and not from_proc and random.random() < 0.08:
@@ -2103,21 +4208,49 @@ class AtaqueAHortaGame:
         if self.boss_hp <= 0:
             self._on_boss_defeated()
 
-    def _damage_minion(self, minion, dmg, hit_x, hit_y, is_super=False, from_proc=False, extra_crit=0.0):
+    def _damage_minion(self, minion, dmg, hit_x, hit_y, is_super=False, from_proc=False, extra_crit=0.0, armor_pierce=False):
         if minion not in self.minions:
             return
-        crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + extra_crit)
+        crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + (0.10 if self.active_relic_id == "glass_scythe" else 0.0) + extra_crit)
         is_crit = (not from_proc) and (random.random() < crit_p)
         final_dmg = int(round(dmg * self.build.crit_mult)) if is_crit else dmg
+        # Sinergias de Dano: Casaco de Inverno (+25% em congelados) & Espantalho (+20% em alvos próximos)
+        if self.player_skin_id == "winter_parka" and minion.slow_timer > 0:
+            final_dmg = int(round(final_dmg * 1.25))
+        elif self.player_skin_id == "scarecrow_legend" and math.hypot(minion.x - self.player_x, minion.y - self.player_y) <= 210.0:
+            final_dmg = int(round(final_dmg * 1.20))
+        armored_hit = False
+        if minion.elite_mod == "blindado" and not is_crit:
+            final_dmg = max(1, int(round(final_dmg * 0.68)))
+        if minion.archetype == "armored_beetle" and not (armor_pierce or is_crit or is_super or from_proc):
+            final_dmg = max(2, int(round(final_dmg * 0.35)))
+            armored_hit = True
         minion.hp -= final_dmg
+        self._record_dps(final_dmg)
         minion.hit_flash = 0.08
         if not from_proc:
             if minion.hp > 0:
-                self.sfx.play("boss_hit")
+                self.sfx.play("armor_clang" if armored_hit else "boss_hit")
             self.add_super_charge(1.8 if not is_super else 0.0)
-        self.spawn_burst(hit_x, hit_y, [COL_GOLD, COL_WHITE, COL_GREEN_LIGHT], count=6, speed_max=3.8, size=4)
+        self.spawn_burst(hit_x, hit_y, [(180, 210, 240), COL_WHITE] if armored_hit else [COL_GOLD, COL_WHITE, COL_GREEN_LIGHT], count=6, speed_max=3.8, size=4)
         if is_crit:
-            self.floating_texts.append(FloatingText(hit_x, hit_y - 10, f"CRIT -{final_dmg}!", COL_GOLD, self.font_hud, life=0.55))
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, is_crit=True)
+            self.shake_timer = max(self.shake_timer, 0.06)
+            self.shake_intensity = max(self.shake_intensity, 3)
+            # Sinergias de Crítico: Explorador (+1.5s Turbo) e Xerife (+1 bala ricocheteadora!)
+            if self.player_skin_id == "explorer":
+                self.speed_timer = max(self.speed_timer, 1.5)
+            elif self.player_skin_id == "cowboy" and not from_proc:
+                ang_r = random.uniform(-math.pi, 0.0)
+                self.player_shots.append(
+                    PlayerShot(hit_x, hit_y, vx=math.cos(ang_r) * 16.0, vy=math.sin(ang_r) * 16.0, damage=max(8, int(final_dmg * 0.6)), bounces=2, trail_colors=[COL_GOLD, (255, 146, 56)])
+                )
+        elif armored_hit:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, tag="BLINDADO", color=(170, 206, 244))
+        elif minion.slow_timer > 0 and not from_proc:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, color=COL_CYAN)
+        elif not from_proc:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, color=COL_CREAM)
         if not from_proc:
             self._trigger_hit_synergies(hit_x, hit_y, is_crit, is_super)
 
@@ -2126,23 +4259,190 @@ class AtaqueAHortaGame:
             self.sfx.play("enemy_kill")
             self.streak += 1
             self.best_combo = max(self.best_combo, self.get_combo_multiplier())
-            self.add_score(minion.score_value, minion.x, minion.y, color=COL_GREEN_LIGHT)
+            sc_val = int(round(minion.score_value * 1.20)) if self.player_skin_id == "royal_lord" else minion.score_value
+            self.add_score(sc_val, minion.x, minion.y, color=COL_GREEN_LIGHT)
             self.spawn_burst(minion.x, minion.y, [COL_GOLD, COL_GREEN_LIGHT, COL_WHITE], count=14, size=5)
+            add_meta_stat(self.meta, "enemies_killed", 1)
+            record_bestiary_kill(self.meta, minion.archetype, 1)
+
+            if minion.is_elite:
+                self._trigger_hitstop(0.032)
+                self.shake_timer = max(self.shake_timer, 0.16)
+                self.shake_intensity = max(self.shake_intensity, 6)
+                self.run_elites_killed += 1
+                add_meta_stat(self.meta, "elites_killed", 1)
+                cur_w = (
+                    self.infinite_wave
+                    if self.is_infinite_like()
+                    else (self.stage_index * 5 + self.campaign_wave)
+                )
+                sp_amt = max(1, int(round((6 + min(8, cur_w // 4)) * self._total_spoils_mult())))
+                grant_instant_spoils(self.meta, sp_amt)
+                self.run_bonus_spoils += sp_amt
+                self.meta = save_meta_progress(self.meta)
+                self.floating_texts.append(
+                    FloatingText(minion.x, minion.y - 34, f"+{sp_amt} ESPÓLIOS!", COL_GOLD, self.font_float, life=1.25, pop_scale=1.25)
+                )
+                if self.is_roguelike_mode():
+                    has_evo_ready = bool(self.build.available_evolutions())
+                    drop_chance = 0.20 + (0.10 if has_evo_ready else 0.0) + self.elites_since_chest * 0.06
+                    if self.elites_since_chest >= 5 or random.random() < drop_chance:
+                        self.arena_chests.append(ArenaChest(minion.x, minion.y, is_boss=False))
+                        self.elites_since_chest = 0
+                        self.sfx.play("chest_drop")
+                    else:
+                        self.elites_since_chest += 1
+                if minion.elite_mod == "divisor" and not minion.elite_split_child:
+                    child_hp = max(10, int(round(minion.max_hp * 0.35)))
+                    for offset_x in (-28, 28):
+                        cx = max(90.0, min(float(self.WORLD_W - 90), minion.x + offset_x))
+                        self._spawn_stage_enemy(
+                            minion.kind_idx,
+                            variant_idx=0,
+                            wave_num=max(1, cur_w),
+                            split_pos=(cx, minion.y),
+                            split_hp=child_hp,
+                        )
+
             # Dropa cristais de XP equilibrados (sem poluir em hordas gigantes!)
-            if self.selected_mode == "INFINITE" and self.infinite_wave >= 10:
+            if self.is_infinite_like() and self.infinite_wave >= 10:
                 self.xp_gems.append(XPGem(minion.x, minion.y, value=9))
             else:
                 for _ in range(max(1, minion.xp_gems)):
                     self.xp_gems.append(XPGem(minion.x, minion.y, value=10))
-            # Horda viva: ao matar no Infinito, reforços entram imediatamente para manter o enxame!
-            if self.selected_mode == "INFINITE" and self.wave_pending_spawns > 0:
+            # Drops de Jardinagem (Sementes de Cultivo e Gotas de Água!)
+            if self.is_roguelike_mode() and not minion.elite_split_child:
+                if minion.is_elite:
+                    self.garden_drops.append(GardenDrop("seed", minion.x - 14, minion.y))
+                    self.garden_drops.append(GardenDrop("water", minion.x + 14, minion.y))
+                else:
+                    no_plants = all(b.plant_type is None for b in self.garden_beds)
+                    if self.garden_seeds == 0 and no_plants:
+                        self.garden_drops.append(GardenDrop("seed", minion.x, minion.y))
+                    else:
+                        r_drop = random.random()
+                        if r_drop < 0.16:
+                            self.garden_drops.append(GardenDrop("seed", minion.x, minion.y))
+                        elif r_drop < 0.38:
+                            self.garden_drops.append(GardenDrop("water", minion.x, minion.y))
+            if self.is_infinite_like() and self.wave_pending_spawns > 0:
                 self.minion_spawn_timer = min(self.minion_spawn_timer, 0.14)
+            if not self.wave_pending_spawns or minion.is_elite or self.meta.get("stats", {}).get("enemies_killed", 0) in (25, 250, 2000):
+                self._check_achievements()
+
+    def _damage_mole(self, mole, dmg, hit_x, hit_y, is_super=False, from_proc=False, extra_crit=0.0):
+        if mole not in self.moles or mole.state != "EMERGED":
+            return
+        crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + (0.10 if self.active_relic_id == "glass_scythe" else 0.0) + extra_crit)
+        is_crit = (not from_proc) and (random.random() < crit_p)
+        final_dmg = int(round(dmg * self.build.crit_mult)) if is_crit else dmg
+        mole.hp -= final_dmg
+        self._record_dps(final_dmg)
+        mole.hit_flash = 0.08
+        if not from_proc:
+            if mole.hp > 0:
+                self.sfx.play("boss_hit")
+            self.add_super_charge(1.8 if not is_super else 0.0)
+            self._trigger_hit_synergies(hit_x, hit_y, is_crit, is_super)
+        self.spawn_burst(hit_x, hit_y, [COL_GOLD, COL_WHITE, (164, 108, 62)], count=6, speed_max=3.8, size=4)
+        if is_crit:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, is_crit=True)
+        elif not from_proc:
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, color=COL_CREAM)
+
+        if mole.hp <= 0 and mole in self.moles:
+            self.moles.remove(mole)
+            self.sfx.play("enemy_kill")
+            self.streak += 1
+            self.best_combo = max(self.best_combo, self.get_combo_multiplier())
+            self.add_score(mole.score_value, mole.x, mole.ground_y - 36, color=COL_GREEN_LIGHT)
+            self.spawn_burst(mole.x, mole.ground_y - 24, [COL_GOLD, COL_GREEN_LIGHT, COL_WHITE], count=14, size=5)
+            add_meta_stat(self.meta, "enemies_killed", 1)
+            record_bestiary_kill(self.meta, "mole", 1)
+            for _ in range(mole.xp_gems):
+                self.xp_gems.append(XPGem(mole.x, mole.ground_y - 22, value=11))
+
+    def _update_boss_phase2(self, dt, cfg):
+        """Mecânicas exclusivas de 2ª Fase (50% HP — Fúria) para cada um dos 6 Chefes!"""
+        pat = cfg["pattern"]
+        if not self.boss_phase2_announced:
+            self.boss_phase2_announced = True
+            self.boss_phase2_timer = 1.6
+            self.shake_timer = max(self.shake_timer, 0.35)
+            self.shake_intensity = max(self.shake_intensity, 9)
+            self.sfx.play("elite_spawn")
+            p2_names = {
+                "carrot": "FASE 2: BROTOS SUBTERRÂNEOS!",
+                "broccoli": "FASE 2: ESPOROS TÓXICOS NA ARENA!",
+                "onion": "FASE 2: VENDAVAL DE LÁGRIMAS!",
+                "pepper": "FASE 2: CHÃO EM CHAMAS!",
+                "potato": "FASE 2: TERREMOTO DA HORTA!",
+                "eggplant": "FASE 2: PILARES ARCANOS & CLONE SOMBRIO!",
+            }
+            self.stage_banner_title = f"{cfg['name']} — FÚRIA!"
+            self.stage_banner_sub = p2_names.get(pat, "ATAQUES INTENSIFICADOS!")
+            self.stage_banner_timer = 2.8
+            self.spawn_burst(self.boss_x, self.boss_y_base, [COL_RED_LIGHT, COL_GOLD, cfg["accent"]], count=28, speed_max=7.2, size=6)
+
+        if self.boss_wind_timer > 0:
+            self.boss_wind_timer = max(0.0, self.boss_wind_timer - dt)
+            if self.dash_timer <= 0:
+                self.player_x += self.boss_wind_dir * 210.0 * dt
+                self.player_x = max(36.0, min(self.WORLD_W - 36.0, self.player_x))
+
+        self.boss_phase2_timer -= dt
+        if self.boss_phase2_timer > 0:
+            return
+        self.boss_phase2_timer = 3.6 if pat != "potato" else 4.0
+
+        if pat == "carrot":
+            for off in (-150, 0, 150):
+                rx = max(90, min(self.WORLD_W - 90, self.player_x + off))
+                self.hazard_zones.append(HazardZone("root_spike", rx, self.GROUND_Y, width=54, height=84, duration=1.2, telegraph=0.75))
+        elif pat == "broccoli":
+            for _ in range(2):
+                rx = random.randint(180, self.WORLD_W - 180)
+                self.hazard_zones.append(HazardZone("acid", rx, self.GROUND_Y, width=165, height=24, duration=4.4, telegraph=0.55))
+        elif pat == "onion":
+            self.boss_wind_dir = random.choice((-1, 1))
+            self.boss_wind_timer = 2.6
+            dir_txt = "VENTO PARA DIREITA >>>" if self.boss_wind_dir > 0 else "<<< VENTO PARA ESQUERDA"
+            self.floating_texts.append(FloatingText(self.WORLD_W * 0.5, 220, dir_txt, COL_CYAN, self.font_hud, life=1.4))
+        elif pat == "pepper":
+            for _ in range(3):
+                rx = random.randint(150, self.WORLD_W - 150)
+                self.hazard_zones.append(HazardZone("fire", rx, self.GROUND_Y, width=185, height=28, duration=4.2, telegraph=0.65))
+        elif pat == "potato":
+            self.shake_timer = max(self.shake_timer, 0.45)
+            self.shake_intensity = max(self.shake_intensity, 10)
+            for _ in range(5):
+                rx = random.randint(100, self.WORLD_W - 100)
+                self.projectiles.append(
+                    BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], rx, 88, 5.0, vx=random.uniform(-1.0, 1.0), bounces=1, gravity=0.05, warning_time=0.45)
+                )
+        elif pat == "eggplant":
+            self.boss_clone_pos = (self.WORLD_W - self.boss_x, self.boss_y_base)
+            for off in (-180, 180):
+                px = max(120, min(self.WORLD_W - 120, self.player_x + off))
+                self.hazard_zones.append(HazardZone("arcane_pillar", px, self.GROUND_Y, width=68, height=self.GROUND_Y, duration=1.1, telegraph=0.85))
+            cx_cl, cy_cl = self.boss_clone_pos
+            for vx_c in (-2.0, 0.0, 2.0):
+                self.projectiles.append(BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], cx_cl, cy_cl + 40, 4.4, vx=vx_c))
 
     def _on_boss_defeated(self):
         cfg = self.current_boss()
         self.boss_alive = False
         self.celebrate_timer = 1.8
         self.bosses_defeated += 1
+        if not self.boss_took_damage:
+            self.flawless_boss_this_run = True
+        heat_now = int(self.plague_summary.get("heat_level", 0))
+        if heat_now > int(self.meta.get("best_plague_cleared", 0)):
+            self.meta["best_plague_cleared"] = heat_now
+        self._trigger_hitstop(0.045)
+        add_meta_stat(self.meta, "bosses_killed", 1)
+        record_bestiary_kill(self.meta, f"boss_{cfg['pattern']}", 1)
+        self.meta = save_meta_progress(self.meta)
         self.shake_timer = 0.45
         self.shake_intensity = 12
         self.sfx.play("boss_defeat")
@@ -2161,29 +4461,98 @@ class AtaqueAHortaGame:
         reward = cfg["reward"] * self.loop_num
         self.add_score(reward, self.boss_x, self.boss_y_base, label=f"CHEFE DERROTADO! +{reward}", color=COL_GOLD, apply_combo=False)
         if self.lives < self.max_lives:
-            self.lives += 1
+            heal_amt = 2 if self.active_relic_id == "dew_chalice" else 1
+            self.lives = min(self.max_lives, self.lives + heal_amt)
             self.floating_texts.append(
-                FloatingText(self.player_x, self.player_y - 125, "+1 VIDA BÔNUS!", COL_RED_LIGHT, self.font_float)
+                FloatingText(self.player_x, self.player_y - 125, f"+{heal_amt} VIDA BÔNUS!", COL_RED_LIGHT, self.font_float)
             )
 
         self.stage_clear_timer = 1.6
-        if self.selected_mode == "INFINITE":
-            self.stage_banner_title = f"CHEFE {cfg['name']} DERROTADO!"
-            self.stage_banner_sub = f"Prepare-se para escolher sua evolução -> Onda {self.infinite_wave + 1}!"
-            self.stage_banner_timer = 2.0
+        spoils_mult = self._total_spoils_mult()
+        has_evo_ready = bool(self.build.available_evolutions())
+        boss_chest_chance = 0.45 + (0.20 if has_evo_ready else 0.0)
+        drop_boss_chest = self.is_roguelike_mode() and (
+            self.bosses_since_chest >= 1 or random.random() < boss_chest_chance
+        )
+        if self.is_infinite_like():
+            next_w = self.infinite_wave + 1
+            if drop_boss_chest:
+                self.bosses_since_chest = 0
+                self.elites_since_chest = 0
+                self.arena_chests.append(
+                    ArenaChest(
+                        self.boss_x,
+                        min(self.boss_y_base, self.GROUND_Y - 120),
+                        is_boss=True,
+                        after_callback=lambda w=next_w: self._start_infinite_wave(w),
+                    )
+                )
+                self.sfx.play("chest_drop")
+                self.stage_banner_title = f"CHEFE {cfg['name']} DERROTADO!"
+                self.stage_banner_sub = "PEGUE O BAÚ DO CHEFE NA ARENA!"
+                self.stage_banner_timer = 3.0
+            else:
+                self.bosses_since_chest += 1
+                sp_boss = max(1, int(round(random.randint(18, 28) * spoils_mult)))
+                grant_instant_spoils(self.meta, sp_boss)
+                self.run_bonus_spoils += sp_boss
+                self.meta = save_meta_progress(self.meta)
+                self.floating_texts.append(
+                    FloatingText(self.boss_x, min(self.boss_y_base, self.GROUND_Y - 120), f"+{sp_boss} ESPÓLIOS!", COL_GOLD, self.font_float, life=1.4, pop_scale=1.3)
+                )
+                self.stage_banner_title = f"CHEFE {cfg['name']} DERROTADO!"
+                self.stage_banner_sub = f"Recompensa tática antes da Onda {next_w}!"
+                self.stage_banner_timer = 2.4
         elif self.stage_index < len(self.boss_configs) - 1:
-            nxt = self.boss_configs[self.stage_index + 1]
-            self.stage_banner_title = f"{cfg['name']} DERROTADO!"
-            sub_extra = "Evolução antes da próxima fase!" if self.is_roguelike_mode() else f"Próximo: {nxt['name']}"
-            self.stage_banner_sub = f"{sub_extra} ({nxt['map_name']})"
-            self.stage_banner_timer = 2.0
+            if self.is_roguelike_mode():
+                def _open_exit(cur_i=self.stage_index):
+                    self.campaign_phase = "EXIT"
+                    self.stage_exit_open = True
+                    cfg_done = self.boss_configs[cur_i]
+                    self.stage_banner_title = f"{cfg_done['name']} DERROTADO!"
+                    self.stage_banner_sub = cfg_done["story_outro"]
+                    self.stage_banner_timer = 4.0
+
+                if drop_boss_chest:
+                    self.bosses_since_chest = 0
+                    self.elites_since_chest = 0
+                    self.arena_chests.append(
+                        ArenaChest(
+                            self.boss_x,
+                            min(self.boss_y_base, self.GROUND_Y - 120),
+                            is_boss=True,
+                            after_callback=_open_exit,
+                        )
+                    )
+                    self.sfx.play("chest_drop")
+                    self.stage_banner_title = f"{cfg['name']} DERROTADO!"
+                    self.stage_banner_sub = "PEGUE O BAÚ DO CHEFE PARA EVOLUIR!"
+                    self.stage_banner_timer = 3.0
+                else:
+                    self.bosses_since_chest += 1
+                    sp_boss = max(1, int(round(random.randint(16, 24) * spoils_mult)))
+                    grant_instant_spoils(self.meta, sp_boss)
+                    self.run_bonus_spoils += sp_boss
+                    self.meta = save_meta_progress(self.meta)
+                    self.floating_texts.append(
+                        FloatingText(self.boss_x, min(self.boss_y_base, self.GROUND_Y - 120), f"+{sp_boss} ESPÓLIOS!", COL_GOLD, self.font_float, life=1.4, pop_scale=1.3)
+                    )
+                    self.stage_banner_title = f"{cfg['name']} DERROTADO!"
+                    self.stage_banner_sub = "Prepare-se para escolher sua melhoria!"
+                    self.stage_banner_timer = 2.0
+            else:
+                nxt = self.boss_configs[self.stage_index + 1]
+                self.stage_banner_title = f"{cfg['name']} DERROTADO!"
+                self.stage_banner_sub = f"Próximo: {nxt['name']} ({nxt['map_name']})"
+                self.stage_banner_timer = 2.0
         else:
             self.stage_banner_title = "LORDE BERINJELA DERROTADO!"
             self.stage_banner_sub = "VOCÊ SALVOU TODA A HORTA!"
             self.stage_banner_timer = 2.2
+        self._check_achievements(plague_boss_cleared=heat_now)
 
     def update_ambient(self, dt):
-        orb_spd = 5.2 if self.build.has_evo("evo_holy_bastion") else 3.6
+        orb_spd = 5.4 if self.build.has_evo("evo_thunder_lord") else 3.6
         self.orbital_angle = (self.orbital_angle + orb_spd * dt) % math.tau
         if self.build.lightning_cooldown > 0:
             self.build.lightning_cooldown = max(0.0, self.build.lightning_cooldown - dt)
@@ -2192,26 +4561,28 @@ class AtaqueAHortaGame:
         self.sun_angle = (self.sun_angle + 24.0 * dt) % 360.0
         for c in self.clouds:
             c["x"] += c["speed"] * dt
-            if c["x"] > self.WIDTH + 70:
+            if c["x"] > self.WORLD_W + 70:
                 c["x"] = -70.0
         for m in self.ambient_motes:
             m["x"] += (m["vx"] + math.sin(self.sun_angle * 0.08 + m["phase"]) * 12.0) * dt
             m["y"] += m["vy"] * dt
             if m["y"] < 70:
-                m["y"] = 530.0
-                m["x"] = random.uniform(20, self.WIDTH - 20)
-            elif m["y"] > 540:
+                m["y"] = float(self.GROUND_Y - 120)
+                m["x"] = random.uniform(20, self.WORLD_W - 20)
+            elif m["y"] > self.GROUND_Y - 110:
                 m["y"] = 72.0
             if m["x"] < -10:
-                m["x"] = self.WIDTH + 10.0
-            elif m["x"] > self.WIDTH + 10:
+                m["x"] = self.WORLD_W + 10.0
+            elif m["x"] > self.WORLD_W + 10:
                 m["x"] = -10.0
+        self.ambient_life.update(dt, self.stage_index)
 
     def draw_stage_ambient(self, surface):
         idx = self.stage_index
         particles_on = self.settings.get("particles_enabled", True)
+        self.ambient_life.draw(surface, idx)
         if idx == 0:
-            draw_pixel_sun(surface, (self.WIDTH - 78, 128), 32, self.sun_angle)
+            draw_pixel_sun(surface, (self.WORLD_W - 88, 134), 34, self.sun_angle)
             for c in self.clouds:
                 draw_pixel_cloud(surface, c["x"], c["y"], c["scale"])
             if particles_on:
@@ -2247,6 +4618,12 @@ class AtaqueAHortaGame:
     def update_playing(self, dt):
         self.update_ambient(dt)
 
+        if self.hitstop_timer > 0:
+            self.hitstop_timer = max(0.0, self.hitstop_timer - dt)
+            if self.shake_timer > 0:
+                self.shake_timer = max(0.0, self.shake_timer - dt * 0.5)
+            return
+
         # Timers gerais
         if self.invuln_timer > 0:
             self.invuln_timer = max(0.0, self.invuln_timer - dt)
@@ -2268,6 +4645,8 @@ class AtaqueAHortaGame:
             self.shake_timer = max(0.0, self.shake_timer - dt)
         if self.damage_flash > 0:
             self.damage_flash = max(0.0, self.damage_flash - dt)
+        if self.glitch_flash > 0:
+            self.glitch_flash = max(0.0, self.glitch_flash - dt)
         if self.stage_banner_timer > 0:
             self.stage_banner_timer = max(0.0, self.stage_banner_timer - dt)
         if self.boss_recoil > 0:
@@ -2300,7 +4679,7 @@ class AtaqueAHortaGame:
             if self.settings.get("animations_enabled", True):
                 self.walk_phase += dt * 16.0
             self.facing_right = True
-            self.player_x = min(self.WIDTH - 40, self.player_x + 210.0 * dt)
+            self.player_x = min(self.WORLD_W - 40, self.player_x + 210.0 * dt)
             if self.transition_phase == "OUT":
                 self.transition_alpha = min(255.0, self.transition_alpha + 340.0 * dt)
                 if self.transition_alpha >= 255.0:
@@ -2309,7 +4688,7 @@ class AtaqueAHortaGame:
                     else:
                         self._load_stage(self.transition_target_stage, announce=True)
                     self.player_x = 110.0
-                    self.player_y = float(self.GROUND_Y)
+                    self.player_y = self._find_safe_floor_y(self.player_x)
                     self.player_vx = 0.0
                     self.player_vy = 0.0
                     self.on_ground = True
@@ -2327,7 +4706,37 @@ class AtaqueAHortaGame:
             return
 
         # Lógica de progressão por Modo
-        if self.selected_mode == "INFINITE":
+        if self.get_combo_multiplier() >= 5:
+            if not self.combo_fever_active:
+                self.fever_charge_timer += dt
+                if self.fever_charge_timer >= 3.0:
+                    self.combo_fever_active = True
+                    self.fever_charge_timer = 3.0
+                    self.sfx.play("fever_on")
+                    if self.settings.get("particles_enabled", True):
+                        self.explosions.append(ExplosionRing(self.player_x, self.player_y - 52, 110, color=COL_GOLD, life=0.35))
+                    self.floating_texts.append(
+                        FloatingText(self.player_x, self.player_y - 134, ">> FEBRE DA HORTA! <<", COL_GOLD, self.font_h2, life=1.35, pop_scale=1.35)
+                    )
+                    add_meta_stat(self.meta, "fever_activations", 1)
+                    self.meta = save_meta_progress(self.meta)
+            elif self.settings.get("particles_enabled", True) and random.random() < 0.35:
+                self.particles.append(
+                    Particle(
+                        self.player_x + random.uniform(-24, 24),
+                        self.player_y - random.uniform(12, 72),
+                        random.uniform(-0.6, 0.6),
+                        random.uniform(-1.8, -0.6),
+                        random.choice((COL_GOLD, (255, 236, 118), (255, 168, 48))),
+                        random.randint(3, 5),
+                        0.36,
+                        gravity=-0.02,
+                    )
+                )
+        else:
+            self.fever_charge_timer = max(0.0, self.fever_charge_timer - dt * 1.5)
+
+        if self.is_infinite_like():
             if not is_infinite_boss_wave(self.infinite_wave):
                 # Horda acumulativa: inimigos vêm em ondas crescentes e entram rápido enquanto você mata!
                 if self.wave_pending_spawns > 0:
@@ -2342,17 +4751,21 @@ class AtaqueAHortaGame:
                             spawned += 1
                         self.minion_spawn_timer = max(0.14, 0.92 - self.infinite_wave * 0.022)
                 elif not self.minions:
-                    # Fluxo equilibrado: XP gera level-ups contínuos; draft bônus a cada 3 ondas ou quando há Fusão pronta!
+                    if self.arena_chests:
+                        self._open_chest_roulette(self.arena_chests[0])
+                        return
+                    # Fluxo equilibrado: XP gera level-ups; draft bônus a cada 5 ondas ou antes de Chefe!
                     next_w = self.infinite_wave + 1
+                    self._check_achievements()
                     evo_ready = bool(self.build.available_evolutions())
-                    should_draft = evo_ready or (self.infinite_wave % 3 == 0) or is_infinite_boss_wave(next_w)
+                    should_draft = (self.infinite_wave % 5 == 0) or is_infinite_boss_wave(next_w)
                     if should_draft:
                         nxt_lbl = (
-                            f"FUSÃO PRONTA! Evolua antes da Onda {next_w}!"
-                            if evo_ready
+                            f"ATENÇÃO: CHEFE NA ONDA {next_w}! Prepare seu build!"
+                            if is_infinite_boss_wave(next_w)
                             else (
-                                f"ATENÇÃO: CHEFE NA ONDA {next_w}! Prepare seu build!"
-                                if is_infinite_boss_wave(next_w)
+                                f"Fusão pronta para o próximo BAÚ! Escolha para a Onda {next_w}:"
+                                if evo_ready
                                 else f"Escolha uma carta tática antes da Onda {next_w}!"
                             )
                         )
@@ -2360,7 +4773,6 @@ class AtaqueAHortaGame:
                             f"ONDA {self.infinite_wave} CONCLUÍDA!",
                             nxt_lbl,
                             after_callback=lambda w=next_w: self._start_infinite_wave(w),
-                            guarantee_evo=evo_ready,
                         )
                         return
                     else:
@@ -2368,16 +4780,15 @@ class AtaqueAHortaGame:
                         self._start_infinite_wave(next_w)
                         return
             else:
-                # Onda de Chefe no Infinito -> Baú do Chefe (prioriza Fusões!)
-                if not self.boss_alive:
+                # Onda de Chefe no Infinito -> se dropou Baú, ele abre acima; se não, draft tático pós-chefe!
+                if not self.boss_alive and not self.arena_chests:
                     self.stage_clear_timer -= dt
                     if self.stage_clear_timer <= 0:
                         next_w = self.infinite_wave + 1
                         self._open_upgrade_draft(
-                            ">> BAÚ DO CHEFE! <<",
-                            f"Escolha sua evolução antes da Onda {next_w}!",
+                            "CHEFE DERROTADO!",
+                            f"Escolha uma melhoria tática antes da Onda {next_w}!",
                             after_callback=lambda w=next_w: self._start_infinite_wave(w),
-                            guarantee_evo=True,
                         )
                         return
         elif self.selected_mode == "CAMPAIGN":
@@ -2390,6 +4801,9 @@ class AtaqueAHortaGame:
                         self.wave_pending_spawns -= 1
                         self.minion_spawn_timer = max(0.42, 1.25 - self.campaign_wave * 0.11 - self.stage_index * 0.05)
                 elif not self.minions:
+                    if self.arena_chests:
+                        self._open_chest_roulette(self.arena_chests[0])
+                        return
                     if self.stage_clear_timer <= 0:
                         self.stage_clear_timer = 1.1
                     else:
@@ -2402,30 +4816,33 @@ class AtaqueAHortaGame:
                                 self.sfx.play("level_up")
                                 self.voice.say(self.current_boss()["voice"])
             elif self.campaign_phase == "BOSS" and not self.boss_alive:
-                self.stage_clear_timer -= dt
-                if self.stage_clear_timer <= 0:
-                    if self.stage_index < len(self.boss_configs) - 1:
-                        nxt_idx = self.stage_index + 1
+                if self.stage_index < len(self.boss_configs) - 1:
+                    if not self.arena_chests:
+                        self.stage_clear_timer -= dt
+                        if self.stage_clear_timer <= 0:
+                            nxt_idx = self.stage_index + 1
 
-                        def _open_exit(cur_i=self.stage_index):
-                            self.campaign_phase = "EXIT"
-                            self.stage_exit_open = True
-                            cfg_done = self.boss_configs[cur_i]
-                            self.stage_banner_title = f"{cfg_done['name']} DERROTADO!"
-                            self.stage_banner_sub = cfg_done["story_outro"]
-                            self.stage_banner_timer = 4.0
+                            def _open_exit(cur_i=self.stage_index):
+                                self.campaign_phase = "EXIT"
+                                self.stage_exit_open = True
+                                cfg_done = self.boss_configs[cur_i]
+                                self.stage_banner_title = f"{cfg_done['name']} DERROTADO!"
+                                self.stage_banner_sub = cfg_done["story_outro"]
+                                self.stage_banner_timer = 4.0
 
-                        self._open_upgrade_draft(
-                            f"FASE {self.stage_index + 1} VENCIDA! ESCOLHA SUA EVOLUÇÃO",
-                            f"Avance para: {self.boss_configs[nxt_idx]['map_name']}",
-                            after_callback=_open_exit,
-                        )
-                        return
-                    else:
+                            self._open_upgrade_draft(
+                                f"FASE {self.stage_index + 1} VENCIDA! ESCOLHA SUA EVOLUÇÃO",
+                                f"Avance para: {self.boss_configs[nxt_idx]['map_name']}",
+                                after_callback=_open_exit,
+                            )
+                            return
+                else:
+                    self.stage_clear_timer -= dt
+                    if self.stage_clear_timer <= 0:
                         self.trigger_victory()
                         return
-            elif self.stage_exit_open and self.player_x >= self.WIDTH - 70:
-                walk_fade = max(0.0, min(0.58, (self.player_x - (self.WIDTH - 340)) / 270.0))
+            elif self.stage_exit_open and self.player_x >= self.WORLD_W - 76:
+                walk_fade = max(0.0, min(0.58, (self.player_x - (self.WORLD_W - 340)) / 270.0))
                 self.stage_exit_open = False
                 self.transition_active = True
                 self.transition_phase = "OUT"
@@ -2447,7 +4864,7 @@ class AtaqueAHortaGame:
                     else:
                         self.trigger_victory()
                         return
-            elif self.stage_exit_open and self.player_x >= self.WIDTH - 70:
+            elif self.stage_exit_open and self.player_x >= self.WORLD_W - 76:
                 self.stage_exit_open = False
                 self.transition_active = True
                 self.transition_phase = "OUT"
@@ -2458,20 +4875,32 @@ class AtaqueAHortaGame:
 
         slow_factor = 0.45 if self.slow_timer > 0 else 1.0
 
-        # Controles do jogador
+        self.run_elapsed_seconds += dt
+        now_dps = pygame.time.get_ticks() / 1000.0
+        while self.dps_events and self.dps_events[0][0] < now_dps - 3.0:
+            self.dps_events.popleft()
+        self.current_dps = sum(v for _t, v in self.dps_events) / 3.0
+
+        # Controles do jogador (Teclado + Mouse + Gamepad)
         keys = pygame.key.get_pressed()
         mouse_btns = pygame.mouse.get_pressed()
+        gp = self.gamepad.get_combat_state()
         move_dir = 0
         if keys[pygame.K_LEFT] or keys[pygame.K_a]:
             move_dir -= 1
         if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
             move_dir += 1
+        if move_dir == 0 and gp["move_dir"] != 0:
+            move_dir = gp["move_dir"]
 
-        if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x]) and self.dash_cooldown <= 0:
+        if gp["fastfall_edge"]:
+            self._trigger_drop_through()
+
+        if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x] or gp["dash_edge"]) and self.dash_cooldown <= 0:
             self._trigger_dash(move_dir)
 
         can_shoot = self.boss_alive or bool(self.minions) or (self.wave_pending_spawns > 0)
-        if can_shoot and (self.auto_fire or keys[pygame.K_z] or keys[pygame.K_j] or keys[pygame.K_f] or mouse_btns[0]):
+        if can_shoot and (self.auto_fire or keys[pygame.K_z] or keys[pygame.K_j] or mouse_btns[0] or gp["shoot_held"]):
             self._fire_player_shot()
 
         if can_shoot and (keys[pygame.K_e] or keys[pygame.K_c] or mouse_btns[2]):
@@ -2481,7 +4910,7 @@ class AtaqueAHortaGame:
         self.trail_tick += dt
 
         if self.dash_timer > 0:
-            dash_speed = 1120.0 if self.speed_timer > 0 else 960.0
+            dash_speed = 1240.0 if self.speed_timer > 0 else 1080.0
             self.player_vx = self.dash_dir * dash_speed
             self.player_vy = 0.0
             self.facing_right = self.dash_dir > 0
@@ -2489,12 +4918,16 @@ class AtaqueAHortaGame:
                 self.trail_tick = 0.0
                 if self.settings.get("particles_enabled", True):
                     self.afterimages.append(Afterimage(p_sprite_curr, (self.player_x, self.player_y), COL_CYAN, life=0.22))
+                    self._spawn_dash_leaves(self.dash_dir, count=1)
             if self.settings.get("particles_enabled", True) and random.random() < 0.65:
                 self.particles.append(
                     Particle(self.player_x, self.player_y - 12, -self.dash_dir * 2.4, -0.6, COL_CYAN, 5, 0.24, gravity=0.05)
                 )
         else:
-            base_move_speed = (760.0 if self.speed_timer > 0 else 530.0) * get_meta_bonuses(self.meta)["move_speed_mult"]
+            fever_spd = 1.15 if self.combo_fever_active else 1.0
+            air_relic = 1.15 if (self.active_relic_id == "spring_boots" and not self.on_ground) else 1.0
+            skin_spd = 1.22 if self.player_skin_id == "debug_stickman" else 1.0
+            base_move_speed = (640.0 if self.speed_timer > 0 else 435.0) * get_meta_bonuses(self.meta)["move_speed_mult"] * self.build.move_speed_mult * fever_spd * air_relic * skin_spd
             target_vx = move_dir * base_move_speed
             accel = (28.0 if self.speed_timer > 0 else 22.0) * dt
             self.player_vx += (target_vx - self.player_vx) * min(1.0, accel)
@@ -2505,15 +4938,44 @@ class AtaqueAHortaGame:
                 if self.settings.get("particles_enabled", True):
                     self.afterimages.append(Afterimage(p_sprite_curr, (self.player_x, self.player_y), COL_GOLD, life=0.18))
 
+        # --- Colisão Sólida em X e Y contra os blocos apoiados no chão ---
+        body_half_w = 18
+        body_h = 62
         self.player_x += self.player_vx * dt
         half_w = self.player_img_right.get_width() // 2
-        self.player_x = max(half_w + 10, min(self.WIDTH - half_w - 10, self.player_x))
+        self.player_x = max(half_w + 10, min(self.WORLD_W - half_w - 10, self.player_x))
 
-        # Checa se saiu da borda da plataforma onde estava apoiado
+        body_rect = pygame.Rect(int(self.player_x - body_half_w), int(self.player_y - body_h), body_half_w * 2, body_h - 2)
+        for plat in self.platforms:
+            if getattr(plat, "solid", True) and body_rect.colliderect(plat.rect):
+                if 0 <= self.player_y - plat.rect.top <= 10 and self.player_vy >= 0:
+                    self.player_y = float(plat.rect.top)
+                    self.player_vy = 0.0
+                    self.on_ground = True
+                    self.jumps_left = self._max_jumps()
+                    body_rect.bottom = int(self.player_y - 2)
+                elif self.player_vx > 0:
+                    self.player_x = float(plat.rect.left - body_half_w)
+                    self.player_vx = 0.0
+                    self.dash_timer = 0.0
+                    body_rect.centerx = int(self.player_x)
+                elif self.player_vx < 0:
+                    self.player_x = float(plat.rect.right + body_half_w)
+                    self.player_vx = 0.0
+                    self.dash_timer = 0.0
+                    body_rect.centerx = int(self.player_x)
+                else:
+                    if self.player_x < plat.rect.centerx:
+                        self.player_x = float(plat.rect.left - body_half_w)
+                    else:
+                        self.player_x = float(plat.rect.right + body_half_w)
+                    body_rect.centerx = int(self.player_x)
+
+        # Checa se saiu da borda do bloco onde estava apoiado
         if self.on_ground and self.player_y < self.GROUND_Y:
             still_supported = any(
                 abs(plat.rect.top - self.player_y) <= 2
-                and (plat.rect.left - 16 <= self.player_x <= plat.rect.right + 16)
+                and (plat.rect.left - body_half_w <= self.player_x <= plat.rect.right + body_half_w)
                 for plat in self.platforms
             )
             if not still_supported:
@@ -2529,33 +4991,49 @@ class AtaqueAHortaGame:
                 self.player_y += self.player_vy * dt
 
                 landed_platform = False
-                if self.player_vy >= 0 and self.drop_through_timer <= 0:
+                if self.player_vy >= 0:
+                    best_top = None
                     for plat in self.platforms:
                         if (
-                            (plat.rect.left - 16 <= self.player_x <= plat.rect.right + 16)
-                            and prev_y <= plat.rect.top + 8
+                            (plat.rect.left - body_half_w <= self.player_x <= plat.rect.right + body_half_w)
+                            and prev_y <= plat.rect.top + 12
                             and self.player_y >= plat.rect.top
                         ):
-                            if self.player_vy > 220:
-                                self.spawn_burst(
-                                    self.player_x, plat.rect.top - 2, [(180, 146, 108), (225, 208, 175)], count=5, speed_min=0.6, speed_max=2.4, size=4
-                                )
-                            self.player_y = float(plat.rect.top)
+                            if best_top is None or plat.rect.top < best_top:
+                                best_top = plat.rect.top
+                    if best_top is not None:
+                        fall_spd = self.player_vy
+                        if fall_spd > 180:
+                            self._spawn_landing_dust(best_top, fall_spd)
+                        self.player_y = float(best_top)
+                        self.player_vy = 0.0
+                        self.on_ground = True
+                        self.jumps_left = self._max_jumps()
+                        landed_platform = True
+                        if fall_spd > 320:
+                            self._trigger_meteor_landing(best_top)
+                        else:
+                            self.used_double_jump_or_fastfall = False
+                elif self.player_vy < 0:
+                    head_rect = pygame.Rect(int(self.player_x - body_half_w), int(self.player_y - body_h), body_half_w * 2, body_h - 4)
+                    for plat in self.platforms:
+                        if getattr(plat, "solid", True) and head_rect.colliderect(plat.rect) and (prev_y - body_h) >= plat.rect.bottom - 10:
+                            self.player_y = float(plat.rect.bottom + body_h)
                             self.player_vy = 0.0
-                            self.on_ground = True
-                            self.jumps_left = 2
-                            landed_platform = True
                             break
 
                 if not landed_platform and self.player_y >= self.GROUND_Y:
-                    if self.player_vy > 220:
-                        self.spawn_burst(
-                            self.player_x, self.GROUND_Y - 2, [(180, 146, 108), (225, 208, 175)], count=5, speed_min=0.6, speed_max=2.4, size=4
-                        )
+                    fall_spd = self.player_vy
+                    if fall_spd > 180:
+                        self._spawn_landing_dust(self.GROUND_Y, fall_spd)
                     self.player_y = float(self.GROUND_Y)
                     self.player_vy = 0.0
                     self.on_ground = True
-                    self.jumps_left = 2
+                    self.jumps_left = self._max_jumps()
+                    if fall_spd > 320:
+                        self._trigger_meteor_landing(self.GROUND_Y)
+                    else:
+                        self.used_double_jump_or_fastfall = False
 
         if self.settings.get("animations_enabled", True) and abs(self.player_vx) > 35 and self.on_ground:
             self.walk_phase += dt * (22.0 if self.speed_timer > 0 else 16.0)
@@ -2565,8 +5043,8 @@ class AtaqueAHortaGame:
         # IA do Boss
         if self.boss_alive:
             cfg = self.current_boss()
-            rage = self.boss_hp <= self.boss_max_hp * 0.5
-            rage_mult = 1.32 if rage else 1.0
+            rage = self._is_boss_enraged()
+            rage_mult = 1.40 if rage else 1.0
             loop_mult = 1.0 + (self.loop_num - 1) * 0.14
             boss_spd = cfg["speed"] * rage_mult * loop_mult * slow_factor
             self.boss_x += self.boss_dir * boss_spd * dt
@@ -2576,8 +5054,8 @@ class AtaqueAHortaGame:
             if self.boss_x <= boss_half:
                 self.boss_x = boss_half
                 self.boss_dir = 1
-            elif self.boss_x >= self.WIDTH - boss_half:
-                self.boss_x = self.WIDTH - boss_half
+            elif self.boss_x >= self.WORLD_W - boss_half:
+                self.boss_x = self.WORLD_W - boss_half
                 self.boss_dir = -1
 
             if self.settings.get("animations_enabled", True):
@@ -2589,8 +5067,13 @@ class AtaqueAHortaGame:
                 if self.boss_teleport_timer <= 0:
                     self.boss_teleport_timer = random.uniform(3.4, 4.8)
                     self.spawn_burst(self.boss_x, self.boss_y_base, [COL_PURPLE, COL_CYAN], count=16, size=6)
-                    self.boss_x = random.randint(130, self.WIDTH - 130)
+                    self.boss_x = random.randint(140, self.WORLD_W - 140)
                     self.spawn_burst(self.boss_x, self.boss_y_base, [COL_PURPLE, COL_GOLD], count=16, size=6)
+
+            if rage:
+                self._update_boss_phase2(dt * slow_factor, cfg)
+            else:
+                self.boss_clone_pos = None
 
             self.boss_attack_timer -= dt * slow_factor
             if self.boss_attack_timer <= 0:
@@ -2614,52 +5097,105 @@ class AtaqueAHortaGame:
                 base_add = max(4.2, 8.0 - self.stage_index * 0.45)
                 self.boss_add_timer = base_add * (0.76 if rage else 1.0)
 
+        # Atualiza Eventos Dinâmicos e Percussão Dinâmica (Fase 3 v3.3)
+        ev_sig = self.event_mgr.update(dt)
+        if ev_sig == "DIVER_BURST" and can_shoot and len(self.minions) < 26:
+            w_lv = self.infinite_wave if self.is_infinite_like() else self.campaign_wave
+            for _ in range(2):
+                dv = self._spawn_stage_enemy(self.stage_index, variant_idx=1, wave_num=max(1, w_lv))
+                if dv is not None and dv.archetype == "diver":
+                    dv.dive_cooldown = 0.55
+        elif ev_sig == "ENDED":
+            self.floating_texts.append(
+                FloatingText(self.player_x, self.player_y - 128, "EVENTO ENCERRADO!", COL_CREAM, self.font_small, life=1.0)
+            )
+        dyn_mode = (
+            ("boss_rage" if self._is_boss_enraged() else "boss")
+            if self.boss_alive
+            else ("fever" if (self.combo_fever_active or self.event_mgr.is_active("garden_eclipse")) else None)
+        )
+        self.sfx.set_dynamic_layer(dyn_mode)
+        self.sfx.set_biome_ambience(self.stage_index)
+
         p_sprite = self._get_current_player_sprite()
         _player_rect, danger_hitbox, pickup_hitbox = self._get_player_hitboxes(p_sprite)
 
-        # Atualiza Inimigos Temáticos de Wave (Campanha, Infinito e Reforços)
+        # Atualiza Zonas de Perigo na Arena (Poça Ácida, Chão em Chamas, Raízes, Pilares Arcanos)
+        for hz in self.hazard_zones[:]:
+            hz.update(dt)
+            if hz.expired:
+                self.hazard_zones.remove(hz)
+                continue
+            if hz.is_damaging and self.dash_timer <= 0 and danger_hitbox.colliderect(hz.get_rect()):
+                if self._apply_player_hit():
+                    return
+
+        # Atualiza Inimigos Temáticos de Wave (Campanha, Infinito, Terrestres, Curandeira, Blindado e Reforços)
+        ev_spd_m = self.event_mgr.enemy_speed_mult
+        ev_fire_m = self.event_mgr.enemy_fire_mult
         for m in self.minions[:]:
-            m.update(dt, self.WIDTH, slow_factor, player_x=self.player_x, ground_y=self.GROUND_Y)
-            if m.diving and danger_hitbox.colliderect(m.get_rect()):
-                m.diving = False
-                m.dive_cooldown = 3.2
+            m_ground_y = self._find_safe_floor_y(m.x, half_w=20)
+            m.update(dt, self.WORLD_W, slow_factor * ev_spd_m, player_x=self.player_x, player_y=self.player_y, ground_y=m_ground_y)
+            if m.archetype == "healer_bee":
+                m.heal_timer -= dt * slow_factor
+                if m.heal_timer <= 0:
+                    m.heal_timer = 3.6
+                    healed_any = False
+                    for ally in self.minions:
+                        if ally is not m and ally.hp < ally.max_hp and math.hypot(ally.x - m.x, ally.y - m.y) <= 240.0:
+                            heal_amt = max(8, int(round(ally.max_hp * 0.18)))
+                            ally.hp = min(ally.max_hp, ally.hp + heal_amt)
+                            healed_any = True
+                            self.spawn_burst(ally.x, ally.y, [COL_GREEN_LIGHT, COL_WHITE], count=5, size=3)
+                    if healed_any:
+                        self.sfx.play("heal_pulse")
+                        if self.settings.get("particles_enabled", True):
+                            self.explosions.append(ExplosionRing(m.x, m.y, 240, color=COL_GREEN_LIGHT, life=0.28))
+                        self.floating_texts.append(
+                            FloatingText(m.x, m.y - 26, "+CURA!", COL_GREEN_LIGHT, self.font_small, life=0.8)
+                        )
+            if m.archetype == "acid_slug" and m.acid_timer <= 0:
+                m.acid_timer = random.uniform(2.2, 3.2)
+                if len(self.hazard_zones) < 10:
+                    self.hazard_zones.append(HazardZone("acid", m.x, m_ground_y, width=105, height=20, duration=4.2, telegraph=0.0))
+            elif m.archetype == "boom_ant" and m.detonate_ready:
+                self.minions.remove(m)
+                self.sfx.play("bomb")
+                self.explosions.append(ExplosionRing(m.x, m.y, 130, color=(255, 118, 34), life=0.35))
+                self.spawn_burst(m.x, m.y, [(255, 124, 34), COL_GOLD, COL_RED_LIGHT], count=20, speed_max=6.5, size=5)
+                if math.hypot(self.player_x - m.x, (self.player_y - 40) - m.y) <= 125.0:
+                    if self.dash_timer > 0:
+                        self.streak += 1
+                        self.add_score(30, self.player_x, self.player_y - 115, label="ESQUIVA! +30", color=COL_CYAN)
+                        self.sfx.play("perfect_dodge")
+                    elif self._apply_player_hit():
+                        return
+                continue
+
+            if (m.diving or (m.is_ground_melee() and m.melee_cd <= 0)) and danger_hitbox.colliderect(m.get_rect()):
+                if m.diving:
+                    m.diving = False
+                    m.dive_cooldown = 3.2
+                if m.is_ground_melee():
+                    m.melee_cd = 1.05
                 if self.dash_timer > 0:
                     self.streak += 1
                     self.add_score(25, self.player_x, self.player_y - 115, label="ESQUIVA! +25", color=COL_CYAN)
                     self.sfx.play("perfect_dodge")
-                elif self.has_shield:
-                    self.has_shield = False
-                    self.invuln_timer = 0.9
-                    self.shake_timer = 0.18
-                    self.shake_intensity = 6
-                    self.sfx.play("shield_break")
-                    self.spawn_burst(self.player_x, self.player_y - 52, [COL_CYAN, COL_WHITE], count=18, size=5)
-                    self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "ESCUDO BLOQUEOU!", COL_CYAN, self.font_float))
-                elif self.invuln_timer <= 0:
-                    self.lives -= 1
-                    self.hurt_anim_timer = 0.36
-                    self.streak = 0
-                    self.invuln_timer = 1.6
-                    self.shake_timer = 0.30
-                    self.shake_intensity = 10
-                    self.damage_flash = 0.35
-                    self.sfx.play("hit")
-                    self.spawn_burst(self.player_x, self.player_y - 52, [COL_RED, COL_GOLD], count=18, size=5)
-                    self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "-1 VIDA!", COL_RED_LIGHT, self.font_float))
-                    if self.lives <= 0:
-                        self.trigger_game_over()
-                        return
+                elif self._apply_player_hit():
+                    return
 
-            if m.fire_timer <= 0:
+            if (not m.is_ground_melee()) and m.fire_timer <= 0:
                 crowd_mult = 1.0 + max(0, len(self.minions) - 5) * 0.16
-                m.fire_timer = m.fire_interval * crowd_mult * random.uniform(0.85, 1.2)
-                max_enemy_proj = min(22, 10 + (self.infinite_wave // 4 if self.selected_mode == "INFINITE" else 2))
+                m.fire_timer = (m.fire_interval / max(0.5, ev_fire_m)) * crowd_mult * random.uniform(0.85, 1.2)
+                extra_sh = int(self.plague_summary.get("enemy_extra_shots", 0))
+                max_enemy_proj = min(28, 10 + extra_sh * 3 + (self.infinite_wave // 4 if self.is_infinite_like() else 2))
                 if len(self.projectiles) >= max_enemy_proj:
                     continue
                 cfg = self.boss_configs[m.kind_idx]
                 dx = self.player_x - m.x
                 dy = max(140.0, self.player_y - m.y)
-                w_spd = min(1.8, (self.infinite_wave if self.selected_mode == "INFINITE" else (self.campaign_wave + self.stage_index * 2)) * 0.12)
+                w_spd = min(1.8, (self.infinite_wave if self.is_infinite_like() else (self.campaign_wave + self.stage_index * 2)) * 0.12)
                 spd = 3.6 + w_spd
                 vx = max(-2.4, min(2.4, (dx / dy) * spd * 0.7))
                 bounces = 1 if cfg["pattern"] == "potato" else 0
@@ -2669,16 +5205,47 @@ class AtaqueAHortaGame:
                             BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], m.x, m.y + 20, spd * 0.92, vx=vx + dv, bounces=bounces, gravity=0.018)
                         )
                 else:
-                    self.projectiles.append(
-                        BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], m.x, m.y + 20, spd, vx=vx, bounces=bounces, gravity=0.015)
-                    )
+                    shot_offsets = [0.0] if extra_sh <= 0 else ([0.0, -1.0, 1.0] if extra_sh >= 2 else [-0.55, 0.55])
+                    for dv in shot_offsets:
+                        self.projectiles.append(
+                            BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], m.x, m.y + 20, spd, vx=vx + dv, bounces=bounces, gravity=0.015)
+                        )
 
-        # Spawn de coletáveis & poderes do céu
+        # Toupeiras Furtivas (aparecem na terra/blocos com aviso '!' para incentivar mobilidade!)
+        mole_eligible = self.is_roguelike_mode() and can_shoot and (
+            (self.is_infinite_like() and self.infinite_wave >= 3)
+            or (self.selected_mode == "CAMPAIGN" and self.stage_index >= 1)
+        )
+        if mole_eligible and (self.minions or self.boss_alive):
+            self.mole_spawn_timer -= dt
+            if self.mole_spawn_timer <= 0:
+                self.mole_spawn_timer = random.uniform(6.2, 9.2)
+                if len(self.moles) < 2:
+                    mx = max(110.0, min(float(self.WORLD_W - 110), self.player_x + random.uniform(-125.0, 125.0)))
+                    mgy = self._find_safe_floor_y(mx, half_w=20)
+                    base_hp = 34 + (self.infinite_wave * 3 if self.is_infinite_like() else self.stage_index * 12)
+                    self.moles.append(StealthMole(mx, mgy, hp=base_hp))
+                    self.sfx.play("mole_warn")
+        for ml in self.moles[:]:
+            ml.update(dt, slow_factor)
+            if ml.state == "EMERGED" and danger_hitbox.colliderect(ml.get_rect()):
+                if self.dash_timer > 0:
+                    self.streak += 1
+                    self.add_score(20, self.player_x, self.player_y - 115, label="ESQUIVA! +20", color=COL_CYAN)
+                    self.sfx.play("perfect_dodge")
+                elif self._apply_player_hit():
+                    return
+            if ml.done and ml in self.moles:
+                self.moles.remove(ml)
+
+        # Spawn de coletáveis & poderes do céu (Chuva de Tomates Dourados aumenta frequência!)
         self.collectible_timer -= dt
         if self.collectible_timer <= 0:
-            if len(self.collectibles) < 3 and can_shoot:
+            is_gold_rain = self.event_mgr.is_active("golden_rain")
+            cap_c = 7 if is_gold_rain else 3
+            if len(self.collectibles) < cap_c and can_shoot:
                 self._spawn_collectible()
-            base_c = max(1.5, 2.8 - self.build.lv("greed") * 0.45)
+            base_c = 0.55 if is_gold_rain else max(1.5, 2.8 - self.build.lv("greed") * 0.45)
             self.collectible_timer = random.uniform(base_c * 0.85, base_c * 1.35)
 
         boss_rect, _ = self._get_boss_rect()
@@ -2698,6 +5265,8 @@ class AtaqueAHortaGame:
                     if orb_rect.colliderect(m.get_rect()):
                         self._damage_minion(m, self.build.orbital_damage, m.x, m.y, from_proc=True)
 
+        self._update_new_attacks(dt, boss_hitbox, can_attack=can_shoot)
+
         # Atualiza rastros, raios, explosões
         for img in self.afterimages[:]:
             img.update(dt)
@@ -2712,13 +5281,24 @@ class AtaqueAHortaGame:
             if ex.life <= 0:
                 self.explosions.remove(ex)
 
-        # Atualiza tiros do jogador (com Homing, Pierce, Bounce e Efeitos Especiais de Skin!)
+        if self.crosshair_kick > 0:
+            self.crosshair_kick = max(0.0, self.crosshair_kick - dt * 5.2)
+        if self.weapon_recoil > 0:
+            self.weapon_recoil = max(0.0, self.weapon_recoil - dt * 7.5)
+        if self.muzzle_flash_timer > 0:
+            self.muzzle_flash_timer = max(0.0, self.muzzle_flash_timer - dt)
+        self._update_ult_effects(dt)
+
+        # Atualiza tiros do jogador (com Mira 360°, Homing, Pierce, Bounce, Boomerang e Efeitos Especiais de Skin!)
         base_homing = self.build.homing_strength
+        p_ret = (self.player_x, self.player_y - 46)
         for shot in self.player_shots[:]:
             eff_homing = base_homing + shot.homing_bonus
             tpos = self._nearest_target_pos(shot.x, shot.y) if eff_homing > 0 else None
-            shot.update(dt, self.WIDTH, homing_strength=eff_homing, target_pos=tpos)
-            if shot.y < 52 or shot.y > self.HEIGHT + 20 or shot.x < -30 or shot.x > self.WIDTH + 30 or shot.age > 3.5:
+            shot.update(dt, self.WORLD_W, homing_strength=eff_homing, target_pos=tpos, return_pos=p_ret, ground_y=self.GROUND_Y)
+            caught_boom = shot.boomerang and shot.returning and math.hypot(shot.x - p_ret[0], shot.y - p_ret[1]) <= 28
+            hit_ground = (not shot.boomerang) and shot.bounces_left <= 0 and shot.y > self.GROUND_Y + 6
+            if caught_boom or hit_ground or shot.y < 52 or shot.y > self.WORLD_H + 20 or shot.x < -30 or shot.x > self.WORLD_W + 30 or shot.age > 3.5:
                 self.player_shots.remove(shot)
                 continue
 
@@ -2743,6 +5323,8 @@ class AtaqueAHortaGame:
                 if shot.splash_radius > 0:
                     if self.settings.get("particles_enabled", True):
                         self.explosions.append(ExplosionRing(shot.x, shot.y, shot.splash_radius, color=COL_PURPLE))
+                    if self.player_skin_id == "wizard" and self.dash_cooldown > 0:
+                        self.dash_cooldown = max(0.0, self.dash_cooldown - 0.25)
                     splash_dmg = max(5, int(shot.damage * 0.5))
                     for m_sp in self.minions[:]:
                         if math.hypot(m_sp.x - shot.x, m_sp.y - shot.y) <= shot.splash_radius:
@@ -2753,6 +5335,12 @@ class AtaqueAHortaGame:
                     consumed = True
 
             if not consumed:
+                ap_shot = (
+                    shot.pierce_left > 0
+                    or shot.bounces_left > 0
+                    or self.build.lv("pierce") >= 1
+                    or self.build.lv("bounce_shots") >= 1
+                )
                 for m in self.minions[:]:
                     if m.uid not in shot.hit_ids and s_rect.colliderect(m.get_rect()):
                         shot.hit_ids.add(m.uid)
@@ -2760,7 +5348,9 @@ class AtaqueAHortaGame:
                             m.slow_timer = max(m.slow_timer, shot.slow_duration)
                         if shot.knockback > 0 and not m.diving:
                             m.y = max(92.0, m.y - shot.knockback)
-                        self._damage_minion(m, shot.damage, shot.x, shot.y, is_super=shot.is_super, extra_crit=shot.crit_bonus)
+                        self._damage_minion(
+                            m, shot.damage, shot.x, shot.y, is_super=shot.is_super, extra_crit=shot.crit_bonus, armor_pierce=ap_shot
+                        )
                         if shot.splash_radius > 0:
                             if self.settings.get("particles_enabled", True):
                                 self.explosions.append(ExplosionRing(shot.x, shot.y, shot.splash_radius, color=COL_PURPLE))
@@ -2773,6 +5363,16 @@ class AtaqueAHortaGame:
                         else:
                             consumed = True
                             break
+                if not consumed:
+                    for ml in self.moles[:]:
+                        if ml.state == "EMERGED" and ml.uid not in shot.hit_ids and s_rect.colliderect(ml.get_rect()):
+                            shot.hit_ids.add(ml.uid)
+                            self._damage_mole(ml, shot.damage, shot.x, shot.y, is_super=shot.is_super, extra_crit=shot.crit_bonus)
+                            if shot.pierce_left > 0:
+                                shot.pierce_left -= 1
+                            else:
+                                consumed = True
+                                break
 
             if consumed and shot in self.player_shots:
                 self.player_shots.remove(shot)
@@ -2788,9 +5388,34 @@ class AtaqueAHortaGame:
             elif self.settings.get("particles_enabled", True) and proj.kind == "eggplant" and random.random() < 0.35:
                 self.particles.append(Particle(proj.x, proj.y, random.uniform(-0.5, 0.5), -0.6, COL_PURPLE, 4, 0.28, gravity=0.0))
 
-            if proj.x < 24 or proj.x > self.WIDTH - 24:
+            if proj.x < 24 or proj.x > self.WORLD_W - 24:
                 proj.vx *= -1
-                proj.base_x = max(24, min(self.WIDTH - 24, proj.base_x))
+                proj.base_x = max(24, min(self.WORLD_W - 24, proj.base_x))
+
+            proj_rect = proj.get_rect()
+            hit_plat = None
+            for plat in self.platforms:
+                if getattr(plat, "solid", True) and proj_rect.colliderect(plat.rect):
+                    hit_plat = plat
+                    break
+            if hit_plat is not None:
+                if proj.bounces > 0:
+                    proj.bounces -= 1
+                    proj.y = float(hit_plat.rect.top - max(4, proj_rect.height // 2))
+                    proj.vy = -abs(proj.vy) * 0.62
+                    if abs(proj.vx) < 0.8:
+                        proj.vx = random.choice([-2.6, 2.6])
+                    self.spawn_burst(proj.x, hit_plat.rect.top, [(160, 110, 62), (210, 170, 110)], count=6, size=4)
+                    continue
+                self.projectiles.remove(proj)
+                self.carrots_dodged += 1
+                self.streak += 1
+                self.best_combo = max(self.best_combo, self.get_combo_multiplier())
+                self.add_super_charge(3.0)
+                self.add_score(10, proj.x, hit_plat.rect.top - 22, color=COL_CREAM)
+                self.sfx.play("dodge")
+                self.spawn_burst(proj.x, hit_plat.rect.top, [(126, 72, 32), (82, 148, 44)], count=5, speed_min=0.8, speed_max=2.6, size=4)
+                continue
 
             if proj.y > self.GROUND_Y + 6:
                 if proj.bounces > 0:
@@ -2825,28 +5450,186 @@ class AtaqueAHortaGame:
                     continue
 
                 self.projectiles.remove(proj)
-                if self.has_shield:
-                    self.has_shield = False
-                    self.invuln_timer = 0.9
-                    self.shake_timer = 0.18
-                    self.shake_intensity = 6
-                    self.sfx.play("shield_break")
-                    self.spawn_burst(self.player_x, self.player_y - 52, [COL_CYAN, COL_WHITE, (130, 230, 255)], count=22, size=6)
-                    self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "ESCUDO BLOQUEOU!", COL_CYAN, self.font_float))
-                elif self.invuln_timer <= 0:
-                    self.lives -= 1
-                    self.hurt_anim_timer = 0.36
-                    self.streak = 0
-                    self.invuln_timer = 1.6
-                    self.shake_timer = 0.30
-                    self.shake_intensity = 10
-                    self.damage_flash = 0.35
-                    self.sfx.play("hit")
-                    self.spawn_burst(self.player_x, self.player_y - 52, [COL_RED, COL_GOLD, (255, 130, 40)], count=22, size=6)
-                    self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "-1 VIDA!", COL_RED_LIGHT, self.font_float))
-                    if self.lives <= 0:
-                        self.trigger_game_over()
-                        return
+                if self._apply_player_hit():
+                    return
+
+        # Atualiza Canteiros Vivos, Drops de Jardinagem e Espinhos de Cacto
+        if self.is_roguelike_mode():
+            if self.garden_auto_cd > 0:
+                self.garden_auto_cd = max(0.0, self.garden_auto_cd - dt)
+            # Auto-plantar, auto-regar e auto-colher ao passar sobre o canteiro (sem precisar apertar F!)
+            if self.garden_auto_cd <= 0 and self.dash_timer <= 0:
+                touch_bed = self._nearest_garden_bed(max_dx=64, max_dy=54)
+                if touch_bed is not None:
+                    if (
+                        touch_bed.is_mature
+                        or (touch_bed.plant_type is None and self.garden_seeds > 0)
+                        or (touch_bed.plant_type is not None and not touch_bed.is_mature and self.garden_water > 0)
+                    ):
+                        self._interact_garden_bed(bed=touch_bed, silent_no_seeds=True)
+
+            aw_int = self.build.auto_water_interval
+            if aw_int > 0:
+                self.auto_water_timer += dt
+                if self.auto_water_timer >= aw_int:
+                    self.auto_water_timer = 0.0
+                    watered_any = False
+                    for bed in self.garden_beds:
+                        if bed.plant_type is not None and not bed.is_mature:
+                            bed.water(22.0)
+                            self.spawn_burst(bed.x, bed.y - 18, [COL_CYAN, COL_WHITE], count=7, size=4)
+                            watered_any = True
+                    if watered_any:
+                        self.sfx.play("water")
+                    elif self.garden_seeds < 3:
+                        self.garden_seeds += 1
+                        self.floating_texts.append(
+                            FloatingText(self.player_x, self.player_y - 100, "+1 SEMENTE (REGA)!", COL_GREEN_LIGHT, self.font_small, life=0.9)
+                        )
+
+            g_mult = self.build.garden_growth_mult * (1.35 if self.active_relic_id == "alchemist_pouch" else 1.0)
+            p_mult = self.build.garden_power_mult
+            r_mult = self.build.garden_range_mult
+
+            for bed in self.garden_beds:
+                bed.update(dt, growth_mult=g_mult)
+                if bed.plant_type is None:
+                    continue
+
+                if bed.plant_type == "mushroom" and bed.bounce_cd <= 0:
+                    if (
+                        abs(self.player_x - bed.x) <= 38
+                        and abs(self.player_y - (bed.y - 14)) <= 30
+                        and self.player_vy >= 0
+                        and self.dash_timer <= 0
+                    ):
+                        self.player_vy = -1060.0
+                        self.on_ground = False
+                        self.jumps_left = self._max_jumps()
+                        bed.bounce_cd = 0.45
+                        bed.chomp_anim = 0.25
+                        self.sfx.play("bounce_shroom")
+                        rad = (130.0 + 35.0 * bed.stage) * r_mult
+                        if self.settings.get("particles_enabled", True):
+                            self.explosions.append(ExplosionRing(bed.x, bed.y - 18, rad, color=COL_RED_LIGHT, life=0.28))
+                        for p in self.projectiles[:]:
+                            if p.warning_time <= 0 and p.destructible and math.hypot(p.x - bed.x, p.y - (bed.y - 18)) <= rad:
+                                self.projectiles.remove(p)
+                                self.spawn_burst(p.x, p.y, [COL_RED_LIGHT, COL_WHITE], count=4, size=3)
+                        sh_dmg = max(10, int(round((16 + 8 * bed.stage) * p_mult)))
+                        for m in self.minions[:]:
+                            if math.hypot(m.x - bed.x, m.y - (bed.y - 18)) <= rad:
+                                self._damage_minion(m, sh_dmg, m.x, m.y, from_proc=True)
+                        self.floating_texts.append(
+                            FloatingText(bed.x, bed.y - 54, "BOING!", COL_RED_LIGHT, self.font_hud, life=0.65, pop_scale=1.25)
+                        )
+                        continue
+
+                if not can_shoot or bed.action_timer > 0:
+                    continue
+
+                if bed.plant_type == "sunflower":
+                    bed.action_timer = {0: 4.2, 1: 3.2, 2: 2.4}.get(bed.stage, 2.4)
+                    cnt_g = 2 if bed.stage >= 2 else 1
+                    for _ in range(cnt_g):
+                        self.xp_gems.append(XPGem(bed.x + random.uniform(-12, 12), bed.y - 34, value=12))
+                    self.add_super_charge((4.5 + 2.5 * bed.stage) * p_mult)
+                    self.spawn_burst(bed.x, bed.y - 34, [COL_GOLD, COL_WHITE], count=6, size=3)
+                elif bed.plant_type == "cactus":
+                    tpos = self._nearest_target_pos(bed.x, bed.y - 30)
+                    if tpos is not None:
+                        bed.action_timer = {0: 1.6, 1: 1.15, 2: 0.8}.get(bed.stage, 0.8)
+                        dx = tpos[0] - bed.x
+                        dy = tpos[1] - (bed.y - 28)
+                        dist = max(1.0, math.hypot(dx, dy))
+                        spd = 13.5
+                        sp_dmg = max(6, int(round((10 + 7 * bed.stage) * p_mult)))
+                        self.cactus_spines.append(CactusSpine(bed.x, bed.y - 28, (dx / dist) * spd, (dy / dist) * spd, damage=sp_dmg))
+                        bed.chomp_anim = 0.14
+                elif bed.plant_type == "carnivore":
+                    rad = (95.0 + 30.0 * bed.stage) * r_mult
+                    eaten = 0
+                    max_eat = 1 + bed.stage
+                    for p in self.projectiles[:]:
+                        if p.warning_time <= 0 and p.destructible and math.hypot(p.x - bed.x, p.y - (bed.y - 24)) <= rad:
+                            self.projectiles.remove(p)
+                            self.spawn_burst(p.x, p.y, [COL_PURPLE, COL_GREEN_LIGHT], count=6, size=4)
+                            eaten += 1
+                            if eaten >= max_eat:
+                                break
+                    bitten = False
+                    bite_dmg = max(12, int(round((22 + 13 * bed.stage) * p_mult)))
+                    for m in self.minions[:]:
+                        if math.hypot(m.x - bed.x, m.y - (bed.y - 24)) <= rad:
+                            self._damage_minion(m, bite_dmg, m.x, m.y, from_proc=True)
+                            bitten = True
+                            break
+                    if eaten > 0 or bitten:
+                        bed.action_timer = {0: 1.6, 1: 1.1, 2: 0.7}.get(bed.stage, 0.7)
+                        bed.chomp_anim = 0.24
+                        self.floating_texts.append(
+                            FloatingText(bed.x, bed.y - 54, "NHAC!", COL_PURPLE, self.font_small, life=0.6)
+                        )
+
+            spine_spr = self.garden_sprites["spine"]
+            for sp in self.cactus_spines[:]:
+                sp.update(dt)
+                if sp.x < -30 or sp.x > self.WORLD_W + 30 or sp.y < 40 or sp.y > self.WORLD_H + 20 or sp.age > 2.6:
+                    self.cactus_spines.remove(sp)
+                    continue
+                sp_rect = sp.get_rect(spine_spr)
+                hit_done = False
+                if self.boss_alive and sp_rect.colliderect(boss_hitbox):
+                    self._damage_boss(sp.damage, sp.x, sp.y, from_proc=True)
+                    hit_done = True
+                if not hit_done:
+                    for m in self.minions[:]:
+                        if sp_rect.colliderect(m.get_rect()):
+                            self._damage_minion(m, sp.damage, sp.x, sp.y, from_proc=True)
+                            hit_done = True
+                            break
+                if hit_done and sp in self.cactus_spines:
+                    self.cactus_spines.remove(sp)
+
+            mag_r = max(130, self.build.magnet_radius)
+            for gd in self.garden_drops[:]:
+                gd.update(dt, self.GROUND_Y, self.WORLD_W, self.platforms)
+                dx = self.player_x - gd.x
+                dy = (self.player_y - 46) - gd.y
+                dist = math.hypot(dx, dy)
+                if dist < mag_r and dist > 1.0:
+                    pull = 420.0 + self.build.lv("magnet") * 160.0
+                    gd.x += (dx / dist) * pull * dt
+                    gd.y += (dy / dist) * pull * dt
+                if pickup_hitbox.collidepoint(int(gd.x), int(gd.y)) or dist < 34:
+                    self.garden_drops.remove(gd)
+                    if gd.kind == "seed":
+                        self.garden_seeds = min(9, self.garden_seeds + 1)
+                        self.sfx.play("pickup")
+                        self.floating_texts.append(FloatingText(gd.x, gd.y - 16, "+1 SEMENTE!", COL_GREEN_LIGHT, self.font_hud, life=0.9))
+                    else:
+                        growing = [b for b in self.garden_beds if b.plant_type is not None and not b.is_mature]
+                        if growing:
+                            target_bed = min(growing, key=lambda b: b.growth)
+                            _ns, now_m = target_bed.water(35.0)
+                            self.sfx.play("water")
+                            self.spawn_burst(target_bed.x, target_bed.y - 18, [COL_CYAN, COL_WHITE], count=10, size=4)
+                            lbl = "PLANTA MADURA!" if now_m else "REGA +35%!"
+                            self.floating_texts.append(FloatingText(target_bed.x, target_bed.y - 54, lbl, COL_GOLD if now_m else COL_CYAN, self.font_small, life=0.85))
+                        else:
+                            self.garden_water = min(9, self.garden_water + 1)
+                            self.sfx.play("water")
+                            self.floating_texts.append(FloatingText(gd.x, gd.y - 16, "+1 ÁGUA!", COL_CYAN, self.font_hud, life=0.85))
+                elif gd.age > 11.0:
+                    self.garden_drops.remove(gd)
+
+        # Atualiza Baús da Arena (Elites e Chefes!)
+        for chest in self.arena_chests[:]:
+            chest.update(dt, self.GROUND_Y, self.WORLD_W, self.platforms)
+            dist_c = math.hypot(self.player_x - chest.x, (self.player_y - 44) - (chest.y - 20))
+            if pickup_hitbox.colliderect(chest.get_rect()) or dist_c < 54:
+                self._open_chest_roulette(chest)
+                return
 
         # Atualiza cristais de XP (com Ímã + suporte às plataformas!)
         mag_r = max(130, self.build.magnet_radius)
@@ -2891,9 +5674,10 @@ class AtaqueAHortaGame:
                     Particle(item.x + random.uniform(-12, 12), item.y + random.uniform(-12, 12), random.uniform(-0.6, 0.6), random.uniform(-1.0, 0.2), spark_col, 4, 0.38, gravity=0.02)
                 )
 
-            if item.y >= self.GROUND_Y - 10:
+            surf_y = self._find_safe_floor_y(item.x, half_w=8)
+            if item.y >= surf_y - 10:
                 self.collectibles.remove(item)
-                self._shatter_collectible(item)
+                self._shatter_collectible(item, surface_y=surf_y)
                 continue
 
             spr = self.collectible_sprites[item.kind]
@@ -2917,9 +5701,10 @@ class AtaqueAHortaGame:
             if ft.life <= 0:
                 self.floating_texts.remove(ft)
 
-    def _shatter_collectible(self, item):
+    def _shatter_collectible(self, item, surface_y=None):
+        gy = float(surface_y if surface_y is not None else self.GROUND_Y)
         cx = float(item.x)
-        cy = float(self.GROUND_Y - 14)
+        cy = float(gy - 14)
         spr = self.collectible_sprites[item.kind]
         if self.settings.get("animations_enabled", True):
             sw, sh = spr.get_size()
@@ -2940,11 +5725,11 @@ class AtaqueAHortaGame:
                         vy = random.uniform(-4.4, -1.6)
                         spin = random.uniform(-340.0, 340.0)
                         life = random.uniform(0.65, 1.05)
-                        self.shatter_shards.append(ShatterShard(sub, sx, sy, vx, vy, spin, self.GROUND_Y, life=life))
+                        self.shatter_shards.append(ShatterShard(sub, sx, sy, vx, vy, spin, gy, life=life))
         if self.settings.get("particles_enabled", True):
             self.spawn_burst(
                 cx,
-                self.GROUND_Y - 4,
+                gy - 4,
                 [(154, 118, 86), (206, 186, 152), (186, 224, 218)],
                 count=6,
                 speed_min=0.7,
@@ -2952,7 +5737,7 @@ class AtaqueAHortaGame:
                 size=3,
             )
         self.sfx.play("crumble")
-        self.xp_gems.append(XPGem(cx, self.GROUND_Y - 10, value=1, tiny=True))
+        self.xp_gems.append(XPGem(cx, gy - 10, value=1, tiny=True))
 
     def _apply_collectible(self, item):
         x, y = item.x, item.y - 18
@@ -3007,24 +5792,69 @@ class AtaqueAHortaGame:
             ox = random.randint(-self.shake_intensity, self.shake_intensity)
             oy = random.randint(-self.shake_intensity, self.shake_intensity)
 
-        world = pygame.Surface((self.WIDTH, self.HEIGHT))
+        world = self.world_surface
         world.blit(self.stage_maps[self.stage_index], (0, 0))
         self.draw_stage_ambient(world)
-        draw_arena_platforms(world, self.platforms, self.stage_index, self.GROUND_Y, show_hitboxes=self.show_hitboxes)
-
-        if self.slow_timer > 0:
-            tint = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
-            tint.fill((95, 165, 255, 42))
-            world.blit(tint, (0, 0))
+        draw_arena_platforms(
+            world,
+            self.platforms,
+            self.stage_index,
+            self.GROUND_Y,
+            show_hitboxes=(self.show_hitboxes or self.player_skin_id == "debug_stickman"),
+        )
 
         anim_on = self.settings.get("animations_enabled", True)
         t_now = (pygame.time.get_ticks() / 1000.0) if anim_on else 0.0
 
-        # Boss
+        if self.is_roguelike_mode():
+            near_bed = self._nearest_garden_bed()
+            for bed in self.garden_beds:
+                p_txt = None
+                p_col = COL_GOLD
+                if bed is near_bed:
+                    if bed.is_mature:
+                        p_txt = "COLHER! (PASSE / DIR)"
+                        p_col = COL_GOLD
+                    elif bed.plant_type is None:
+                        if self.garden_seeds > 0:
+                            p_txt = f"PLANTAR {PLANT_DEFS[PLANT_ORDER[self.selected_plant_idx]]['short'].upper()} (PASSE)"
+                            p_col = COL_GREEN_LIGHT
+                        else:
+                            p_txt = "SEM SEMENTES"
+                            p_col = COL_MUTED
+                    elif self.garden_water > 0:
+                        p_txt = "REGAR! (PASSE / DIR)"
+                        p_col = COL_CYAN
+                bed.draw(world, self.garden_sprites, self.font_small, t_now, prompt_text=p_txt, prompt_col=p_col, animations_enabled=anim_on)
+
+        if self.slow_timer > 0:
+            tint = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
+            tint.fill((95, 165, 255, 42))
+            world.blit(tint, (0, 0))
+
+        self.event_mgr.draw_world_overlay(world, self.WORLD_W, self.WORLD_H, t_now, anim_on)
+
+        # Zonas de Perigo da Arena (Poça Ácida, Chão em Chamas, Espinhos, Pilares Arcanos)
+        for hz in self.hazard_zones:
+            hz.draw(world, t_now)
+
+        # Vento lateral visível da Fase 2 do Barão Cebola
+        if self.boss_wind_timer > 0 and self.boss_wind_dir != 0:
+            w_off = int((t_now * 680.0 * self.boss_wind_dir) % 320)
+            for wy in range(140, self.GROUND_Y - 40, 120):
+                for wx in range(-160, self.WORLD_W + 160, 320):
+                    px = wx + w_off
+                    pygame.draw.line(world, (220, 246, 255), (px, wy), (px + 75 * self.boss_wind_dir, wy), 2)
+
+        # Boss (+ Clone Sombrio do Lorde Berinjela na Fase 2!)
         if self.boss_alive:
             cfg = self.current_boss()
             boss_rect, frame_idx = self._get_boss_rect()
-            if self.boss_hp <= self.boss_max_hp * 0.5:
+            if self.boss_clone_pos is not None:
+                cl_spr = cfg["frames"][frame_idx].copy()
+                cl_spr.set_alpha(150)
+                world.blit(cl_spr, cl_spr.get_rect(center=(int(self.boss_clone_pos[0]), int(self.boss_clone_pos[1]))))
+            if self._is_boss_enraged():
                 rad = int(max(boss_rect.width, boss_rect.height) * 0.56 + math.sin(t_now * 10.0) * 5)
                 aura = pygame.Surface((rad * 2 + 8, rad * 2 + 8), pygame.SRCALPHA)
                 pygame.draw.circle(aura, (255, 56, 36, 68), (rad + 4, rad + 4), rad)
@@ -3033,31 +5863,91 @@ class AtaqueAHortaGame:
             boss_spr = cfg["flash_frames"][frame_idx] if self.boss_hit_flash > 0 else cfg["frames"][frame_idx]
             world.blit(boss_spr, boss_rect)
 
-        # Minions temáticos (com efeito visual de gelo quando congelados!)
+        # Minions temáticos (com aura de Elite e efeito visual de gelo!)
+        elite_colors = {
+            "veloz": COL_GOLD,
+            "blindado": COL_CYAN,
+            "divisor": COL_PURPLE,
+        }
         for m in self.minions:
             spr = m.flash_sprite if m.hit_flash > 0 else m.sprite
+            if m.archetype == "pill_bug" and abs(m.roll_angle) > 1.0:
+                spr = pygame.transform.rotate(spr, m.roll_angle)
+            elif m.is_ground_melee() and not m.facing_right:
+                spr = pygame.transform.flip(spr, True, False)
             if m.slow_timer > 0 and m.hit_flash <= 0:
                 spr = spr.copy()
                 spr.fill((155, 224, 255, 255), special_flags=pygame.BLEND_RGBA_MULT)
             mr = spr.get_rect(center=(int(m.x), int(m.y)))
+            if m.is_elite:
+                ecol = elite_colors.get(m.elite_mod, COL_GOLD)
+                erad = int(max(mr.width, mr.height) * 0.62 + (math.sin(t_now * 9.0 + m.phase) * 4 if anim_on else 0))
+                eaura = pygame.Surface((erad * 2 + 8, erad * 2 + 8), pygame.SRCALPHA)
+                pygame.draw.circle(eaura, (*ecol, 64), (erad + 4, erad + 4), erad)
+                pygame.draw.circle(eaura, (*ecol, 210), (erad + 4, erad + 4), erad, 3)
+                world.blit(eaura, (mr.centerx - erad - 4, mr.centery - erad - 4))
             world.blit(spr, mr)
-            if m.telegraph_timer > 0 and int(t_now * 20) % 2 == 0:
+            # Telegrafia clara: perseguidor carregando bote (!) ou inimigo do céu prestes a atirar!
+            if m.lunge_telegraph > 0:
+                pulse_r = int(max(mr.width, mr.height) * 0.56 + math.sin(t_now * 28.0) * 4)
+                pygame.draw.circle(world, (255, 72, 42), mr.center, pulse_r, 3)
                 pygame.draw.circle(world, COL_RED, (int(m.x), mr.top - 16), 10)
                 draw_text_outlined(world, "!", self.font_small, COL_WHITE, (int(m.x), mr.top - 16), center=True, offset=1)
-            # Mini barra de HP acima do minion ferido
-            if m.hp < m.max_hp:
-                bw = 38
+            elif (not m.is_ground_melee()) and 0.0 < m.fire_timer <= 0.42:
+                prog = 1.0 - (m.fire_timer / 0.42)
+                r_ch = max(4, int(13 - prog * 7))
+                cy_ch = mr.bottom + 3
+                pygame.draw.circle(world, COL_OUTLINE, (int(m.x), cy_ch), r_ch + 2, 2)
+                pygame.draw.circle(world, COL_GOLD if prog < 0.65 else COL_RED_LIGHT, (int(m.x), cy_ch), r_ch, 2)
+            if m.telegraph_timer > 0 and int(t_now * 20) % 2 == 0:
+                aim_col = (255, 68, 72)
+                pygame.draw.line(world, aim_col, (int(m.x), mr.bottom), (int(self.player_x), int(self.player_y - 44)), 2)
+                pygame.draw.circle(world, COL_RED, (int(m.x), mr.top - 16), 10)
+                draw_text_outlined(world, "!", self.font_small, COL_WHITE, (int(m.x), mr.top - 16), center=True, offset=1)
+            # Mini barra de HP acima do minion ferido ou Elite
+            if m.hp < m.max_hp or m.is_elite:
+                bw = 54 if m.is_elite else 38
                 bx = int(m.x - bw // 2)
                 by = mr.top - 8
                 pygame.draw.rect(world, COL_OUTLINE, (bx - 1, by - 1, bw + 2, 6))
-                pygame.draw.rect(world, COL_RED, (bx, by, int(bw * max(0, m.hp / m.max_hp)), 4))
+                fill_c = elite_colors.get(m.elite_mod, COL_GOLD) if m.is_elite else COL_RED
+                pygame.draw.rect(world, fill_c, (bx, by, int(bw * max(0, m.hp / m.max_hp)), 4))
+            if m.is_elite:
+                ecol = elite_colors.get(m.elite_mod, COL_GOLD)
+                etag = f"[{(m.elite_mod or 'ELITE').upper()}]"
+                draw_text_outlined(world, etag, self.font_small, ecol, (int(m.x), mr.top - 22), center=True, offset=1)
+
+        # Toupeiras Furtivas na terra/blocos
+        for ml in self.moles:
+            ml.draw(world, self.special_enemy_sprites, self.font_btn, t_now)
+
+        # Baús da Arena e Drops/Espinhos de Jardinagem
+        for chest in self.arena_chests:
+            chest.draw(world, self.chest_img, self.font_small, t_now, animations_enabled=anim_on)
+
+        if self.is_roguelike_mode():
+            for gd in self.garden_drops:
+                spr = self.garden_sprites[gd.kind]
+                world.blit(spr, spr.get_rect(center=(int(gd.x), int(gd.y))))
+            spine_spr = self.garden_sprites["spine"]
+            for sp in self.cactus_spines:
+                rot_sp = pygame.transform.rotate(spine_spr, sp.angle)
+                world.blit(rot_sp, rot_sp.get_rect(center=(int(sp.x), int(sp.y))))
 
         # Cristais de XP (normais e +1 XP fraco de item esfarelado)
         for gem in self.xp_gems:
             g_img = self.xp_gem_tiny_img if gem.tiny else self.xp_gem_img
             world.blit(g_img, g_img.get_rect(center=(int(gem.x), int(gem.y))))
 
-        # Tiros do jogador (sprite exclusivo da skin + rotação para lâminas/estrelas/orbes!)
+        eff_opacity = max(20, min(100, int(self.settings.get("effects_opacity", 100))))
+        colorblind = bool(self.settings.get("colorblind_mode", False))
+        fx_surf = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA) if eff_opacity < 100 else world
+
+        # Nuvens tóxicas de Esporos (desenha atrás dos ataques principais)
+        for sp in self.spore_clouds:
+            sp.draw(fx_surf, t_now)
+
+        # Tiros do jogador, Foices e Chicotes (sprite exclusivo da skin + rotação para lâminas/estrelas/orbes!)
         for shot in self.player_shots:
             spr = (
                 self.skin_proj_sprites["super"]
@@ -3066,7 +5956,15 @@ class AtaqueAHortaGame:
             )
             if shot.spin_speed:
                 spr = pygame.transform.rotate(spr, shot.angle)
+            if colorblind:
+                pygame.draw.circle(world, (64, 212, 255), (int(shot.x), int(shot.y)), max(10, spr.get_width() // 2 + 2), 2)
             world.blit(spr, spr.get_rect(center=(int(shot.x), int(shot.y))))
+        for sc in self.scythes:
+            if colorblind:
+                pygame.draw.circle(world, (64, 212, 255), (int(sc.x), int(sc.y)), int(sc.radius + 3), 2)
+            sc.draw(world)
+        for wh in self.whip_slashes:
+            wh.draw(fx_surf)
 
         # Coletáveis com aura
         aura_colors = {
@@ -3091,12 +5989,16 @@ class AtaqueAHortaGame:
                 if int(t_now * 18) % 2 == 0:
                     wx = int(proj.x)
                     pygame.draw.circle(world, COL_OUTLINE, (wx, 108), 16)
-                    pygame.draw.circle(world, COL_RED, (wx, 108), 13)
+                    pygame.draw.circle(world, (255, 168, 24) if colorblind else COL_RED, (wx, 108), 13)
                     draw_text_outlined(world, "!", self.font_btn, COL_WHITE, (wx, 108), center=True, offset=1)
             else:
                 spr = proj.sprite
                 if abs(proj.angle) > 1.5:
                     spr = pygame.transform.rotate(proj.sprite, proj.angle)
+                if colorblind:
+                    r_cb = max(12, max(spr.get_width(), spr.get_height()) // 2 + 3)
+                    pygame.draw.circle(world, COL_OUTLINE, (int(proj.x), int(proj.y)), r_cb + 2, 3)
+                    pygame.draw.circle(world, (255, 168, 24), (int(proj.x), int(proj.y)), r_cb, 3)
                 world.blit(spr, spr.get_rect(center=(int(proj.x), int(proj.y))))
 
         # Sombra projetada na superfície logo abaixo do jogador (plataforma ou chão)
@@ -3113,7 +6015,7 @@ class AtaqueAHortaGame:
         world.blit(shadow_surf, (int(self.player_x - sh_w // 2), int(shadow_y - sh_h // 2)))
 
         for img in self.afterimages:
-            img.draw(world)
+            img.draw(fx_surf)
 
         # Jogador
         show_player = True
@@ -3122,12 +6024,19 @@ class AtaqueAHortaGame:
         p_sprite = self._get_current_player_sprite()
         if show_player:
             p_rect = p_sprite.get_rect(midbottom=(int(self.player_x), int(self.player_y)))
+            if self.combo_fever_active:
+                frad = int(48 + (math.sin(t_now * 9.0) * 4 if anim_on else 0))
+                faura = pygame.Surface((frad * 2 + 8, frad * 2 + 8), pygame.SRCALPHA)
+                pygame.draw.circle(faura, (255, 212, 54, 58), (frad + 4, frad + 4), frad)
+                pygame.draw.circle(faura, (255, 236, 118, 215), (frad + 4, frad + 4), frad, 3)
+                world.blit(faura, (p_rect.centerx - frad - 4, int(self.player_y) - 44 - frad - 4))
             if self.dash_timer > 0:
                 dash_spr = p_sprite.copy()
                 dash_spr.fill((190, 248, 255, 255), special_flags=pygame.BLEND_RGBA_MULT)
                 world.blit(dash_spr, p_rect)
             else:
                 world.blit(p_sprite, p_rect)
+                self._draw_player_weapon(world)
 
             if self.speed_timer > 0:
                 pygame.draw.ellipse(world, COL_GOLD, (p_rect.left - 4, int(self.player_y) - 10, p_rect.width + 8, 16), 2)
@@ -3139,96 +6048,64 @@ class AtaqueAHortaGame:
                 pygame.draw.circle(shield_surf, (130, 238, 255, 220), (rad + 4, rad + 4), rad, 3)
                 world.blit(shield_surf, (p_rect.centerx - rad - 4, int(self.player_y) - 44 - rad - 4))
 
-        # Guardiões Orbitais girando ao redor do jogador! (Dourados se Bastião Sagrado!)
-        holy_orb = self.build.has_evo("evo_holy_bastion")
+        # Guardiões Orbitais girando ao redor do jogador! (Dourados com Égide do Olimpo!)
+        holy_orb = self.build.has_evo("evo_thunder_lord")
         for ox_p, oy_p in self._get_orbital_positions():
             if holy_orb:
                 pygame.draw.circle(world, COL_GOLD, (int(ox_p), int(oy_p)), 16, 2)
             world.blit(self.orbital_img, self.orbital_img.get_rect(center=(int(ox_p), int(oy_p))))
 
-        # Raios & Explosões & Partículas & Textos
+        # Linha de Mira opcional (botão [L] ou clique no botão do HUD)
+        self._draw_aim_line(world)
+
+        # Efeitos de Ultimate, Raios, Explosões & Partículas & Textos
+        self._draw_ult_effects(fx_surf)
         for ex in self.explosions:
-            ex.draw(world)
+            ex.draw(fx_surf)
         for lb in self.lightnings:
-            lb.draw(world)
+            lb.draw(fx_surf)
         for sh in self.shatter_shards:
-            sh.draw(world)
+            sh.draw(fx_surf)
         for p in self.particles:
-            p.draw(world)
+            p.draw(fx_surf)
+        if fx_surf is not world:
+            fx_surf.set_alpha(int(round(255 * (eff_opacity / 100.0))))
+            world.blit(fx_surf, (0, 0))
         for ft in self.floating_texts:
             ft.draw(world)
 
-        if self.show_hitboxes:
+        self._draw_graphics_quality_fx(world, t_now)
+
+        if self.show_hitboxes or self.player_skin_id == "debug_stickman":
             _, d_hb, p_hb = self._get_player_hitboxes(p_sprite)
-            pygame.draw.rect(world, (60, 240, 90), p_hb, 2)
-            pygame.draw.rect(world, (255, 50, 50), d_hb, 2)
+            pygame.draw.rect(world, (60, 255, 110), p_hb, 2)
+            pygame.draw.rect(world, (255, 50, 80), d_hb, 2)
             if self.boss_alive:
                 b_rect, _ = self._get_boss_rect()
                 pygame.draw.rect(world, (255, 200, 40), b_rect.inflate(-8, -8), 2)
             for proj in self.projectiles:
                 if proj.warning_time <= 0:
                     pygame.draw.rect(world, (255, 60, 60), proj.get_rect(), 2)
-
-        if self.damage_flash > 0:
-            fl = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
-            fl.fill((220, 40, 30, int(110 * (self.damage_flash / 0.35))))
-            world.blit(fl, (0, 0))
-
-        if self.stage_banner_timer > 0:
-            alpha_f = min(1.0, self.stage_banner_timer * 1.4)
-            bw, bh = 780, 78
-            fade_w = 160
-            banner = pygame.Surface((bw, bh), pygame.SRCALPHA)
-            for bx in range(0, bw, 4):
-                if bx < fade_w:
-                    frac = bx / float(fade_w)
-                elif bx >= bw - fade_w:
-                    frac = (bw - bx) / float(fade_w)
-                else:
-                    frac = 1.0
-                a = int(172 * frac * alpha_f)
-                if a > 0:
-                    pygame.draw.rect(banner, (22, 14, 10, a), (bx, 0, 4, bh))
-
-            line_a = int(230 * alpha_f)
-            acc = self.current_boss()["accent"]
-            line_col = (acc[0], acc[1], acc[2], line_a)
-            gold_col = (COL_GOLD[0], COL_GOLD[1], COL_GOLD[2], line_a)
-            pygame.draw.line(banner, line_col, (fade_w, 2), (bw - fade_w, 2), 2)
-            pygame.draw.line(banner, line_col, (fade_w, bh - 3), (bw - fade_w, bh - 3), 2)
-            for dx, dy in ((fade_w - 3, 0), (bw - fade_w - 3, 0), (fade_w - 3, bh - 5), (bw - fade_w - 3, bh - 5)):
-                pygame.draw.rect(banner, gold_col, (dx, dy, 6, 6))
-
-            title_surf = self.font_banner.render(self.stage_banner_title, True, COL_GOLD)
-            title_out = self.font_banner.render(self.stage_banner_title, True, COL_OUTLINE)
-            sub_surf = self.font_body.render(self.stage_banner_sub, True, COL_CREAM)
-            sub_out = self.font_body.render(self.stage_banner_sub, True, COL_OUTLINE)
-
-            tx = (bw - title_surf.get_width()) // 2
-            sx = (bw - sub_surf.get_width()) // 2
-            title_surf.set_alpha(int(255 * alpha_f))
-            title_out.set_alpha(int(255 * alpha_f))
-            sub_surf.set_alpha(int(255 * alpha_f))
-            sub_out.set_alpha(int(255 * alpha_f))
-            for ox_t, oy_t in ((-2, 0), (2, 0), (0, -2), (0, 2)):
-                banner.blit(title_out, (tx + ox_t, 12 + oy_t))
-            banner.blit(title_surf, (tx, 12))
-            for ox_t, oy_t in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                banner.blit(sub_out, (sx + ox_t, 45 + oy_t))
-            banner.blit(sub_surf, (sx, 45))
-            world.blit(banner, (self.WIDTH // 2 - bw // 2, 290))
+            for m in self.minions:
+                pygame.draw.rect(world, (255, 90, 210), m.get_rect(), 2)
+            for ml in self.moles:
+                pygame.draw.rect(world, (255, 170, 50), ml.get_rect(), 2)
+            if self.player_skin_id == "debug_stickman":
+                for ps in self.player_shots:
+                    r_ps = pygame.Rect(int(ps.x - 10), int(ps.y - 10), 20, 20)
+                    pygame.draw.rect(world, (0, 240, 255), r_ps, 1)
 
         # Seta gigante "AVANCE ->" + brilho de portal + fade progressivo ao caminhar
         if self.stage_exit_open and not self.transition_active:
-            portal = pygame.Surface((72, self.HEIGHT - 56), pygame.SRCALPHA)
+            portal = pygame.Surface((72, self.WORLD_H - 56), pygame.SRCALPHA)
             for px in range(72):
                 pa = int(95 * (px / 72.0))
                 pygame.draw.line(portal, (255, 214, 72, pa), (px, 0), (px, portal.get_height()))
-            world.blit(portal, (self.WIDTH - 72, 56))
+            world.blit(portal, (self.WORLD_W - 72, 56))
 
             bob_x = int(math.sin(t_now * 6.0) * 10.0) if anim_on else 0
-            ax = self.WIDTH - 142 + bob_x
-            ay = 420
+            ax = self.WORLD_W - 165 + bob_x
+            ay = 430
             lbl_box = pygame.Rect(ax - 58, ay - 62, 116, 30)
             pygame.draw.rect(world, (34, 22, 14), lbl_box)
             pygame.draw.rect(world, COL_GOLD, lbl_box, 2)
@@ -3247,24 +6124,108 @@ class AtaqueAHortaGame:
             pygame.draw.polygon(world, COL_GOLD, arrow_pts)
             pygame.draw.polygon(world, COL_OUTLINE, arrow_pts, 3)
 
-            if self.player_x > self.WIDTH - 340:
-                walk_fade = min(0.58, max(0.0, (self.player_x - (self.WIDTH - 340)) / 270.0))
+            if self.player_x > self.WORLD_W - 340:
+                walk_fade = min(0.58, max(0.0, (self.player_x - (self.WORLD_W - 340)) / 270.0))
                 if walk_fade > 0.01:
-                    wf = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+                    wf = pygame.Surface((self.WORLD_W, self.WORLD_H), pygame.SRCALPHA)
                     wf.fill((0, 0, 0, int(walk_fade * 255)))
                     world.blit(wf, (0, 0))
 
-        target_surface.blit(world, (ox, oy))
-        self.draw_hud(target_surface)
+        use_native_fs = (
+            target_surface is self.screen
+            and self.state == "PLAYING"
+            and self.vp_w > self.WIDTH
+            and self.vp_h > self.HEIGHT
+        )
+        if use_native_fs:
+            self._native_world_frame = True
+            self._native_world_offset = (ox, oy)
+            self.hud_layer.fill((0, 0, 0, 0))
+            overlay_target = self.hud_layer
+        else:
+            self._native_world_frame = False
+            if self.settings.get("smooth_scale", False):
+                scaled_world = pygame.transform.smoothscale(world, (self.WIDTH, self.HEIGHT))
+            else:
+                scaled_world = pygame.transform.scale(world, (self.WIDTH, self.HEIGHT))
+            if ox != 0 or oy != 0:
+                target_surface.fill((14, 10, 8))
+            target_surface.blit(scaled_world, (ox, oy))
+            overlay_target = target_surface
+
+        if self.damage_flash > 0:
+            fl = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+            fl.fill((220, 40, 30, int(110 * (self.damage_flash / 0.35))))
+            overlay_target.blit(fl, (0, 0))
+        if self.glitch_flash > 0:
+            gf = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+            intensity = min(1.0, self.glitch_flash / 0.50)
+            for _ in range(10):
+                gy = random.randint(0, self.HEIGHT - 12)
+                gh = random.randint(3, 14)
+                gx = random.randint(0, self.WIDTH // 2)
+                gw = random.randint(140, self.WIDTH - gx)
+                gcol = random.choice([(72, 255, 118), (255, 48, 220), (0, 240, 255)])
+                pygame.draw.rect(gf, (*gcol, int(130 * intensity)), (gx, gy, gw, gh))
+            overlay_target.blit(gf, (0, 0))
+
+        if self.stage_banner_timer > 0:
+            alpha_f = min(1.0, self.stage_banner_timer * 1.4)
+            title_surf = self.font_hud.render(self.stage_banner_title, True, COL_GOLD)
+            title_out = self.font_hud.render(self.stage_banner_title, True, COL_OUTLINE)
+            sub_surf = self.font_small.render(self.stage_banner_sub, True, COL_CREAM)
+            sub_out = self.font_small.render(self.stage_banner_sub, True, COL_OUTLINE)
+
+            fade_w = 64
+            content_w = max(title_surf.get_width(), sub_surf.get_width())
+            bw = max(340, min(560, content_w + fade_w * 2 + 28))
+            bh = 48
+            banner = pygame.Surface((bw, bh), pygame.SRCALPHA)
+            for bx in range(0, bw, 4):
+                if bx < fade_w:
+                    frac = bx / float(fade_w)
+                elif bx >= bw - fade_w:
+                    frac = (bw - bx) / float(fade_w)
+                else:
+                    frac = 1.0
+                a = int(172 * frac * alpha_f)
+                if a > 0:
+                    pygame.draw.rect(banner, (22, 14, 10, a), (bx, 0, 4, bh))
+
+            line_a = int(230 * alpha_f)
+            acc = self.current_boss()["accent"]
+            line_col = (acc[0], acc[1], acc[2], line_a)
+            gold_col = (COL_GOLD[0], COL_GOLD[1], COL_GOLD[2], line_a)
+            pygame.draw.line(banner, line_col, (fade_w, 2), (bw - fade_w, 2), 2)
+            pygame.draw.line(banner, line_col, (fade_w, bh - 3), (bw - fade_w, bh - 3), 2)
+            for dx, dy in ((fade_w - 2, 0), (bw - fade_w - 2, 0), (fade_w - 2, bh - 4), (bw - fade_w - 2, bh - 4)):
+                pygame.draw.rect(banner, gold_col, (dx, dy, 4, 4))
+
+            tx = (bw - title_surf.get_width()) // 2
+            sx = (bw - sub_surf.get_width()) // 2
+            title_surf.set_alpha(int(255 * alpha_f))
+            title_out.set_alpha(int(255 * alpha_f))
+            sub_surf.set_alpha(int(255 * alpha_f))
+            sub_out.set_alpha(int(255 * alpha_f))
+            for ox_t, oy_t in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                banner.blit(title_out, (tx + ox_t, 6 + oy_t))
+            banner.blit(title_surf, (tx, 6))
+            for ox_t, oy_t in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                banner.blit(sub_out, (sx + ox_t, 27 + oy_t))
+            banner.blit(sub_surf, (sx, 27))
+            overlay_target.blit(banner, (self.WIDTH // 2 - bw // 2, 148))
+
+        self.draw_hud(overlay_target)
+        self._draw_ach_toasts(overlay_target)
 
         if self.transition_active and self.transition_alpha > 1.0:
             fade_s = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
             fade_s.fill((0, 0, 0, int(min(255, max(0, self.transition_alpha)))))
-            target_surface.blit(fade_s, (0, 0))
+            overlay_target.blit(fade_s, (0, 0))
             if self.transition_alpha >= 120:
                 nxt_name = self.boss_configs[self.transition_target_stage]["map_name"]
                 draw_text_outlined(
-                    target_surface,
+                    overlay_target,
                     f"AVANÇANDO PARA: {nxt_name.upper()}...",
                     self.font_h2,
                     COL_GOLD,
@@ -3273,29 +6234,39 @@ class AtaqueAHortaGame:
                 )
 
     def draw_hud(self, surface):
-        bar_h = 56
+        bar_h = 52
         bar = pygame.Surface((self.WIDTH, bar_h), pygame.SRCALPHA)
-        bar.fill((26, 18, 14, 224))
+        bar.fill((18, 15, 20, 228))
+        pygame.draw.rect(bar, (34, 26, 32, 160), (0, 0, self.WIDTH, 20))
         surface.blit(bar, (0, 0))
-        pygame.draw.line(surface, COL_WOOD_MID, (0, bar_h - 3), (self.WIDTH, bar_h - 3), 3)
-        pygame.draw.line(surface, COL_OUTLINE, (0, bar_h), (self.WIDTH, bar_h), 2)
+        pygame.draw.line(surface, (182, 134, 62), (0, bar_h - 2), (self.WIDTH, bar_h - 2), 2)
+        pygame.draw.line(surface, COL_OUTLINE, (0, bar_h), (self.WIDTH, bar_h), 1)
 
-        # Esquerda: Corações (dinâmico até 8 com Coração Titânico!) + Nome
-        hx = 12
-        spacing = 28 if self.max_lives <= 5 else 24
+        # Esquerda: Corações + Nome limpo
+        hx = 14
+        spacing = 26 if self.max_lives <= 5 else 23
         for i in range(self.max_lives):
             icon = self.hud_heart_full if i < self.lives else self.hud_heart_empty
-            surface.blit(icon, (hx + i * spacing, 17))
-        name_x = hx + self.max_lives * spacing + 8
-        if name_x < 320:
-            draw_text_outlined(surface, self.player_name.upper()[:9], self.font_hud, COL_CREAM, (name_x, 17), offset=1)
+            surface.blit(icon, (hx + i * spacing, 15))
+        name_x = hx + self.max_lives * spacing + 10
+        if name_x < 330:
+            draw_text_outlined(surface, (self.player_name or "JOGADOR").upper()[:10], self.font_hud, COL_CREAM, (name_x, 15), offset=1)
 
-        # Centro: Fase / Onda + Combo
-        stage_rect = pygame.Rect(self.WIDTH // 2 - 144, 9, 288, 36)
-        pygame.draw.rect(surface, (42, 28, 18), stage_rect)
-        pygame.draw.rect(surface, (78, 52, 34), (stage_rect.left + 2, stage_rect.top + 2, stage_rect.width - 4, 4))
-        pygame.draw.rect(surface, self.current_boss()["accent"], stage_rect, 2)
-        if self.selected_mode == "INFINITE":
+        # Centro: Badge de Onda/Fase redesenhado (bevel elegante + contador sutil integrado!)
+        stage_rect = pygame.Rect(self.WIDTH // 2 - 168, 7, 336, 36)
+        st_bg = pygame.Surface((stage_rect.width, stage_rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(st_bg, (28, 22, 30, 240), (0, 0, stage_rect.width, stage_rect.height), border_radius=8)
+        pygame.draw.rect(st_bg, (56, 42, 48, 130), (2, 2, stage_rect.width - 4, 14), border_top_left_radius=6, border_top_right_radius=6)
+        surface.blit(st_bg, stage_rect.topleft)
+        pygame.draw.rect(surface, self.current_boss()["accent"], stage_rect, 2, border_radius=8)
+
+        rem_wave = self.wave_pending_spawns + len(self.minions)
+        if self.selected_mode == "DAILY":
+            if is_infinite_boss_wave(self.infinite_wave):
+                center_lbl = f"DIÁRIO • ONDA {self.infinite_wave} (CHEFE!)"
+            else:
+                center_lbl = f"DIÁRIO • ONDA {self.infinite_wave}  •  {rem_wave} PRAGAS"
+        elif self.selected_mode == "INFINITE":
             if is_infinite_boss_wave(self.infinite_wave):
                 center_lbl = f"ONDA {self.infinite_wave}  •  CHEFE!"
             else:
@@ -3313,70 +6284,119 @@ class AtaqueAHortaGame:
 
         mult = self.get_combo_multiplier()
         if mult > 1:
-            combo_rect = pygame.Rect(stage_rect.right + 10, 12, 96, 30)
-            pygame.draw.rect(surface, (164, 52, 22), combo_rect)
-            pygame.draw.rect(surface, COL_GOLD, combo_rect, 2)
+            combo_rect = pygame.Rect(stage_rect.right + 10, 10, 94, 30)
+            pygame.draw.rect(surface, (196, 108, 22) if self.combo_fever_active else (148, 44, 28), combo_rect, border_radius=6)
+            pygame.draw.rect(surface, COL_WHITE if self.combo_fever_active else COL_GOLD, combo_rect, 2, border_radius=6)
             draw_text_outlined(surface, f"COMBO x{mult}", self.font_small, COL_GOLD, combo_rect.center, center=True, offset=1)
 
-        # Direita: Pontuação, Recorde e Atalhos
+        if self.combo_fever_active:
+            f_pill = pygame.Rect(stage_rect.right + 10, bar_h + 12, 196, 24)
+            pygame.draw.rect(surface, (76, 42, 12), f_pill, border_radius=5)
+            pygame.draw.rect(surface, COL_GOLD, f_pill, 2, border_radius=5)
+            draw_text_outlined(surface, "FEBRE DA HORTA! (+25% PTS)", self.font_small, COL_GOLD, f_pill.center, center=True, offset=1)
+        elif mult >= 5 and self.fever_charge_timer > 0:
+            f_pill = pygame.Rect(stage_rect.right + 10, bar_h + 12, 148, 22)
+            pygame.draw.rect(surface, (36, 24, 14), f_pill, border_radius=5)
+            pct = min(1.0, self.fever_charge_timer / 3.0)
+            pygame.draw.rect(surface, (218, 146, 20), (f_pill.left + 2, f_pill.top + 2, int((f_pill.width - 4) * pct), f_pill.height - 4), border_radius=4)
+            pygame.draw.rect(surface, COL_GOLD, f_pill, 1, border_radius=5)
+            draw_text_outlined(surface, f"FEBRE {int(pct * 100)}%", self.font_small, COL_WHITE, f_pill.center, center=True, offset=1)
+
+        # Direita: Card de Pontuação + Pílulas discretas de Som & Pausa
+        score_pill = pygame.Rect(self.WIDTH - 322, 6, 176, 40)
+        pygame.draw.rect(surface, (24, 18, 26), score_pill, border_radius=6)
+        pygame.draw.rect(surface, (112, 86, 52), score_pill, 1, border_radius=6)
         score_font = self.font_h2 if self.score_pop > 0 else self.font_hud
         score_col = COL_GOLD if self.score_pop > 0 else COL_WHITE
-        draw_text_outlined(surface, f"PONTOS: {self.score}", score_font, score_col, (self.WIDTH - 285, 8), offset=1)
-        draw_text_outlined(surface, f"RECORDE: {self.best_score}", self.font_small, COL_MUTED, (self.WIDTH - 285, 32), offset=1)
+        draw_text_outlined(surface, f"{self.score:,}".replace(",", "."), score_font, score_col, (score_pill.centerx, score_pill.top + 13), center=True, offset=1)
+        draw_text_outlined(surface, f"REC {self.best_score:,}".replace(",", "."), self.font_small, COL_MUTED, (score_pill.centerx, score_pill.top + 31), center=True, offset=1)
 
+        util_x = self.WIDTH - 138
         audio_lbl = "[M] SOM" if self.audio_enabled else "[M] MUDO"
         audio_col = COL_GREEN_LIGHT if self.audio_enabled else COL_RED_LIGHT
-        draw_text_outlined(surface, audio_lbl, self.font_small, audio_col, (self.WIDTH - 108, 8), offset=1)
-        draw_text_outlined(surface, "[P/ESC] PAUSA", self.font_small, COL_MUTED, (self.WIDTH - 108, 30), offset=1)
+        draw_text_outlined(surface, audio_lbl, self.font_small, audio_col, (util_x, 8), offset=1)
+        draw_text_outlined(surface, "[ESC] PAUSA", self.font_small, COL_CREAM, (util_x, 28), offset=1)
 
-        # Barra de XP fina logo abaixo da barra superior (nos modos Roguelike!)
+        # Barra de XP fina e brilhante logo abaixo da barra superior
         top_offset = bar_h + 8
         if self.is_roguelike_mode():
-            xp_h = 8
-            pygame.draw.rect(surface, (16, 20, 24), (0, bar_h, self.WIDTH, xp_h))
+            xp_h = 6
+            pygame.draw.rect(surface, (14, 18, 22), (0, bar_h, self.WIDTH, xp_h))
             xp_ratio = min(1.0, self.xp / max(1, self.xp_to_next))
-            pygame.draw.rect(surface, (62, 226, 186), (0, bar_h, int(self.WIDTH * xp_ratio), xp_h - 1))
+            xp_w = int(self.WIDTH * xp_ratio)
+            if xp_w > 0:
+                pygame.draw.rect(surface, (46, 196, 162), (0, bar_h, xp_w, xp_h))
+                pygame.draw.rect(surface, (132, 250, 220), (0, bar_h, xp_w, 2))
             top_offset = bar_h + xp_h + 6
 
-        # Barra de Vida do Boss ou Progresso da Onda
+        # Barra de Vida do Boss (apenas durante batalhas de Chefe!)
         if self.boss_alive:
             cfg = self.current_boss()
             hp_box = pygame.Rect(self.WIDTH // 2 - 225, top_offset, 450, 26)
-            pygame.draw.rect(surface, (24, 16, 14), hp_box)
+            pygame.draw.rect(surface, (20, 14, 18), hp_box, border_radius=6)
             ratio = max(0.0, self.boss_hp / max(1, self.boss_max_hp))
-            rage = ratio <= 0.5
+            rage = self._is_boss_enraged()
             fill_col = COL_RED if rage else cfg["accent"]
-            pygame.draw.rect(surface, fill_col, (hp_box.left + 3, hp_box.top + 3, int((hp_box.width - 6) * ratio), hp_box.height - 6))
-            pygame.draw.rect(surface, COL_GOLD if rage else COL_WOOD_LIGHT, hp_box, 2)
+            fw = int((hp_box.width - 6) * ratio)
+            if fw > 0:
+                pygame.draw.rect(surface, fill_col, (hp_box.left + 3, hp_box.top + 3, fw, hp_box.height - 6), border_radius=4)
+                pygame.draw.rect(surface, tuple(min(255, c + 45) for c in fill_col), (hp_box.left + 3, hp_box.top + 3, fw, 5), border_radius=3)
+            pygame.draw.rect(surface, COL_GOLD if rage else COL_WOOD_LIGHT, hp_box, 2, border_radius=6)
             rage_txt = " [FÚRIA!]" if rage else ""
             draw_text_outlined(
                 surface, f"{cfg['name']}{rage_txt}   {self.boss_hp}/{self.boss_max_hp}", self.font_small, COL_WHITE, hp_box.center, center=True, offset=1
             )
-        elif self.selected_mode == "INFINITE" or (self.selected_mode == "CAMPAIGN" and self.campaign_phase == "WAVES"):
-            rem = self.wave_pending_spawns + len(self.minions)
-            total_w = max(1, self.wave_total_spawns, rem)
-            prog = max(0.0, min(1.0, (total_w - rem) / float(total_w)))
-            wave_box = pygame.Rect(self.WIDTH // 2 - 190, top_offset, 380, 24)
-            pygame.draw.rect(surface, (22, 16, 12), wave_box)
-            fill_w = int((wave_box.width - 4) * prog)
-            if fill_w > 0:
-                pygame.draw.rect(surface, (46, 148, 58), (wave_box.left + 2, wave_box.top + 2, fill_w, wave_box.height - 4))
-                pygame.draw.rect(surface, (92, 206, 98), (wave_box.left + 2, wave_box.top + 2, fill_w, 3))
-            pygame.draw.rect(surface, COL_GREEN_LIGHT, wave_box, 2)
-            tag_w = f"ONDA {self.campaign_wave}/{self.CAMPAIGN_WAVES_PER_STAGE}" if self.selected_mode == "CAMPAIGN" else f"ONDA {self.infinite_wave}"
-            draw_text_outlined(
-                surface, f"{tag_w}  •  RESTAM {rem} INIMIGOS", self.font_small, COL_CREAM, wave_box.center, center=True, offset=1
-            )
+
+        if self.event_mgr.is_active():
+            self.event_mgr.draw_hud_banner(surface, self.WIDTH, top_offset + (32 if self.boss_alive else 4), self.font_small, pygame.time.get_ticks() / 1000.0)
 
         # Indicadores de power-ups ativos (esquerda)
         py_pill = top_offset + 2
         if self.is_roguelike_mode() and self.build.total_upgrades() > 0:
-            up_pill = pygame.Rect(14, py_pill, 166, 26)
+            up_pill = pygame.Rect(14, py_pill, 224, 26)
             pygame.draw.rect(surface, (34, 24, 44), up_pill)
             pygame.draw.rect(surface, COL_GOLD, up_pill, 2)
             draw_text_outlined(
-                surface, f"NV.{self.xp_level} • {self.build.total_upgrades()} EVOLUÇÕES", self.font_small, COL_GOLD, up_pill.center, center=True, offset=1
+                surface,
+                f"NV.{self.xp_level} • ATQ {self.build.used_attack_slots()}/5 • PAS {self.build.used_passive_slots()}/5",
+                self.font_small,
+                COL_GOLD,
+                up_pill.center,
+                center=True,
+                offset=1,
             )
+            py_pill += 32
+
+            if self.build.available_evolutions():
+                pulse_on = int(pygame.time.get_ticks() / 280) % 2 == 0
+                evo_pill = pygame.Rect(14, py_pill, 224, 26)
+                pygame.draw.rect(surface, (58, 28, 14) if pulse_on else (38, 18, 12), evo_pill)
+                pygame.draw.rect(surface, COL_GOLD if pulse_on else (255, 138, 66), evo_pill, 2)
+                draw_text_outlined(
+                    surface,
+                    "FUSÃO PRONTA! (BAÚ)",
+                    self.font_small,
+                    COL_GOLD,
+                    evo_pill.center,
+                    center=True,
+                    offset=1,
+                )
+                py_pill += 32
+
+        heat_now = int(self.plague_summary.get("heat_level", 0))
+        if self.is_roguelike_mode() and (self.active_relic_id != "none" or heat_now > 0):
+            rel_name = RELIC_BY_ID.get(self.active_relic_id, {}).get("name", "")
+            parts = []
+            if self.active_relic_id != "none":
+                parts.append(rel_name)
+            if heat_now > 0:
+                parts.append(f"PRAGA {heat_now}")
+            rp_txt = "  •  ".join(parts)
+            rp_w = max(168, self.font_small.size(rp_txt)[0] + 22)
+            rp_pill = pygame.Rect(14, py_pill, rp_w, 26)
+            pygame.draw.rect(surface, (42, 20, 26) if heat_now > 0 else (30, 26, 46), rp_pill)
+            pygame.draw.rect(surface, COL_RED_LIGHT if heat_now > 0 else COL_PURPLE, rp_pill, 2)
+            draw_text_outlined(surface, rp_txt, self.font_small, COL_CREAM, rp_pill.center, center=True, offset=1)
             py_pill += 32
 
         if self.has_shield:
@@ -3406,57 +6426,116 @@ class AtaqueAHortaGame:
             surface.blit(self.hud_clock_icon, (pill.left + 6, pill.top + 3))
             draw_text_outlined(surface, f"LENTO {self.slow_timer:.1f}s", self.font_small, COL_WHITE, (pill.left + 36, pill.top + 4), offset=1)
 
-        # Rodapé escuro semitransparente ancorando barras e teclas
-        foot = pygame.Surface((self.WIDTH, 38), pygame.SRCALPHA)
-        foot.fill((20, 14, 10, 178))
-        surface.blit(foot, (0, self.HEIGHT - 38))
-        pygame.draw.line(surface, COL_WOOD_MID, (0, self.HEIGHT - 38), (self.WIDTH, self.HEIGHT - 38), 2)
+        # Botão clicável [L] LINHA DE MIRA (design polido em pílula arredondada)
+        aim_on = self.settings.get("show_aim_line", True)
+        ab = self.aim_line_btn_rect
+        ab_bg = pygame.Surface((ab.width, ab.height), pygame.SRCALPHA)
+        pygame.draw.rect(ab_bg, (32, 18, 38, 215) if aim_on else (20, 18, 22, 195), (0, 0, ab.width, ab.height), border_radius=6)
+        surface.blit(ab_bg, ab.topleft)
+        pygame.draw.rect(surface, (255, 96, 178) if aim_on else (96, 86, 102), ab, 2, border_radius=6)
+        draw_text_outlined(
+            surface,
+            "[L] MIRA ON" if aim_on else "[L] MIRA OFF",
+            self.font_small,
+            (255, 204, 232) if aim_on else COL_MUTED,
+            ab.center,
+            center=True,
+            offset=1,
+        )
 
-        # Barra de Dash (inferior esquerda)
-        dash_box = pygame.Rect(16, self.HEIGHT - 30, 198, 22)
-        pygame.draw.rect(surface, (26, 18, 14), dash_box)
+        # --- Bloco Inferior Esquerdo Flutuante (Planta Selecionada + Barra de Dash polida) ---
+        if self.is_roguelike_mode():
+            sel_pid = PLANT_ORDER[self.selected_plant_idx % len(PLANT_ORDER)]
+            sel_def = PLANT_DEFS[sel_pid]
+            g_pill = pygame.Rect(16, self.HEIGHT - 86, 232, 42)
+            gp_bg = pygame.Surface((g_pill.width, g_pill.height), pygame.SRCALPHA)
+            pygame.draw.rect(gp_bg, (20, 16, 22, 228), (0, 0, g_pill.width, g_pill.height), border_radius=8)
+            surface.blit(gp_bg, g_pill.topleft)
+            pygame.draw.rect(surface, sel_def["accent"], g_pill, 2, border_radius=8)
+            ic_slot = pygame.Rect(g_pill.left + 5, g_pill.top + 5, 32, 32)
+            pygame.draw.rect(surface, (34, 26, 32), ic_slot, border_radius=6)
+            pygame.draw.rect(surface, (78, 62, 54), ic_slot, 1, border_radius=6)
+            surface.blit(self.garden_sprites["hud_icons"][sel_pid], self.garden_sprites["hud_icons"][sel_pid].get_rect(center=ic_slot.center))
+            draw_text_outlined(surface, sel_def["short"].upper(), self.font_small, sel_def["accent"], (ic_slot.right + 10, g_pill.top + 5), offset=1)
+            draw_text_outlined(surface, f"SEM {self.garden_seeds}  •  ÁGUA {self.garden_water}", self.font_small, COL_CREAM, (ic_slot.right + 10, g_pill.top + 22), offset=1)
+
+        dash_box = pygame.Rect(16, self.HEIGHT - 38, 232, 24)
+        db_bg = pygame.Surface((dash_box.width, dash_box.height), pygame.SRCALPHA)
+        pygame.draw.rect(db_bg, (18, 16, 22, 225), (0, 0, dash_box.width, dash_box.height), border_radius=7)
+        surface.blit(db_bg, dash_box.topleft)
         ready_ratio = 1.0 if self.dash_cooldown <= 0 else max(0.0, 1.0 - self.dash_cooldown / max(0.1, self.dash_max_cooldown))
         if self.dash_timer > 0:
             fill_col, dash_txt = COL_CYAN, "ESQUIVANDO!"
         elif ready_ratio >= 1.0:
-            fill_col, dash_txt = COL_GREEN_LIGHT, "DASH PRONTO [SHIFT]"
+            fill_col, dash_txt = (74, 206, 98), "DASH PRONTO [SHIFT]"
         else:
-            fill_col = COL_GOLD if self.speed_timer > 0 else COL_WOOD_LIGHT
+            fill_col = COL_GOLD if self.speed_timer > 0 else (112, 86, 62)
             dash_txt = f"DASH {self.dash_cooldown:.1f}s"
-        fill_dw = int((dash_box.width - 4) * ready_ratio)
-        if fill_dw > 0:
-            pygame.draw.rect(surface, fill_col, (dash_box.left + 2, dash_box.top + 2, fill_dw, dash_box.height - 4))
-            hi = tuple(min(255, c + 38) for c in fill_col)
-            pygame.draw.rect(surface, hi, (dash_box.left + 2, dash_box.top + 2, fill_dw, 4))
-        pygame.draw.rect(surface, COL_OUTLINE, dash_box, 2)
+        fill_dw = int((dash_box.width - 6) * ready_ratio)
+        if fill_dw > 2:
+            pygame.draw.rect(surface, fill_col, (dash_box.left + 3, dash_box.top + 3, fill_dw, dash_box.height - 6), border_radius=5)
+            hi = tuple(min(255, c + 48) for c in fill_col)
+            pygame.draw.rect(surface, hi, (dash_box.left + 3, dash_box.top + 3, fill_dw, 5), border_radius=3)
+        pygame.draw.rect(surface, COL_GREEN_LIGHT if ready_ratio >= 1.0 else (98, 84, 92), dash_box, 2, border_radius=7)
         draw_text_outlined(surface, dash_txt, self.font_small, COL_WHITE, dash_box.center, center=True, offset=1)
 
-        # Barra de Super Ataque (inferior direita)
-        sup_box = pygame.Rect(self.WIDTH - 226, self.HEIGHT - 30, 210, 22)
-        pygame.draw.rect(surface, (26, 18, 14), sup_box)
+        # --- Bloco Inferior Direito Flutuante (DPS opcional + Barra de Ultimate polida) ---
+        if self.settings.get("show_dps", False):
+            dps_box = pygame.Rect(self.WIDTH - 248, self.HEIGHT - 74, 232, 28)
+            dps_bg = pygame.Surface((dps_box.width, dps_box.height), pygame.SRCALPHA)
+            pygame.draw.rect(dps_bg, (20, 16, 28, 225), (0, 0, dps_box.width, dps_box.height), border_radius=7)
+            surface.blit(dps_bg, dps_box.topleft)
+            peak_ref = max(10.0, self.peak_dps)
+            dps_ratio = min(1.0, self.current_dps / peak_ref)
+            dw_f = int((dps_box.width - 6) * dps_ratio)
+            if dw_f > 2:
+                pygame.draw.rect(surface, (52, 152, 214), (dps_box.left + 3, dps_box.top + 3, dw_f, dps_box.height - 6), border_radius=5)
+            pygame.draw.rect(surface, COL_CYAN, dps_box, 2, border_radius=7)
+            draw_text_outlined(
+                surface,
+                f"DPS {int(round(self.current_dps))}  •  PICO {int(round(self.peak_dps))}",
+                self.font_small,
+                COL_WHITE,
+                dps_box.center,
+                center=True,
+                offset=1,
+            )
+
+        sup_box = pygame.Rect(self.WIDTH - 248, self.HEIGHT - 38, 232, 24)
+        sb_bg = pygame.Surface((sup_box.width, sup_box.height), pygame.SRCALPHA)
+        pygame.draw.rect(sb_bg, (18, 16, 22, 225), (0, 0, sup_box.width, sup_box.height), border_radius=7)
+        surface.blit(sb_bg, sup_box.topleft)
         sup_ratio = min(1.0, self.super_charge / self.super_max)
         sup_ready = sup_ratio >= 1.0
-        pulse_col = (255, 232, 92) if (sup_ready and (pygame.time.get_ticks() // 220) % 2 == 0) else COL_GOLD
-        sup_fill = pulse_col if sup_ready else (196, 128, 24)
-        fill_sw = int((sup_box.width - 4) * sup_ratio)
-        if fill_sw > 0:
-            pygame.draw.rect(surface, sup_fill, (sup_box.left + 2, sup_box.top + 2, fill_sw, sup_box.height - 4))
-            hi_s = tuple(min(255, c + 36) for c in sup_fill)
-            pygame.draw.rect(surface, hi_s, (sup_box.left + 2, sup_box.top + 2, fill_sw, 4))
-        pygame.draw.rect(surface, COL_GOLD if sup_ready else COL_OUTLINE, sup_box, 2)
-        sup_txt = "SUPER PRONTO [E]!" if sup_ready else f"SUPER {int(sup_ratio * 100)}%"
+        ult_col = get_skin_info(self.player_skin_id).get("ultimate", {}).get("color", COL_GOLD)
+        pulse_col = tuple(min(255, c + 35) for c in ult_col) if (sup_ready and (pygame.time.get_ticks() // 220) % 2 == 0) else ult_col
+        sup_fill = pulse_col if sup_ready else (186, 122, 32)
+        fill_sw = int((sup_box.width - 6) * sup_ratio)
+        if fill_sw > 2:
+            pygame.draw.rect(surface, sup_fill, (sup_box.left + 3, sup_box.top + 3, fill_sw, sup_box.height - 6), border_radius=5)
+            hi_s = tuple(min(255, c + 44) for c in sup_fill)
+            pygame.draw.rect(surface, hi_s, (sup_box.left + 3, sup_box.top + 3, fill_sw, 5), border_radius=3)
+        pygame.draw.rect(surface, ult_col if sup_ready else (112, 86, 56), sup_box, 2, border_radius=7)
+        sup_txt = "ULTIMATE PRONTO [E]!" if sup_ready else f"ULTIMATE {int(sup_ratio * 100)}%"
         draw_text_outlined(surface, sup_txt, self.font_small, COL_WHITE, sup_box.center, center=True, offset=1)
 
-        self._draw_keycap_hints(surface, self.WIDTH // 2, self.HEIGHT - 19)
+        if self.gamepad.is_connected():
+            gp_box = pygame.Rect(self.WIDTH - 128, self.HEIGHT - (104 if self.settings.get("show_dps", False) else 70), 112, 22)
+            pygame.draw.rect(surface, (20, 32, 24), gp_box, border_radius=5)
+            pygame.draw.rect(surface, COL_GREEN_LIGHT, gp_box, 1, border_radius=5)
+            draw_text_outlined(surface, "CONTROLE OK", self.font_small, COL_GREEN_LIGHT, gp_box.center, center=True, offset=1)
 
     def _draw_keycap_hints(self, surface, center_x, cy):
         hints = [
-            ("ESPAÇO", "Pular (x2)", False),
-            ("S/↓", "Descer", False),
+            ("ESPAÇO", "Pular" if self._max_jumps() <= 1 else f"Pular (+{self._max_jumps() - 1} ar)", False),
+            ("S/↓", "Queda Rápida", False),
             ("Z / CLIQUE", "Atirar", False),
             ("T", "Auto ON" if self.auto_fire else "Auto", self.auto_fire),
-            ("F11", "Tela Cheia", False),
         ]
+        if self.is_roguelike_mode():
+            hints.append(("DIR/AUTO", "Horta", False))
+            hints.append(("SCROLL/Q", "Planta", False))
+        hints.append(("F11", "Tela Cheia", False))
         items = []
         total_w = 0
         gap = 16
@@ -3489,7 +6568,44 @@ class AtaqueAHortaGame:
     def _menu_rects(self):
         return self.menu_scene.get_rects(has_save=self.save_summary is not None)
 
+    def _draw_ach_toasts(self, surface):
+        if not self.ach_toasts:
+            return
+        for idx, entry in enumerate(self.ach_toasts[:3]):
+            ach = entry["ach"]
+            box = pygame.Rect(self.WIDTH - 344, 68 + idx * 66, 330, 58)
+            pygame.draw.rect(surface, (36, 26, 16), box)
+            pygame.draw.rect(surface, COL_OUTLINE, box, 3)
+            pygame.draw.rect(surface, COL_GOLD, box.inflate(-4, -4), 2)
+            draw_text_outlined(surface, "TROFÉU DESBLOQUEADO!", self.font_small, COL_GOLD, (box.left + 12, box.top + 6), offset=1)
+            rew = f"+{ach['reward_spoils']} ESP." + (" +SKIN!" if ach.get("reward_skin") else "")
+            draw_text_outlined(surface, f"{ach['name'][:22]} ({rew})", self.font_small, COL_CREAM, (box.left + 12, box.top + 28), offset=1)
+
     def draw_menu(self):
+        eq_relic = self.meta.get("equipped_relic", "none")
+        rel_cfg = RELIC_BY_ID.get(eq_relic, RELIC_BY_ID["none"])
+        ps = compute_plague_summary(self.meta.get("plague_levels", {}))
+        heat = ps["heat_level"]
+        if eq_relic != "none" and heat > 0:
+            prep_summary = f"{rel_cfg['name'][:18]} • PRAGA {heat}"
+        elif eq_relic != "none":
+            prep_summary = f"RELÍQUIA: {rel_cfg['name'][:24]}"
+        elif heat > 0:
+            prep_summary = f"RELÍQUIA & PRAGA (NV.{heat})"
+        else:
+            prep_summary = "RELÍQUIA & PRAGA"
+
+        ach_done = len(self.meta.get("achievements", []))
+        ach_tot = len(ACHIEVEMENT_DEFS)
+
+        dc = get_daily_challenge()
+        d_skin = get_skin_info(dc["skin_id"])["name"]
+        d_rel = RELIC_BY_ID.get(dc["relic_id"], {}).get("name", "Relíquia")
+        d_heat = dc["plague_summary"]["heat_level"]
+        d_rec = self.meta.get("daily_records", {}).get(dc["date_str"], {})
+        d_best = f" • Melhor: {d_rec.get('best_score', 0)}" if d_rec.get("attempts", 0) > 0 else " • +100 Esp."
+        daily_summary = f"Hoje: {d_skin} + {d_rel} + Praga {d_heat}{d_best}"
+
         self.menu_scene.draw(
             self.screen,
             self.player_name,
@@ -3506,18 +6622,24 @@ class AtaqueAHortaGame:
             particles_enabled=self.settings.get("particles_enabled", True),
             save_info=self.save_summary,
             spoils_balance=self.meta.get("spoils", 0),
+            prep_summary=prep_summary,
+            trophy_count=(ach_done, ach_tot),
+            daily_summary=daily_summary,
         )
+        self._draw_ach_toasts(self.screen)
 
     def _story_btn_rect(self):
         panel = pygame.Rect(self.WIDTH // 2 - 390, self.HEIGHT // 2 - 180, 780, 360)
         return panel, pygame.Rect(panel.centerx - 155, panel.bottom - 62, 310, 44)
 
     def draw_story_cutscene(self):
-        self.screen.blit(self.stage_maps[self.stage_index], (0, 0))
-        self.draw_stage_ambient(self.screen)
-        draw_arena_platforms(self.screen, self.platforms, self.stage_index, self.GROUND_Y)
-        hero_r = self.player_img_right.get_rect(midbottom=(150, self.GROUND_Y))
-        self.screen.blit(self.player_img_right, hero_r)
+        world = self.world_surface
+        world.blit(self.stage_maps[self.stage_index], (0, 0))
+        self.draw_stage_ambient(world)
+        draw_arena_platforms(world, self.platforms, self.stage_index, self.GROUND_Y)
+        hero_r = self.player_img_right.get_rect(midbottom=(150, int(self._find_safe_floor_y(150))))
+        world.blit(self.player_img_right, hero_r)
+        self.screen.blit(pygame.transform.scale(world, (self.WIDTH, self.HEIGHT)), (0, 0))
 
         dim = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
         dim.fill((10, 8, 14, 178))
@@ -3585,16 +6707,17 @@ class AtaqueAHortaGame:
         draw_text_outlined(self.screen, "CONTROLES & MODOS", self.font_h2, COL_GREEN_LIGHT, (lx, panel.top + 76))
         controles = [
             "A / D ou Setas       -> Mover personagem",
-            "ESPAÇO / W / ↑       -> Pulo e Pulo Duplo!",
-            "S ou Seta Baixo (↓)  -> Descer de plataforma",
-            "Clique Esq / Z / J   -> Atirar (T: Auto-Tiro)",
-            "E / C / Clique Dir   -> Super Chuva de Sementes!",
-            "SHIFT ou X           -> Dash (chão e no ar!)",
-            "1 / 2 / 3            -> Escolher carta Roguelike",
-            "F11: Tela Cheia | ESC/P: Pausa | M: Som | F3: Hitbox",
+            "ESPAÇO / W / ↑       -> Pular (+3 no ar c/ Botas Aladas!)",
+            "S / ↓                -> Queda rápida no ar",
+            "Mouse + Clique Esq   -> Mira Livre 360° e Atirar (T: Auto)",
+            "L (ou botão HUD)     -> Ligar/Desligar Linha de Mira",
+            "Passar / Dir / F     -> Auto-plantar, regar e colher!",
+            "Scroll / Q           -> Trocar planta (Girassol/Cacto...)",
+            "E / C                -> Ultimate exclusivo do personagem!",
+            "SHIFT ou X           -> Dash (chão e ar) | F11: Tela Cheia",
         ]
         for i, line in enumerate(controles):
-            draw_text_outlined(self.screen, line, self.font_small, COL_CREAM, (lx, panel.top + 108 + i * 23), offset=1)
+            draw_text_outlined(self.screen, line, self.font_small, COL_CREAM, (lx, panel.top + 106 + i * 21), offset=1)
 
         draw_text_outlined(self.screen, "OS 6 CHEFÕES (EM ORDEM):", self.font_hud, COL_GOLD, (lx, panel.top + 302), offset=1)
         for idx, cfg in enumerate(self.boss_configs):
@@ -3671,17 +6794,18 @@ class AtaqueAHortaGame:
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if back_btn.collidepoint(mouse) else pygame.SYSTEM_CURSOR_ARROW)
         return back_btn
 
-    # --- Overlay de Pausa (mostra seu Build Roguelike ativo + Salvar!) ---
+    # --- Overlay de Pausa (sem troca de personagem durante a partida!) ---
     def _pause_rects(self):
         panel = pygame.Rect(self.WIDTH // 2 - 230, self.HEIGHT // 2 - 252, 460, 504)
         return {
             "panel": panel,
             "resume": pygame.Rect(panel.centerx - 160, panel.top + 82, 320, 40),
             "save": pygame.Rect(panel.centerx - 160, panel.top + 130, 320, 40),
-            "skins": pygame.Rect(panel.centerx - 160, panel.top + 178, 154, 40),
-            "settings": pygame.Rect(panel.centerx + 6, panel.top + 178, 154, 40),
+            "encyclopedia": pygame.Rect(panel.centerx - 160, panel.top + 178, 156, 40),
+            "settings": pygame.Rect(panel.centerx + 4, panel.top + 178, 156, 40),
             "fullscreen": pygame.Rect(panel.centerx - 160, panel.top + 226, 320, 40),
-            "restart": pygame.Rect(panel.centerx - 160, panel.top + 274, 320, 40),
+            "restart": pygame.Rect(panel.centerx - 160, panel.top + 274, 156, 40),
+            "give_up": pygame.Rect(panel.centerx + 4, panel.top + 274, 156, 40),
             "menu": pygame.Rect(panel.centerx - 160, panel.top + 322, 320, 40),
         }
 
@@ -3696,25 +6820,29 @@ class AtaqueAHortaGame:
         draw_wooden_panel(self.screen, r["panel"], bg_alpha=244)
         draw_text_outlined(self.screen, "JOGO PAUSADO", self.font_title, COL_GOLD, (r["panel"].centerx, r["panel"].top + 34), center=True)
         if self.pause_feedback_timer > 0 and self.pause_feedback:
-            draw_text_outlined(self.screen, self.pause_feedback, self.font_small, COL_GREEN_LIGHT, (r["panel"].centerx, r["panel"].top + 62), center=True, offset=1)
+            fb_col = COL_GOLD if self.pause_confirm_give_up else COL_GREEN_LIGHT
+            draw_text_outlined(self.screen, self.pause_feedback, self.font_small, fb_col, (r["panel"].centerx, r["panel"].top + 62), center=True, offset=1)
 
         draw_pixel_button(self.screen, r["resume"], "CONTINUAR", self.font_btn, hovered=r["resume"].collidepoint(mouse), style="green")
         draw_pixel_button(self.screen, r["save"], "SALVAR JOGO", self.font_btn, hovered=r["save"].collidepoint(mouse), style="gold")
-        draw_pixel_button(self.screen, r["skins"], "SKINS", self.font_btn, hovered=r["skins"].collidepoint(mouse), style="gold")
+        draw_pixel_button(self.screen, r["encyclopedia"], "FUSÕES", self.font_btn, hovered=r["encyclopedia"].collidepoint(mouse), style="cyan")
         draw_pixel_button(self.screen, r["settings"], "CONFIG", self.font_btn, hovered=r["settings"].collidepoint(mouse), style="wood")
         fs_txt = "MODO JANELA (F11)" if self.is_fullscreen else "TELA CHEIA (F11)"
         draw_pixel_button(self.screen, r["fullscreen"], fs_txt, self.font_btn, hovered=r["fullscreen"].collidepoint(mouse), style="cyan")
         draw_pixel_button(self.screen, r["restart"], "REINICIAR", self.font_btn, hovered=r["restart"].collidepoint(mouse), style="wood")
-        draw_pixel_button(self.screen, r["menu"], "VOLTAR AO MENU", self.font_btn, hovered=r["menu"].collidepoint(mouse), style="red")
+        gu_txt = "CONFIRMAR?" if self.pause_confirm_give_up else "DESISTIR"
+        draw_pixel_button(self.screen, r["give_up"], gu_txt, self.font_btn, hovered=(not self.pause_confirm_menu and r["give_up"].collidepoint(mouse)), style="red")
+        draw_pixel_button(self.screen, r["menu"], "VOLTAR AO MENU", self.font_btn, hovered=(not self.pause_confirm_menu and r["menu"].collidepoint(mouse)), style="wood")
 
-        # Exibe resumo do build + Fusões ativas + dica de próxima receita!
+        # Exibe resumo do build + Espaços + Fusões ativas + dica de próxima receita!
         if self.build.levels or self.build.evolutions:
+            slot_hdr = f"ATQ: {self.build.used_attack_slots()}/5 • PAS: {self.build.used_passive_slots()}/5"
             if self.build.evolutions:
                 evo_names = "  •  ".join(EVOLUTION_BY_ID[e]["name"].upper() for e in sorted(self.build.evolutions)[:2])
-                draw_text_outlined(self.screen, f"FUSÕES: {evo_names}", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
+                draw_text_outlined(self.screen, f"{slot_hdr}  •  UNIÕES: {evo_names}", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
                 base_y = r["panel"].top + 402
             else:
-                draw_text_outlined(self.screen, "SEU BUILD ATIVO:", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
+                draw_text_outlined(self.screen, f"SEU BUILD ({slot_hdr}):", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
                 base_y = r["panel"].top + 402
             tags = [
                 f"{UPGRADE_BY_ID[u]['name']} {lv}/{UPGRADE_BY_ID[u]['max_level']}"
@@ -3730,9 +6858,9 @@ class AtaqueAHortaGame:
             if hints:
                 top_h = hints[0]
                 h_txt = (
-                    f"FUSÃO PRONTA: {top_h['evo']['name'].upper()}!"
+                    f"FUSÃO PRONTA (BAÚ): {top_h['evo']['name'].upper()}!"
                     if top_h["ready"]
-                    else f"PRÓX. FUSÃO: {top_h['primary_txt']} + {top_h['partner_txt']}"
+                    else f"PRÓX.: {top_h['primary_txt']} + {top_h['partner_txt']}{top_h.get('cat_txt', '')}"
                 )
                 draw_text_outlined(
                     self.screen,
@@ -3754,10 +6882,29 @@ class AtaqueAHortaGame:
                 offset=1,
             )
 
-        hover_any = any(r[k].collidepoint(mouse) for k in ("resume", "save", "skins", "settings", "fullscreen", "restart", "menu"))
+        hover_any = any(r[k].collidepoint(mouse) for k in ("resume", "save", "encyclopedia", "settings", "fullscreen", "restart", "give_up", "menu"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
 
     # --- Tela de Game Over ---
+        if self.pause_confirm_menu:
+            ov = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+            ov.fill((8, 6, 12, 185))
+            self.screen.blit(ov, (0, 0))
+            cr = self._pause_confirm_menu_rects()
+            draw_wooden_panel(self.screen, cr["box"], bg_alpha=250)
+            draw_text_outlined(self.screen, "VOLTAR AO MENU?", self.font_h2, COL_GOLD, (cr["box"].centerx, cr["box"].top + 36), center=True)
+            draw_text_outlined(self.screen, "Tem certeza que deseja sair desta partida?", self.font_hud, COL_WHITE, (cr["box"].centerx, cr["box"].top + 78), center=True, offset=1)
+            draw_text_outlined(self.screen, "Progresso não salvo será perdido.", self.font_small, COL_MUTED, (cr["box"].centerx, cr["box"].top + 104), center=True, offset=1)
+            draw_pixel_button(self.screen, cr["yes"], "SIM, VOLTAR", self.font_btn, hovered=cr["yes"].collidepoint(mouse), style="red")
+            draw_pixel_button(self.screen, cr["no"], "CANCELAR", self.font_btn, hovered=cr["no"].collidepoint(mouse), style="green")
+
+    def _pause_confirm_menu_rects(self):
+        bw, bh = 470, 198
+        box = pygame.Rect((self.WIDTH - bw) // 2, (self.HEIGHT - bh) // 2, bw, bh)
+        yes_btn = pygame.Rect(box.left + 32, box.bottom - 62, 192, 42)
+        no_btn = pygame.Rect(box.right - 224, box.bottom - 62, 192, 42)
+        return {"box": box, "yes": yes_btn, "no": no_btn}
+
     def _gameover_rects(self):
         panel = pygame.Rect(self.WIDTH // 2 - 350, 194, 700, 386)
         y_btn = 594
@@ -3779,9 +6926,11 @@ class AtaqueAHortaGame:
         draw_text_outlined(self.screen, f"PONTUAÇÃO FINAL: {self.score}", self.font_title, COL_GOLD, (r["panel"].centerx, score_y), center=True)
         if self.is_new_record:
             draw_text_outlined(self.screen, ">> NOVO RECORDE DA HORTA! <<", self.font_small, COL_GREEN_LIGHT, (r["panel"].centerx, score_y + 28), center=True, offset=1)
+        elif self.last_run_gave_up:
+            draw_text_outlined(self.screen, "RETIRADA TÁTICA — ESPÓLIOS GARANTIDOS!", self.font_small, COL_CYAN, (r["panel"].centerx, score_y + 28), center=True, offset=1)
 
         # Banner de Espólios ganhos na partida!
-        sp_gained = int(self.last_run_spoils.get("total", 0))
+        sp_gained = int(self.last_run_spoils.get("total", 0)) + int(self.run_bonus_spoils)
         sp_total = int(self.meta.get("spoils", 0))
         sp_bar = pygame.Rect(r["panel"].left + 28, r["panel"].top + 74, r["panel"].width - 56, 30)
         pygame.draw.rect(self.screen, (42, 30, 16), sp_bar)
@@ -3797,7 +6946,7 @@ class AtaqueAHortaGame:
         )
 
         stats_y = r["panel"].top + 114
-        progress_lbl = f"Onda: {self.infinite_wave}" if self.selected_mode == "INFINITE" else f"Fase: {self.stage_index + 1}/6"
+        progress_lbl = f"Onda: {self.infinite_wave}" if self.is_infinite_like() else f"Fase: {self.stage_index + 1}/6"
         stats = [
             f"Modo: {self.MODE_LABELS[self.selected_mode]}",
             progress_lbl,
@@ -3820,6 +6969,7 @@ class AtaqueAHortaGame:
 
         hover_any = any(r[k].collidepoint(mouse) for k in ("restart", "meta_shop", "menu", "quit"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+        self._draw_ach_toasts(self.screen)
 
     # --- Tela de Vitória (Campanha / Arcade) ---
     def _victory_rects(self):
@@ -3834,7 +6984,7 @@ class AtaqueAHortaGame:
         }
 
     def draw_victory(self):
-        self.screen.blit(self.stage_maps[5], (0, 0))
+        self.screen.blit(self.victory_bg, (0, 0))
         self.draw_stage_ambient(self.screen)
         dim = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
         dim.fill((12, 8, 22, 130))
@@ -3865,7 +7015,7 @@ class AtaqueAHortaGame:
         )
 
         # Banner de Espólios ganhos na vitória!
-        sp_gained = int(self.last_run_spoils.get("total", 0))
+        sp_gained = int(self.last_run_spoils.get("total", 0)) + int(self.run_bonus_spoils)
         sp_total = int(self.meta.get("spoils", 0))
         sp_bar = pygame.Rect(r["panel"].left + 28, r["panel"].top + 92, r["panel"].width - 56, 30)
         pygame.draw.rect(self.screen, (42, 30, 16), sp_bar)
@@ -3894,6 +7044,7 @@ class AtaqueAHortaGame:
 
         hover_any = any(r[k].collidepoint(mouse) for k in ("loop", "meta_shop", "restart", "menu"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+        self._draw_ach_toasts(self.screen)
 
     def _draw_top5_table(self, panel, title_y):
         draw_text_outlined(self.screen, "TOP 5 RECORDES", self.font_hud, COL_GOLD, (panel.centerx, title_y), center=True, offset=1)
@@ -3919,6 +7070,10 @@ class AtaqueAHortaGame:
                 self.menu_feedback_timer = max(0.0, self.menu_feedback_timer - dt)
             if self.pause_feedback_timer > 0:
                 self.pause_feedback_timer = max(0.0, self.pause_feedback_timer - dt)
+            for t_item in self.ach_toasts[:]:
+                t_item["timer"] -= dt
+                if t_item["timer"] <= 0:
+                    self.ach_toasts.remove(t_item)
 
             for evento in pygame.event.get():
                 if evento.type == pygame.QUIT:
@@ -3930,6 +7085,53 @@ class AtaqueAHortaGame:
                         self.display = pygame.display.set_mode(self.windowed_size, pygame.RESIZABLE)
                         self._update_viewport()
                     continue
+                elif evento.type in (pygame.JOYDEVICEADDED, pygame.JOYDEVICEREMOVED):
+                    gp_msg = self.gamepad.handle_device_event(evento)
+                    if gp_msg:
+                        self.menu_feedback = gp_msg
+                        self.menu_feedback_timer = 2.6
+                    continue
+                elif evento.type == pygame.JOYBUTTONDOWN:
+                    if self.state == "PLAYING":
+                        act = self.gamepad.map_combat_button(evento.button)
+                        if act == "JUMP":
+                            self._trigger_jump()
+                        elif act == "DASH":
+                            gp_now = self.gamepad.get_combat_state()
+                            self._trigger_dash(gp_now["move_dir"])
+                        elif act == "SUPER":
+                            self._fire_super_attack()
+                        elif act == "GARDEN_ACT":
+                            self._interact_garden_bed()
+                        elif act == "CYCLE_PLANT" and self.is_roguelike_mode():
+                            self.selected_plant_idx = (self.selected_plant_idx + 1) % len(PLANT_ORDER)
+                            self.sfx.play("click")
+                        elif act == "TOGGLE_AUTO":
+                            self.auto_fire = not self.auto_fire
+                            self.sfx.play("click")
+                        elif act == "PAUSE":
+                            self.pause_confirm_give_up = False
+                            self.state = "PAUSED"
+                            if self.music_loaded:
+                                pygame.mixer.music.pause()
+                            self.sfx.set_dynamic_layer(None)
+                            self.sfx.play("click")
+                        continue
+                    mapped = self.gamepad.map_ui_button(evento.button, self.state)
+                    if mapped == "CONFIRM_CLICK" and self.state == "MENU":
+                        self.sfx.play("click")
+                        self.start_new_game()
+                        continue
+                    if mapped in ("TAB_PREV", "TAB_NEXT"):
+                        if self.state == "MENU":
+                            modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
+                            mi = modes.index(self.selected_mode) if self.selected_mode in modes else 0
+                            self.selected_mode = modes[(mi + (1 if mapped == "TAB_NEXT" else -1)) % len(modes)]
+                            self.sfx.play("click")
+                            continue
+                        mapped = pygame.K_TAB
+                    if isinstance(mapped, int):
+                        evento = pygame.event.Event(pygame.KEYDOWN, {"key": mapped, "mod": 0, "unicode": ""})
                 elif evento.type == pygame.KEYDOWN:
                     if evento.key == pygame.K_F11 or (
                         evento.key == pygame.K_RETURN and (evento.mod & pygame.KMOD_ALT)
@@ -3937,7 +7139,9 @@ class AtaqueAHortaGame:
                         self.toggle_fullscreen()
                         continue
 
-                if self.state == "MENU":
+                if self.state == "NICK_SETUP":
+                    self._handle_nick_setup_event(evento)
+                elif self.state == "MENU":
                     self._handle_menu_event(evento)
                 elif self.state in ("HOW_TO_PLAY", "RANKING"):
                     self._handle_modal_event(evento)
@@ -3947,6 +7151,14 @@ class AtaqueAHortaGame:
                     self._handle_skins_event(evento)
                 elif self.state == "META_SHOP":
                     self._handle_meta_shop_event(evento)
+                elif self.state == "ENCYCLOPEDIA":
+                    self._handle_encyclopedia_event(evento)
+                elif self.state == "RUN_PREP":
+                    self._handle_run_prep_event(evento)
+                elif self.state == "CHEST_ROULETTE":
+                    self._handle_chest_event(evento)
+                elif self.state == "SHRINE_EVENT":
+                    self._handle_shrine_event(evento)
                 elif self.state == "STORY_CUTSCENE":
                     self._handle_story_event(evento)
                 elif self.state == "PLAYING":
@@ -3961,9 +7173,28 @@ class AtaqueAHortaGame:
                     self._handle_victory_event(evento)
 
             vmouse = self.get_virtual_mouse()
+            if self.state != "PLAYING" and self.gamepad.is_connected():
+                for nav_k in self.gamepad.poll_ui_navigation(dt):
+                    syn_ev = pygame.event.Event(pygame.KEYDOWN, {"key": nav_k, "mod": 0, "unicode": ""})
+                    if self.state == "UPGRADE_DRAFT":
+                        self._handle_draft_event(syn_ev)
+                    elif self.state == "SKINS":
+                        self._handle_skins_event(syn_ev)
+                    elif self.state == "ENCYCLOPEDIA":
+                        self._handle_encyclopedia_event(syn_ev)
+                    elif self.state == "RUN_PREP":
+                        self._handle_run_prep_event(syn_ev)
+                    elif self.state == "MENU" and nav_k in (pygame.K_LEFT, pygame.K_RIGHT):
+                        modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
+                        mi = modes.index(self.selected_mode) if self.selected_mode in modes else 0
+                        self.selected_mode = modes[(mi + (1 if nav_k == pygame.K_RIGHT else -1)) % len(modes)]
+                        self.sfx.play("click")
             anim_on = self.settings.get("animations_enabled", True)
             has_save = self.save_summary is not None
-            if self.state == "MENU":
+            if self.state == "NICK_SETUP":
+                self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
+                self.draw_nick_setup()
+            elif self.state == "MENU":
                 self.menu_scene.update(dt, vmouse, self.sfx, animations_enabled=anim_on, has_save=has_save)
                 self.draw_menu()
             elif self.state == "HOW_TO_PLAY":
@@ -3986,7 +7217,7 @@ class AtaqueAHortaGame:
                 elif self.skins_return_state == "GAME_OVER":
                     self.screen.blit(self.bg_die, (0, 0))
                 elif self.skins_return_state == "VICTORY":
-                    self.screen.blit(self.stage_maps[5], (0, 0))
+                    self.screen.blit(self.victory_bg, (0, 0))
                 else:
                     self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                     self._draw_menu_backdrop_dimmed()
@@ -4003,11 +7234,55 @@ class AtaqueAHortaGame:
                 if self.meta_shop_return_state == "GAME_OVER":
                     self.screen.blit(self.bg_die, (0, 0))
                 elif self.meta_shop_return_state == "VICTORY":
-                    self.screen.blit(self.stage_maps[5], (0, 0))
+                    self.screen.blit(self.victory_bg, (0, 0))
                 else:
                     self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                     self._draw_menu_backdrop_dimmed()
                 self.meta_shop_ui.draw(self.screen, self.menu_fonts, self.meta, mouse_pos=vmouse)
+            elif self.state == "ENCYCLOPEDIA":
+                if self.encyclopedia_return_state == "PAUSED":
+                    self.draw_gameplay(self.screen)
+                    dim = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
+                    dim.fill((10, 8, 6, 165))
+                    self.screen.blit(dim, (0, 0))
+                else:
+                    self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
+                    self._draw_menu_backdrop_dimmed()
+                run_info = None
+                if self.encyclopedia_return_state == "PAUSED":
+                    prog = (
+                        f"Onda {self.infinite_wave}"
+                        if self.is_infinite_like()
+                        else f"Fase {self.stage_index + 1}/6"
+                    )
+                    run_info = {
+                        "progress": prog,
+                        "best_combo": self.best_combo,
+                        "elites": self.run_elites_killed,
+                        "chests": self.run_chests_opened,
+                        "upgrades": self.build.total_upgrades(),
+                    }
+                self.encyclopedia_ui.draw(
+                    self.screen,
+                    self.menu_fonts,
+                    self.meta,
+                    build=self.build if self.encyclopedia_return_state == "PAUSED" else None,
+                    run_info=run_info,
+                    mouse_pos=vmouse,
+                )
+            elif self.state == "RUN_PREP":
+                self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
+                self._draw_menu_backdrop_dimmed()
+                self.run_prep_ui.draw(self.screen, self.menu_fonts, self.meta, mouse_pos=vmouse)
+            elif self.state == "CHEST_ROULETTE":
+                res = self.chest_ui.update(dt, sfx=self.sfx)
+                if res == "JUST_REVEALED":
+                    self._apply_chest_rewards()
+                self.draw_gameplay(self.screen)
+                self.chest_ui.draw(self.screen, self.menu_fonts, mouse_pos=vmouse, animations_enabled=anim_on)
+            elif self.state == "SHRINE_EVENT":
+                self.draw_gameplay(self.screen)
+                self.shrine_ui.draw(self.screen, self.menu_fonts, mouse_pos=vmouse)
             elif self.state == "STORY_CUTSCENE":
                 self.update_ambient(dt)
                 self.draw_story_cutscene()
@@ -4017,7 +7292,12 @@ class AtaqueAHortaGame:
                 if self.state == "PLAYING":
                     self.draw_gameplay(self.screen)
             elif self.state == "UPGRADE_DRAFT":
-                self.draft_ui.update(dt, self.draft_choices, vmouse)
+                eff_mouse = vmouse
+                if self.gamepad.using_gamepad and self.draft_choices:
+                    d_rects = self.draft_ui.get_card_rects(len(self.draft_choices))
+                    idx_f = max(0, min(len(d_rects) - 1, self.draft_focus_idx))
+                    eff_mouse = d_rects[idx_f].center
+                self.draft_ui.update(dt, self.draft_choices, eff_mouse)
                 self.draw_gameplay(self.screen)
                 self.draft_ui.draw(
                     self.screen,
@@ -4027,7 +7307,7 @@ class AtaqueAHortaGame:
                     self.draft_subtitle,
                     self.draft_rerolls,
                     self.menu_fonts,
-                    mouse_pos=vmouse,
+                    mouse_pos=eff_mouse,
                     animations_enabled=anim_on,
                 )
             elif self.state == "PAUSED":
@@ -4054,9 +7334,18 @@ class AtaqueAHortaGame:
             elif r["mode_infinite"].collidepoint(pos):
                 self.selected_mode = "INFINITE"
                 self.sfx.play("click")
+            elif r["mode_daily"].collidepoint(pos):
+                self.selected_mode = "DAILY"
+                self.sfx.play("click")
             elif r["mode_arcade"].collidepoint(pos):
                 self.selected_mode = "ARCADE"
                 self.sfx.play("click")
+            elif r["run_prep"].collidepoint(pos):
+                self.sfx.play("click")
+                self.open_run_prep("MENU")
+            elif r["trophies"].collidepoint(pos):
+                self.sfx.play("click")
+                self.open_encyclopedia("MENU", tab="TROPHIES")
             elif r["voice"].collidepoint(pos) and not self.voice_listening:
                 self.sfx.play("click")
                 self.start_voice_input()
@@ -4081,6 +7370,9 @@ class AtaqueAHortaGame:
             elif r["skins"].collidepoint(pos) or r["hero_skin"].collidepoint(pos):
                 self.sfx.play("click")
                 self.open_skins("MENU")
+            elif r["encyclopedia"].collidepoint(pos):
+                self.sfx.play("click")
+                self.open_encyclopedia("MENU")
             elif r["quit"].collidepoint(pos):
                 pygame.quit()
                 sys.exit()
@@ -4132,6 +7424,14 @@ class AtaqueAHortaGame:
                 self._select_upgrade(1)
             elif evento.key == pygame.K_3 and len(self.draft_choices) >= 3:
                 self._select_upgrade(2)
+            elif evento.key in (pygame.K_LEFT, pygame.K_a) and self.draft_choices:
+                self.draft_focus_idx = (self.draft_focus_idx - 1) % len(self.draft_choices)
+                self.sfx.play("click")
+            elif evento.key in (pygame.K_RIGHT, pygame.K_d) and self.draft_choices:
+                self.draft_focus_idx = (self.draft_focus_idx + 1) % len(self.draft_choices)
+                self.sfx.play("click")
+            elif evento.key in (pygame.K_RETURN, pygame.K_SPACE) and self.draft_choices:
+                self._select_upgrade(max(0, min(len(self.draft_choices) - 1, self.draft_focus_idx)))
             elif evento.key == pygame.K_r and self.draft_rerolls > 0:
                 self.draft_rerolls -= 1
                 self.draft_choices = self.build.roll_choices(3, rare_luck_mult=get_meta_bonuses(self.meta)["rare_luck_mult"])
@@ -4143,12 +7443,30 @@ class AtaqueAHortaGame:
                 self._trigger_jump()
             elif evento.key in (pygame.K_s, pygame.K_DOWN):
                 self._trigger_drop_through()
+            elif evento.key == pygame.K_f:
+                self._interact_garden_bed()
+            elif evento.key == pygame.K_q and self.is_roguelike_mode():
+                self.selected_plant_idx = (self.selected_plant_idx + 1) % len(PLANT_ORDER)
+                ptype = PLANT_ORDER[self.selected_plant_idx]
+                self.sfx.play("click")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 122, f"PLANTA: {PLANT_DEFS[ptype]['name'].upper()}", PLANT_DEFS[ptype]["accent"], self.font_hud, life=0.85)
+                )
+            elif evento.key == pygame.K_l:
+                self.settings["show_aim_line"] = not self.settings.get("show_aim_line", True)
+                save_settings(self.settings)
+                self.sfx.play("click")
+                msg = "LINHA DE MIRA LIGADA!" if self.settings["show_aim_line"] else "LINHA DE MIRA DESLIGADA"
+                self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, msg, COL_CYAN, self.font_hud))
             elif evento.key == pygame.K_t:
                 self.auto_fire = not self.auto_fire
                 self.sfx.play("click")
                 msg = "AUTO-TIRO LIGADO!" if self.auto_fire else "AUTO-TIRO DESLIGADO"
                 self.floating_texts.append(FloatingText(self.player_x, self.player_y - 122, msg, COL_GOLD, self.font_hud))
             elif evento.key in (pygame.K_ESCAPE, pygame.K_p):
+                self.pause_confirm_give_up = False
+                self.sfx.set_dynamic_layer(None)
+                self.sfx.set_biome_ambience(None)
                 self.state = "PAUSED"
                 if self.music_loaded:
                     pygame.mixer.music.pause()
@@ -4157,12 +7475,85 @@ class AtaqueAHortaGame:
                 self.toggle_audio()
             elif evento.key == pygame.K_F3:
                 self.show_hitboxes = not self.show_hitboxes
+        elif evento.type == pygame.MOUSEBUTTONDOWN:
+            if evento.button == 1 and self.aim_line_btn_rect.collidepoint(self.to_virtual_pos(evento.pos)):
+                self.settings["show_aim_line"] = not self.settings.get("show_aim_line", True)
+                save_settings(self.settings)
+                self.sfx.play("click")
+                return
+            if evento.button == 3 and self.is_roguelike_mode():
+                # Botão Direito do Mouse: planta/rega/colhe o canteiro mais próximo à distância!
+                self._interact_garden_bed()
+            elif evento.button in (4, 5) and self.is_roguelike_mode():
+                # Scroll do Mouse: alterna rapidamente a planta selecionada!
+                step = 1 if evento.button == 4 else -1
+                self.selected_plant_idx = (self.selected_plant_idx + step) % len(PLANT_ORDER)
+                ptype = PLANT_ORDER[self.selected_plant_idx]
+                self.sfx.play("click")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 122, f"PLANTA: {PLANT_DEFS[ptype]['name'].upper()}", PLANT_DEFS[ptype]["accent"], self.font_hud, life=0.85)
+                )
+        elif evento.type == pygame.MOUSEWHEEL and self.is_roguelike_mode():
+            if evento.y != 0:
+                step = 1 if evento.y > 0 else -1
+                self.selected_plant_idx = (self.selected_plant_idx + step) % len(PLANT_ORDER)
+                ptype = PLANT_ORDER[self.selected_plant_idx]
+                self.sfx.play("click")
+                self.floating_texts.append(
+                    FloatingText(self.player_x, self.player_y - 122, f"PLANTA: {PLANT_DEFS[ptype]['name'].upper()}", PLANT_DEFS[ptype]["accent"], self.font_hud, life=0.85)
+                )
         elif evento.type == pygame.KEYUP:
             if evento.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP) and self.player_vy < -180.0:
                 self.player_vy *= 0.52
 
+    def _nick_setup_rects(self):
+        panel = pygame.Rect(self.WIDTH // 2 - 260, self.HEIGHT // 2 - 140, 520, 280)
+        return {
+            "panel": panel,
+            "input": pygame.Rect(panel.left + 44, panel.top + 118, panel.width - 88, 46),
+            "confirm": pygame.Rect(panel.centerx - 130, panel.bottom - 68, 260, 44),
+        }
+
+    def draw_nick_setup(self):
+        self._draw_menu_backdrop_dimmed()
+        r = self._nick_setup_rects()
+        mouse = self.get_virtual_mouse()
+        draw_wooden_panel(self.screen, r["panel"], bg_alpha=248, border_color=COL_GOLD)
+        draw_text_outlined(self.screen, "BEM-VINDO À HORTA!", self.font_title, COL_GOLD, (r["panel"].centerx, r["panel"].top + 38), center=True)
+        draw_text_outlined(self.screen, "Escolha seu Nickname (você pode mudar depois em Configurações)", self.font_small, COL_CREAM, (r["panel"].centerx, r["panel"].top + 78), center=True, offset=1)
+        pygame.draw.rect(self.screen, (22, 16, 18), r["input"], border_radius=6)
+        pygame.draw.rect(self.screen, COL_GOLD, r["input"], 2, border_radius=6)
+        caret = "|" if (pygame.time.get_ticks() // 450) % 2 == 0 else ""
+        disp = (self.nick_setup_draft + caret) if self.nick_setup_draft else "Digite seu nickname..." + caret
+        draw_text_outlined(self.screen, disp, self.font_h2, COL_WHITE if self.nick_setup_draft else COL_MUTED, r["input"].center, center=True, offset=1)
+        draw_pixel_button(self.screen, r["confirm"], "CONFIRMAR  [ENTER]", self.font_btn, hovered=r["confirm"].collidepoint(mouse), style="green")
+
+    def _confirm_nick_setup(self):
+        chosen = self.nick_setup_draft.strip()[:16] or "Jogador"
+        self.player_name = chosen
+        self.settings["player_name"] = chosen
+        self.settings = save_settings(self.settings)
+        if not self._check_master_unlock_nickname(chosen):
+            self.sfx.play("level_up")
+        self.state = "MENU"
+
+    def _handle_nick_setup_event(self, evento):
+        r = self._nick_setup_rects()
+        if evento.type == pygame.KEYDOWN:
+            if evento.key == pygame.K_RETURN:
+                self._confirm_nick_setup()
+            elif evento.key == pygame.K_BACKSPACE:
+                self.nick_setup_draft = self.nick_setup_draft[:-1]
+            elif evento.unicode and evento.unicode.isprintable() and len(self.nick_setup_draft) < 16:
+                self.nick_setup_draft += evento.unicode
+        elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+            if r["confirm"].collidepoint(self.to_virtual_pos(evento.pos)):
+                self._confirm_nick_setup()
+
     def _handle_settings_event(self, evento):
         if evento.type == pygame.KEYDOWN:
+            if self.settings_ui.handle_key(evento, self.settings_draft):
+                return
             if evento.key == pygame.K_ESCAPE:
                 self.sfx.play("click")
                 self.state = self.settings_return_state
@@ -4187,13 +7578,21 @@ class AtaqueAHortaGame:
             sfx=self.sfx,
             allow_shop_jump=allow_shop,
         )
-        if action == "unlock" and sid:
+        if action == "crosshair" and sid:
+            self.settings["crosshair_style"] = sid
+            self.settings = save_settings(self.settings)
+        elif action == "unlock" and sid:
             ok, msg = unlock_skin(self.meta, sid)
             if ok:
+                easter_new = check_and_unlock_easter_egg_skin(self.meta, len(ACHIEVEMENT_DEFS))
                 self.meta = save_meta_progress(self.meta)
                 info = self.apply_player_skin(sid, persist=True)
                 self.skins_ui.equipped_id = info["id"]
-                self.skins_ui.set_feedback(f"'{info['name']}' desbloqueada e equipada!", COL_GREEN_LIGHT, 2.8)
+                if easter_new:
+                    self.sfx.play("jackpot")
+                    self.skins_ui.set_feedback("EASTER EGG [0x00] ENTITY DESBLOQUEADO!", (72, 255, 118), 4.0)
+                else:
+                    self.skins_ui.set_feedback(f"'{info['name']}' desbloqueada e equipada!", COL_GREEN_LIGHT, 2.8)
             else:
                 self.skins_ui.set_feedback(msg, COL_RED_LIGHT, 2.4)
         elif action == "equip" and sid:
@@ -4225,6 +7624,36 @@ class AtaqueAHortaGame:
         elif action == "close":
             self.state = self.meta_shop_return_state
 
+    def _close_chest_roulette(self):
+        if not self.chest_ui.applied:
+            self._apply_chest_rewards()
+        cb = self.chest_ui.after_callback
+        self.chest_ui.after_callback = None
+        self.state = "PLAYING"
+        self.sfx.play("click")
+        if cb:
+            cb()
+
+    def _handle_chest_event(self, evento):
+        res = self.chest_ui.handle_event(evento, self.to_virtual_pos)
+        if res == "JUST_REVEALED":
+            self._apply_chest_rewards()
+        elif res == "CLOSE":
+            self._close_chest_roulette()
+
+    def _handle_encyclopedia_event(self, evento):
+        res = self.encyclopedia_ui.handle_event(evento, self.to_virtual_pos, sfx=self.sfx)
+        if res == "CLOSE":
+            self.state = self.encyclopedia_return_state
+
+    def _handle_run_prep_event(self, evento):
+        res = self.run_prep_ui.handle_event(evento, self.to_virtual_pos, self.meta, sfx=self.sfx)
+        if res == "CHANGED":
+            self.meta = save_meta_progress(self.meta)
+        elif res == "CLOSE":
+            self.meta = save_meta_progress(self.meta)
+            self.state = self.run_prep_return_state
+
     def _handle_story_event(self, evento):
         if evento.type == pygame.KEYDOWN and evento.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
             self.sfx.play("level_up")
@@ -4241,9 +7670,32 @@ class AtaqueAHortaGame:
                 self.voice.say(f"{cfg['map_name']}! Onda 1 de {self.CAMPAIGN_WAVES_PER_STAGE}!")
 
     def _handle_pause_event(self, evento):
+        if self.pause_confirm_menu:
+            cr = self._pause_confirm_menu_rects()
+            if evento.type == pygame.KEYDOWN:
+                if evento.key == pygame.K_ESCAPE:
+                    self.pause_confirm_menu = False
+                    self.sfx.play("click")
+                elif evento.key == pygame.K_RETURN:
+                    self.pause_confirm_menu = False
+                    self.sfx.play("click")
+                    self._go_to_menu()
+            elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+                pos = self.to_virtual_pos(evento.pos)
+                if cr["yes"].collidepoint(pos):
+                    self.pause_confirm_menu = False
+                    self.sfx.play("click")
+                    self._go_to_menu()
+                elif cr["no"].collidepoint(pos) or not cr["box"].collidepoint(pos):
+                    self.pause_confirm_menu = False
+                    self.sfx.play("click")
+            return
+
         r = self._pause_rects()
         if evento.type == pygame.KEYDOWN:
             if evento.key in (pygame.K_ESCAPE, pygame.K_p):
+                self.pause_confirm_give_up = False
+                self.pause_confirm_menu = False
                 self.state = "PLAYING"
                 if self._should_play_music():
                     pygame.mixer.music.unpause()
@@ -4252,6 +7704,17 @@ class AtaqueAHortaGame:
                 self.toggle_audio()
         elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
+            if r["give_up"].collidepoint(pos):
+                if not self.pause_confirm_give_up:
+                    self.pause_confirm_give_up = True
+                    self.pause_feedback = "Clique em CONFIRMAR? para encerrar e ganhar seus Espólios!"
+                    self.pause_feedback_timer = 4.0
+                    self.sfx.play("click")
+                else:
+                    self.pause_confirm_give_up = False
+                    self.trigger_game_over(gave_up=True)
+                return
+            self.pause_confirm_give_up = False
             if r["resume"].collidepoint(pos):
                 self.state = "PLAYING"
                 if self._should_play_music():
@@ -4262,9 +7725,9 @@ class AtaqueAHortaGame:
             elif r["restart"].collidepoint(pos):
                 self.sfx.play("click")
                 self.start_new_game()
-            elif r["skins"].collidepoint(pos):
+            elif r["encyclopedia"].collidepoint(pos):
                 self.sfx.play("click")
-                self.open_skins("PAUSED")
+                self.open_encyclopedia("PAUSED")
             elif r["settings"].collidepoint(pos):
                 self.sfx.play("click")
                 self.open_settings("PAUSED")
@@ -4272,8 +7735,8 @@ class AtaqueAHortaGame:
                 self.sfx.play("click")
                 self.toggle_fullscreen()
             elif r["menu"].collidepoint(pos):
+                self.pause_confirm_menu = True
                 self.sfx.play("click")
-                self._go_to_menu()
 
     def _handle_gameover_event(self, evento):
         r = self._gameover_rects()

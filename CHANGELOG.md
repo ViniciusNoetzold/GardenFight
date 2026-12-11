@@ -1,0 +1,37 @@
+# Changelog — Ataque à Horta
+
+## v5.1.0 — Easter Egg `ENTITY_0x00`, Menu Renovado & Qualidade Gráfica
+
+### Novo Personagem Secreto (Easter Egg)
+- **`ENTITY_0x00` (Stickman de Debug)**: personagem palito cercado por hitbox permanente, arma invisível (somente wireframe 360°), mira com hitbox e coordenadas `[x,y]` em tempo real, balas binárias (`0`/`1`), velocidade/dano/cadência elevados, **Glitch Teleport Dash (`TP::0xFF`)** com rastros RGB, erros flutuantes ao levar dano (`Err0`, `Bug`, `0101010`, `F4t4l`, `NULL_PTR`, `0xDEAD`, `SEGFAULT`) e Ultimate **`SYSTEM.KILL_ALL()`** que limpa a tela e elimina instantaneamente todos os inimigos e o Chefe ativo.
+- Desbloqueado automaticamente ao obter **100% das 11 skins padrão + 100% dos 21 troféus** (não conta para o total de skins padrão).
+
+### Interface, Gráficos & Polimento
+- **Menu Principal redesenhado**: painel moderno com degradê escuro suave (sem listras), cantos arredondados, moldura dourada dupla e botões com brilho vítreo.
+- **Qualidade Gráfica (`BAIXO` / `MÉDIO` / `ALTO` / `ULTRA`)** em Configurações: adiciona feixes de luz atmosférica (god rays), partículas ambientes em paralaxe, vinheta radial suave e bloom/glow luminoso no modo `ULTRA`.
+- **Confirmação ao Voltar ao Menu na Pausa**: modal *"Tem certeza que deseja sair desta partida?"* (`SIM, VOLTAR` / `CANCELAR`) evitando saídas acidentais.
+- **Novo Ícone Oficial** customizado em pixel art (medalhão dourado da Cenoura Furiosa) no executável, barra de tarefas e janela.
+- **Correção da Vaquinha na Fase 1**: agora passeia apenas pelo pasto aberto entre as árvores, sem passar por cima da copa.
+
+---
+
+## v5.0.0 — Edição Definitiva Roguelike & Polimento AAA Indie
+
+### Combate 360°, Game Feel & 11 Personagens Únicos
+- **Mira Livre 360° (estilo Cuphead)** com **Linha de Mira opcional (`[L]`)** e **5 estilos animados de mira** selecionáveis no Guarda-Roupa (*Hotline Neon*, *Tática Dourada*, *Anel Arcano*, *Losango Real* e *Cruz Clássica*).
+- **Armas visíveis apontando 360°** para todos os 11 personagens (incluindo **Duas Pistolas** simultâneas para o Xerife, Cajado Arcano, Ancinho Bumerangue, Facas de Arremesso, Lança de Gelo, Rifle de Plasma Neon, etc.) com recuo e *muzzle flash*.
+- **11 Ataques Únicos, 11 Ultimates `[E]` Exclusivos** (como a *Bênção da Horta* com cura em área do Clássico, *Meio-Dia em Ponto* do Xerife e *Singularidade Arcana* do Mago) e **11 Sinergias Passivas de Personagem**.
+- **Telegrafia clara** de ataque (anel de carga antes dos tiros aéreos e alerta `!` antes dos botes corpo-a-corpo) + micro-tremor em acertos críticos + números de dano diferenciados.
+
+### Inimigos Terrestres Exclusivos, Chefes com 2ª Fase & Profundidade de Run
+- **4 novos inimigos terrestres/melee exclusivos** que nunca atiram: **Lesma Ácida** (deixa poças ácidas), **Gafanhoto Saltador** (pula nos fardos atrás de você), **Formiga Explosiva** (corre e detona em área) e **Tatu-Bola** (rola rápido quicando na arena).
+- **2ª Fase Real (50% HP — Fúria) para todos os 6 Chefes**: espinhos subterrâneos da Cenoura, esporos tóxicos do Brócolis, vendaval lateral do Barão Cebola, chão em chamas do General Pimentão, terremoto do Titã Batata e pilares arcanos + clone sombrio do Lorde Berinjela.
+- **Espantalho Mercador (Santuário)** a cada 5 ondas alternadas com 6 pactos táticos de risco/recompensa.
+- **Botas Aladas (`air_jump`)**: pulo duplo base removido e transformado em habilidade evoluível até **+3 pulos no ar**; `Salto Rajada` agora requer ter pulo aéreo.
+
+### Mundos Vivos, Interface, Acessibilidade & Distribuição
+- **Fundos vivos e animados nas 6 fases** (vaquinha pastando, pássaros voando e pousando, pás do moinho girando, borboletas e sapinho na estufa, fumaça/lava vulcânica, cogumelos bioluminescentes e estrelas cadentes/coruja no Jardim Noturno).
+- **Arena expandida (`1920×1080`)**, movimentação mais cadenciada e **auto-plantio / auto-rega / auto-colheita** ao passar nos canteiros (+ Botão Direito / `Scroll` / `Q`).
+- **HUD da partida e Header do Menu redesenhados**, **cursor pixel art próprio** que nunca some em Tela Cheia (`F11`), **DPI Awareness + renderização nativa 1080p** sem borrado em Tela Cheia, suporte completo a **Controle (Gamepad)**, **Bestiário**, **Modo Daltônico**, **Opacidade de Efeitos**, **Barra de DPS** e **Nickname salvo no 1º acesso** (editável em Configurações, sem assistente de voz).
+- **Economia de Espólios rebalanceada** (curva sublinear sem explosão em pontuações milionárias), novos preços de skins e 21 Conquistas mais desafiadoras.
+- **Áudio dinâmico**: SFX distintos por arma, harpa suave na cura, camada de chefe em Fúria a **184 BPM** e som ambiente leve para todos os 6 biomas.
