@@ -450,6 +450,8 @@ class AnimatedMenuScene:
                 "mode_infinite",
                 "mode_daily",
                 "mode_arcade",
+                "inf_map_prev",
+                "inf_map_next",
                 "voice",
                 "continue_save",
                 "play",
@@ -509,6 +511,9 @@ class AnimatedMenuScene:
         encyclopedia_btn = pygame.Rect(skins_btn.right + 10, panel.top + 274, 146, 38)
         quit_btn = pygame.Rect(encyclopedia_btn.right + 10, panel.top + 274, inner_w - 152 - 134 - 146 - 30, 38)
         hero_skin_rect = pygame.Rect(74, self.ground_y - 166, 132, 170)
+        inf_map_prev = pygame.Rect(mx0, panel.top + 73, 34, 24)
+        inf_map_next = pygame.Rect(panel.right - pad_x - 34, panel.top + 73, 34, 24)
+        inf_map_pill = pygame.Rect(inf_map_prev.right + 4, panel.top + 73, inner_w - 76, 24)
         return {
             "panel": panel,
             "fullscreen": fullscreen_btn,
@@ -516,6 +521,9 @@ class AnimatedMenuScene:
             "mode_infinite": mode_infinite,
             "mode_daily": mode_daily,
             "mode_arcade": mode_arcade,
+            "inf_map_prev": inf_map_prev,
+            "inf_map_next": inf_map_next,
+            "inf_map_pill": inf_map_pill,
             "input": input_box,
             "voice": voice_btn,
             "continue_save": continue_btn,
@@ -876,6 +884,7 @@ class AnimatedMenuScene:
         prep_summary="",
         trophy_count=(0, 21),
         daily_summary="",
+        infinite_map_label="ROTATIVO (5 ONDAS)",
     ):
         # 1. Fundo pré-renderizado (céu ensolarado + colinas + celeiro + cerca original)
         surface.blit(self.backdrop, (0, 0))
@@ -1043,19 +1052,43 @@ class AnimatedMenuScene:
                 style=style,
             )
 
-        desc_pill = pygame.Rect(r["panel"].left + 24, r["panel"].top + 74, r["panel"].width - 48, 22)
-        dp_bg = pygame.Surface((desc_pill.width, desc_pill.height), pygame.SRCALPHA)
-        pygame.draw.rect(dp_bg, (14, 10, 20, 150), (0, 0, desc_pill.width, desc_pill.height), border_radius=6)
-        surface.blit(dp_bg, desc_pill.topleft)
-        draw_text_outlined(
-            surface,
-            active_desc,
-            fonts["small"],
-            COL_CYAN if selected_mode == "DAILY" else COL_CREAM,
-            desc_pill.center,
-            center=True,
-            offset=1,
-        )
+        if selected_mode == "INFINITE":
+            # Seletor interativo de Mapa do Modo Infinito (< MAPA: ... >)
+            for bkey, sym in (("inf_map_prev", "<"), ("inf_map_next", ">")):
+                br = r[bkey]
+                bhov = self.btn_hover.get(bkey, 0.0)
+                col_b = (236, 184, 48) if bhov > 0.35 else (62, 50, 74)
+                pygame.draw.rect(surface, col_b, br, border_radius=5)
+                pygame.draw.rect(surface, COL_GOLD, br, 1, border_radius=5)
+                draw_text_outlined(surface, sym, fonts["small"], (24, 16, 10) if bhov > 0.35 else COL_GOLD, br.center, center=True, offset=1 if bhov <= 0.35 else 0)
+            mp = r["inf_map_pill"]
+            mp_bg = pygame.Surface((mp.width, mp.height), pygame.SRCALPHA)
+            pygame.draw.rect(mp_bg, (22, 16, 32, 200), (0, 0, mp.width, mp.height), border_radius=6)
+            surface.blit(mp_bg, mp.topleft)
+            pygame.draw.rect(surface, (148, 120, 182), mp, 1, border_radius=6)
+            draw_text_outlined(
+                surface,
+                f"MAPA INFINITO: {infinite_map_label}",
+                fonts["small"],
+                COL_GOLD,
+                mp.center,
+                center=True,
+                offset=1,
+            )
+        else:
+            desc_pill = pygame.Rect(r["panel"].left + 24, r["panel"].top + 74, r["panel"].width - 48, 22)
+            dp_bg = pygame.Surface((desc_pill.width, desc_pill.height), pygame.SRCALPHA)
+            pygame.draw.rect(dp_bg, (14, 10, 20, 150), (0, 0, desc_pill.width, desc_pill.height), border_radius=6)
+            surface.blit(dp_bg, desc_pill.topleft)
+            draw_text_outlined(
+                surface,
+                active_desc,
+                fonts["small"],
+                COL_CYAN if selected_mode == "DAILY" else COL_CREAM,
+                desc_pill.center,
+                center=True,
+                offset=1,
+            )
 
         # Botões principais (Nickname agora é definido uma vez no 1º acesso ou em Configurações)
         if has_save:

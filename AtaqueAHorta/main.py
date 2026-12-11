@@ -86,7 +86,15 @@ from upgrades import (
     PlayerBuild,
     UpgradeDraftUI,
 )
-from settings_ui import DEFAULT_SETTINGS, SettingsUI, load_settings, save_settings
+from settings_ui import (
+    DEFAULT_SETTINGS,
+    INFINITE_MAP_LABELS,
+    INFINITE_MAP_MODES,
+    SettingsUI,
+    get_clipboard_text,
+    load_settings,
+    save_settings,
+)
 from save_system import clear_save_game, load_game_state, save_game_state
 from player_sprites import get_skin_info, load_player_animations, make_skin_projectile_sprites, make_skin_weapon_sprite
 from skins_ui import SkinsUI, draw_crosshair_style
@@ -1260,8 +1268,37 @@ class AtaqueAHortaGame:
         crosshair = _render_pixel_grid(aim_grid, aim_pal, 3)
         return pointer, crosshair
 
+    def _get_camera_transform(self):
+        """Retorna (zoom, cam_rect_in_world, dst_rect_in_virtual_screen) conforme o Zoom nas Configurações."""
+        z = max(85, min(140, int(self.settings.get("camera_zoom", 100)))) / 100.0
+        if abs(z - 1.0) < 0.001:
+            return 1.0, pygame.Rect(0, 0, self.WORLD_W, self.WORLD_H), pygame.Rect(0, 0, self.WIDTH, self.HEIGHT)
+        if z > 1.0:
+            cw = max(640, int(round(self.WORLD_W / z)))
+            ch = max(360, int(round(self.WORLD_H / z)))
+            cx = int(round(self.player_x - cw * 0.5))
+            cy = int(round((self.player_y - 95.0) - ch * 0.5))
+            cx = max(0, min(self.WORLD_W - cw, cx))
+            cy = max(0, min(self.WORLD_H - ch, cy))
+            return z, pygame.Rect(cx, cy, cw, ch), pygame.Rect(0, 0, self.WIDTH, self.HEIGHT)
+        # Zoom < 1.0 (mais longe da tela)
+        dw = max(640, int(round(self.WIDTH * z)))
+        dh = max(360, int(round(self.HEIGHT * z)))
+        dx = (self.WIDTH - dw) // 2
+        dy = (self.HEIGHT - dh) // 2
+        return z, pygame.Rect(0, 0, self.WORLD_W, self.WORLD_H), pygame.Rect(dx, dy, dw, dh)
+
     def get_aim_world_pos(self):
         mx, my = self.get_virtual_mouse()
+        z, cam_r, dst_r = self._get_camera_transform()
+        if z > 1.0:
+            wx = cam_r.left + (mx / float(self.WIDTH)) * cam_r.width
+            wy = cam_r.top + (my / float(self.HEIGHT)) * cam_r.height
+            return (wx, wy)
+        if z < 1.0:
+            rx = (mx - dst_r.left) / max(1.0, float(dst_r.width))
+            ry = (my - dst_r.top) / max(1.0, float(dst_r.height))
+            return (rx * self.WORLD_W, ry * self.WORLD_H)
         wx = mx * self.WORLD_W / float(self.WIDTH)
         wy = my * self.WORLD_H / float(self.HEIGHT)
         return (wx, wy)
@@ -1379,14 +1416,23 @@ class AtaqueAHortaGame:
 
         self.display.fill((14, 10, 8))
         if native_play:
-            # Renderização nítida nativa 1920x1080 sem downscale->upscale borrado em Tela Cheia!
+            # Renderização nítida nativa 1920x1080 sem downscale->upscale borrado em Tela Cheia (com suporte a Zoom)!
             ox, oy = self._native_world_offset
             sx_o = int(round(ox * self.vp_w / float(self.WIDTH)))
             sy_o = int(round(oy * self.vp_h / float(self.HEIGHT)))
-            if self.vp_w == self.WORLD_W and self.vp_h == self.WORLD_H:
-                self.display.blit(self.world_surface, (self.vp_x + sx_o, self.vp_y + sy_o))
+            z, cam_r, _ = self._get_camera_transform()
+            src_world = self.world_surface.subsurface(cam_r) if z > 1.0 else self.world_surface
+            if z < 1.0:
+                dw = max(640, int(round(self.vp_w * z)))
+                dh = max(360, int(round(self.vp_h * z)))
+                dx = self.vp_x + (self.vp_w - dw) // 2 + sx_o
+                dy = self.vp_y + (self.vp_h - dh) // 2 + sy_o
+                w_scaled = pygame.transform.smoothscale(src_world, (dw, dh)) if self.settings.get("smooth_scale", False) else pygame.transform.scale(src_world, (dw, dh))
+                self.display.blit(w_scaled, (dx, dy))
+            elif src_world.get_width() == self.vp_w and src_world.get_height() == self.vp_h:
+                self.display.blit(src_world, (self.vp_x + sx_o, self.vp_y + sy_o))
             else:
-                w_scaled = pygame.transform.scale(self.world_surface, (self.vp_w, self.vp_h))
+                w_scaled = pygame.transform.smoothscale(src_world, (self.vp_w, self.vp_h)) if self.settings.get("smooth_scale", False) else pygame.transform.scale(src_world, (self.vp_w, self.vp_h))
                 self.display.blit(w_scaled, (self.vp_x + sx_o, self.vp_y + sy_o))
             hud_scaled = pygame.transform.scale(self.hud_layer, (self.vp_w, self.vp_h))
             self.display.blit(hud_scaled, (self.vp_x, self.vp_y))
@@ -1906,7 +1952,17 @@ class AtaqueAHortaGame:
         self.infinite_wave = wave_num
         # Cadência Seraph's Last Stand: chefes nas ondas 10, 20, 30 e a cada 15 ondas depois (45, 60, 75...)
         sector = infinite_wave_sector(wave_num)
-        theme_idx = sector % len(self.boss_configs)
+        if self.selected_mode == "INFINITE":
+            inf_map = self.settings.get("infinite_map_mode", "rotate5")
+            if inf_map == "rotate5":
+                theme_idx = ((max(1, int(wave_num)) - 1) // 5) % len(self.boss_configs)
+            else:
+                try:
+                    theme_idx = int(inf_map) % len(self.boss_configs)
+                except (TypeError, ValueError):
+                    theme_idx = sector % len(self.boss_configs)
+        else:
+            theme_idx = sector % len(self.boss_configs)
         self.loop_num = 1 + (sector // len(self.boss_configs))
         self.stage_index = theme_idx
         self.projectiles.clear()
@@ -6071,7 +6127,10 @@ class AtaqueAHortaGame:
         if fx_surf is not world:
             fx_surf.set_alpha(int(round(255 * (eff_opacity / 100.0))))
             world.blit(fx_surf, (0, 0))
+        clean_txt = self.settings.get("combat_text_mode", "full") == "clean"
         for ft in self.floating_texts:
+            if clean_txt and not self._is_important_floating_text(ft.text):
+                continue
             ft.draw(world)
 
         self._draw_graphics_quality_fx(world, t_now)
@@ -6144,13 +6203,15 @@ class AtaqueAHortaGame:
             overlay_target = self.hud_layer
         else:
             self._native_world_frame = False
+            z, cam_r, dst_r = self._get_camera_transform()
+            src_world = world.subsurface(cam_r) if z > 1.0 else world
             if self.settings.get("smooth_scale", False):
-                scaled_world = pygame.transform.smoothscale(world, (self.WIDTH, self.HEIGHT))
+                scaled_world = pygame.transform.smoothscale(src_world, (dst_r.width, dst_r.height))
             else:
-                scaled_world = pygame.transform.scale(world, (self.WIDTH, self.HEIGHT))
-            if ox != 0 or oy != 0:
+                scaled_world = pygame.transform.scale(src_world, (dst_r.width, dst_r.height))
+            if ox != 0 or oy != 0 or z < 1.0:
                 target_surface.fill((14, 10, 8))
-            target_surface.blit(scaled_world, (ox, oy))
+            target_surface.blit(scaled_world, (dst_r.left + ox, dst_r.top + oy))
             overlay_target = target_surface
 
         if self.damage_flash > 0:
@@ -6568,6 +6629,24 @@ class AtaqueAHortaGame:
     def _menu_rects(self):
         return self.menu_scene.get_rects(has_save=self.save_summary is not None)
 
+    def _is_important_floating_text(self, txt):
+        """No modo Texto Clean, mostra apenas números de dano e mensagens importantes de combate."""
+        s = str(txt or "").strip()
+        if not s:
+            return False
+        su = s.upper()
+        # Números de dano puros ou críticos (ex: "42", "128!", "999 CRIT")
+        core = su.replace("!", "").replace("CRIT", "").replace("CRÍTICO", "").replace("-", "").strip()
+        if core.isdigit() and not su.startswith("+"):
+            return True
+        keep_tokens = (
+            "VIDA", "CURA", "BLOQUE", "CHEFE", "FÚRIA", "FURIA", "SUPER", "ULT",
+            "FUSÃO", "FUSAO", "EVOLU", "NÍVEL", "NIVEL", "ONDA", "CRÍT", "CRIT",
+            "CONGEL", "VENENO", "SYSTEM", "ERR0", "BUG", "F4T4L", "0101010",
+            "NULL_PTR", "0XDEAD", "SEGFAULT", "PURGED", "MODO DEUS", "DESBLOQ",
+        )
+        return any(tok in su for tok in keep_tokens)
+
     def _draw_ach_toasts(self, surface):
         if not self.ach_toasts:
             return
@@ -6630,6 +6709,9 @@ class AtaqueAHortaGame:
             prep_summary=prep_summary,
             trophy_count=(ach_done, ach_tot),
             daily_summary=daily_summary,
+            infinite_map_label=INFINITE_MAP_LABELS.get(
+                self.settings.get("infinite_map_mode", "rotate5"), "ROTATIVO (5 ONDAS)"
+            ),
         )
         self._draw_ach_toasts(self.screen)
 
@@ -7345,6 +7427,17 @@ class AtaqueAHortaGame:
             elif r["mode_arcade"].collidepoint(pos):
                 self.selected_mode = "ARCADE"
                 self.sfx.play("click")
+            elif self.selected_mode == "INFINITE" and (
+                r["inf_map_prev"].collidepoint(pos)
+                or r["inf_map_next"].collidepoint(pos)
+                or r["inf_map_pill"].collidepoint(pos)
+            ):
+                cur_m = self.settings.get("infinite_map_mode", "rotate5")
+                idx_m = INFINITE_MAP_MODES.index(cur_m) if cur_m in INFINITE_MAP_MODES else 0
+                step = -1 if r["inf_map_prev"].collidepoint(pos) else 1
+                self.settings["infinite_map_mode"] = INFINITE_MAP_MODES[(idx_m + step) % len(INFINITE_MAP_MODES)]
+                self.settings = save_settings(self.settings)
+                self.sfx.play("click")
             elif r["run_prep"].collidepoint(pos):
                 self.sfx.play("click")
                 self.open_run_prep("MENU")
@@ -7548,12 +7641,22 @@ class AtaqueAHortaGame:
             if evento.key == pygame.K_RETURN:
                 self._confirm_nick_setup()
             elif evento.key == pygame.K_BACKSPACE:
-                self.nick_setup_draft = self.nick_setup_draft[:-1]
-            elif evento.key == pygame.K_v and (evento.mod & pygame.KMOD_CTRL):
-                from settings_ui import get_clipboard_text
+                if (evento.mod & pygame.KMOD_CTRL) or (pygame.key.get_mods() & pygame.KMOD_CTRL):
+                    self.nick_setup_draft = ""
+                else:
+                    self.nick_setup_draft = self.nick_setup_draft[:-1]
+            elif evento.key == pygame.K_DELETE:
+                self.nick_setup_draft = ""
+            elif (
+                (evento.key == pygame.K_v and ((evento.mod & pygame.KMOD_CTRL) or (pygame.key.get_mods() & pygame.KMOD_CTRL)))
+                or evento.unicode == "\x16"
+            ):
                 pasted = "".join(c for c in get_clipboard_text().strip() if c.isprintable())
                 if pasted:
-                    self.nick_setup_draft = (self.nick_setup_draft + pasted)[:16]
+                    if len(self.nick_setup_draft) + len(pasted) > 16 and len(pasted) >= 4:
+                        self.nick_setup_draft = pasted[:16]
+                    else:
+                        self.nick_setup_draft = (self.nick_setup_draft + pasted)[:16]
             elif evento.unicode and evento.unicode.isprintable() and len(self.nick_setup_draft) < 16:
                 self.nick_setup_draft += evento.unicode
         elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:

@@ -29,6 +29,21 @@ GRAPHICS_QUALITY_LABELS = {
     "high": "ALTO",
     "ultra": "ULTRA",
 }
+COMBAT_TEXT_MODES = ("full", "clean")
+COMBAT_TEXT_LABELS = {
+    "full": "COMPLETO",
+    "clean": "CLEAN",
+}
+INFINITE_MAP_MODES = ("rotate5", "0", "1", "2", "3", "4", "5")
+INFINITE_MAP_LABELS = {
+    "rotate5": "ROTATIVO (5 ONDAS)",
+    "0": "1. Horta Ensolarada",
+    "1": "2. Estufa da Floresta",
+    "2": "3. Horta do Pôr do Sol",
+    "3": "4. Horta Vulcânica",
+    "4": "5. Canteiro de Raízes",
+    "5": "6. Jardim Noturno Real",
+}
 
 CROSSHAIR_STYLES = ("hotline", "tactical", "circle", "diamond", "classic_plus")
 CROSSHAIR_LABELS = {
@@ -55,7 +70,10 @@ DEFAULT_SETTINGS = {
     "screen_shake": True,
     "show_fps": False,
     "colorblind_mode": False,
+    "combat_text_mode": "full",
     "effects_opacity": 100,
+    "camera_zoom": 100,
+    "infinite_map_mode": "rotate5",
     "show_dps": False,
     "show_aim_line": True,
     "crosshair_style": "hotline",
@@ -102,6 +120,16 @@ def normalize_settings(raw):
         cfg["aspect_mode"] = raw["aspect_mode"]
     if raw.get("graphics_quality") in GRAPHICS_QUALITIES:
         cfg["graphics_quality"] = raw["graphics_quality"]
+    if raw.get("combat_text_mode") in COMBAT_TEXT_MODES:
+        cfg["combat_text_mode"] = raw["combat_text_mode"]
+    if "camera_zoom" in raw:
+        try:
+            zm = int(round(float(raw["camera_zoom"]) / 5.0) * 5)
+        except (TypeError, ValueError):
+            zm = 100
+        cfg["camera_zoom"] = max(85, min(140, zm))
+    if raw.get("infinite_map_mode") in INFINITE_MAP_MODES:
+        cfg["infinite_map_mode"] = raw["infinite_map_mode"]
     if raw.get("crosshair_style") in CROSSHAIR_STYLES:
         cfg["crosshair_style"] = raw["crosshair_style"]
     if isinstance(raw.get("player_name"), str):
@@ -134,30 +162,58 @@ def save_settings(settings, path="config.json"):
 
 
 def get_clipboard_text():
-    """Lê texto da área de transferência do Windows via ctypes (funciona no .exe sem dependências extras)."""
+    """Lê texto da área de transferência do Windows via ctypes 64-bit (funciona no .exe!)."""
     try:
         import ctypes
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
         CF_UNICODETEXT = 13
-        if not user32.OpenClipboard(0):
-            return ""
-        try:
-            handle = user32.GetClipboardData(CF_UNICODETEXT)
-            if not handle:
-                return ""
-            kernel32.GlobalLock.restype = ctypes.c_void_p
-            ptr = kernel32.GlobalLock(handle)
-            if not ptr:
-                return ""
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_int
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_int
+
+        if user32.OpenClipboard(None):
             try:
-                return ctypes.wstring_at(ptr) or ""
+                handle = user32.GetClipboardData(CF_UNICODETEXT)
+                if handle:
+                    ptr = kernel32.GlobalLock(handle)
+                    if ptr:
+                        try:
+                            txt = ctypes.wstring_at(ptr) or ""
+                            if txt:
+                                return txt
+                        finally:
+                            kernel32.GlobalUnlock(handle)
             finally:
-                kernel32.GlobalUnlock(handle)
-        finally:
-            user32.CloseClipboard()
+                user32.CloseClipboard()
     except Exception:
-        return ""
+        pass
+    try:
+        if not pygame.scrap.get_init():
+            pygame.scrap.init()
+        raw = pygame.scrap.get(pygame.SCRAP_TEXT)
+        if raw:
+            return raw.decode("utf-8", errors="ignore").rstrip("\x00")
+    except Exception:
+        pass
+    return ""
+
+
+def _draw_magnifier_icon(surface, cx, cy):
+    """Desenha uma lupa pixel art nítida para o controle de Zoom."""
+    pygame.draw.circle(surface, COL_OUTLINE, (cx - 2, cy - 2), 8)
+    pygame.draw.circle(surface, COL_GOLD, (cx - 2, cy - 2), 6)
+    pygame.draw.circle(surface, (118, 226, 255), (cx - 2, cy - 2), 4)
+    pygame.draw.rect(surface, COL_WHITE, (cx - 4, cy - 4, 2, 2))
+    pygame.draw.line(surface, COL_OUTLINE, (cx + 2, cy + 2), (cx + 8, cy + 8), 5)
+    pygame.draw.line(surface, COL_GOLD, (cx + 2, cy + 2), (cx + 7, cy + 7), 3)
 
 
 class SettingsUI:
@@ -169,16 +225,16 @@ class SettingsUI:
         self.editing_nick = False
 
     def get_layout(self):
-        pw, ph = 980, 616
+        pw, ph = 980, 646
         panel = pygame.Rect((self.width - pw) // 2, (self.height - ph) // 2 - 4, pw, ph)
-        col_top = panel.top + 88
-        col_h = 442
+        col_top = panel.top + 84
+        col_h = 472
         left_box = pygame.Rect(panel.left + 28, col_top, 448, col_h)
         right_box = pygame.Rect(panel.left + 504, col_top, 448, col_h)
 
         controls = {}
 
-        # Coluna Esquerda: Áudio & Acessibilidade (8 linhas)
+        # Coluna Esquerda: Áudio & Acessibilidade (9 linhas)
         audio_rows = [
             ("audio_master", "SOM GERAL", "toggle"),
             ("music_enabled", "MÚSICA FUNDO", "toggle"),
@@ -186,31 +242,33 @@ class SettingsUI:
             ("sfx_enabled", "EFEITOS (SFX)", "toggle"),
             ("sfx_volume", "VOL. EFEITOS", "volume"),
             ("player_name", "NICKNAME", "text"),
+            ("combat_text_mode", "TEXTOS COMBATE", "combat_text"),
             ("colorblind_mode", "MODO DALTÔNICO", "toggle"),
             ("show_dps", "BARRA DE DPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(audio_rows):
-            ry = col_top + 44 + idx * 48
+            ry = col_top + 44 + idx * 46
             lx = left_box.left + 18
-            if kind in ("toggle", "text"):
-                btn = pygame.Rect(left_box.right - 170, ry, 152, 34)
-                controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 7), "rect": btn}
+            if kind in ("toggle", "text", "combat_text"):
+                btn = pygame.Rect(left_box.right - 170, ry, 152, 32)
+                controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 6), "rect": btn}
             else:
-                minus_r = pygame.Rect(left_box.right - 170, ry, 38, 34)
-                val_r = pygame.Rect(minus_r.right + 6, ry, 64, 34)
-                plus_r = pygame.Rect(val_r.right + 6, ry, 38, 34)
+                minus_r = pygame.Rect(left_box.right - 170, ry, 38, 32)
+                val_r = pygame.Rect(minus_r.right + 6, ry, 64, 32)
+                plus_r = pygame.Rect(val_r.right + 6, ry, 38, 32)
                 controls[key] = {
                     "kind": kind,
                     "label": label,
-                    "label_pos": (lx, ry + 7),
+                    "label_pos": (lx, ry + 6),
                     "minus": minus_r,
                     "value": val_r,
                     "plus": plus_r,
                 }
 
-        # Coluna Direita: Gráficos & Efeitos (9 linhas)
+        # Coluna Direita: Gráficos & Efeitos (10 linhas)
         gfx_rows = [
             ("graphics_quality", "QUALIDADE GRÁFICA", "quality"),
+            ("camera_zoom", "ZOOM CÂMERA", "zoom"),
             ("fullscreen", "TELA CHEIA", "toggle"),
             ("aspect_mode", "PROPORÇÃO", "aspect"),
             ("smooth_scale", "FILTRO GRÁFICO", "filter"),
@@ -221,10 +279,24 @@ class SettingsUI:
             ("show_fps", "MOSTRAR FPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(gfx_rows):
-            ry = col_top + 42 + idx * 43
+            ry = col_top + 42 + idx * 42
             lx = right_box.left + 18
-            btn = pygame.Rect(right_box.right - 176, ry, 158, 32)
-            controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 6), "rect": btn}
+            if kind == "zoom":
+                minus_r = pygame.Rect(right_box.right - 176, ry, 38, 31)
+                val_r = pygame.Rect(minus_r.right + 6, ry, 70, 31)
+                plus_r = pygame.Rect(val_r.right + 6, ry, 38, 31)
+                controls[key] = {
+                    "kind": kind,
+                    "label": label,
+                    "label_pos": (lx + 24, ry + 6),
+                    "icon_pos": (lx + 9, ry + 15),
+                    "minus": minus_r,
+                    "value": val_r,
+                    "plus": plus_r,
+                }
+            else:
+                btn = pygame.Rect(right_box.right - 176, ry, 158, 31)
+                controls[key] = {"kind": kind, "label": label, "label_pos": (lx, ry + 6), "rect": btn}
 
         # Rodapé: PADRÃO | CANCELAR | GRAVAR
         btn_y = panel.bottom - 66
@@ -336,6 +408,52 @@ class SettingsUI:
                     r_box.center,
                     center=True,
                     offset=1,
+                )
+            elif kind == "combat_text":
+                m_val = val if val in COMBAT_TEXT_MODES else "full"
+                draw_pixel_button(
+                    surface,
+                    item["rect"],
+                    COMBAT_TEXT_LABELS.get(m_val, "COMPLETO"),
+                    fonts["small"],
+                    hovered=item["rect"].collidepoint(mouse),
+                    style="cyan" if m_val == "clean" else "green",
+                )
+            elif kind == "zoom":
+                icx, icy = item["icon_pos"]
+                _draw_magnifier_icon(surface, icx, icy)
+                draw_pixel_button(
+                    surface,
+                    item["minus"],
+                    "-",
+                    fonts["hud"],
+                    hovered=item["minus"].collidepoint(mouse),
+                    style="wood",
+                )
+                vr = item["value"]
+                z_val = max(85, min(140, int(val or 100)))
+                pygame.draw.rect(surface, (18, 12, 10), vr)
+                frac = (z_val - 85) / 55.0
+                fill_w = int((vr.width - 4) * max(0.0, min(1.0, frac)))
+                if fill_w > 0:
+                    pygame.draw.rect(surface, (48, 168, 224), (vr.left + 2, vr.top + 2, fill_w, vr.height - 4))
+                pygame.draw.rect(surface, COL_GOLD if z_val != 100 else COL_WOOD_LIGHT, vr, 2)
+                draw_text_outlined(
+                    surface,
+                    f"{z_val}%",
+                    fonts["small"],
+                    COL_WHITE,
+                    vr.center,
+                    center=True,
+                    offset=1,
+                )
+                draw_pixel_button(
+                    surface,
+                    item["plus"],
+                    "+",
+                    fonts["hud"],
+                    hovered=item["plus"].collidepoint(mouse),
+                    style="wood",
                 )
             elif kind == "aspect":
                 draw_pixel_button(
@@ -464,7 +582,7 @@ class SettingsUI:
         )
         if not hover_any:
             for item in controls.values():
-                if item["kind"] == "volume":
+                if item["kind"] in ("volume", "zoom"):
                     if (
                         item["minus"].collidepoint(mouse)
                         or item["plus"].collidepoint(mouse)
@@ -516,6 +634,29 @@ class SettingsUI:
                 if sfx is not None:
                     sfx.play("click")
                 return None
+            if kind == "combat_text" and item["rect"].collidepoint(pos):
+                cur = draft.get("combat_text_mode", "full")
+                draft["combat_text_mode"] = "clean" if cur == "full" else "full"
+                if sfx is not None:
+                    sfx.play("click")
+                return None
+            if kind == "zoom":
+                cur = int(draft.get("camera_zoom", 100))
+                if item["minus"].collidepoint(pos):
+                    draft["camera_zoom"] = max(85, cur - 5)
+                    if sfx is not None:
+                        sfx.play("click")
+                    return None
+                if item["plus"].collidepoint(pos):
+                    draft["camera_zoom"] = min(140, cur + 5)
+                    if sfx is not None:
+                        sfx.play("click")
+                    return None
+                if item["value"].collidepoint(pos):
+                    draft["camera_zoom"] = 100
+                    if sfx is not None:
+                        sfx.play("click")
+                    return None
             if kind == "aspect" and item["rect"].collidepoint(pos):
                 cur = draft.get("aspect_mode", "16:9")
                 idx = ASPECT_MODES.index(cur) if cur in ASPECT_MODES else 0
@@ -579,12 +720,23 @@ class SettingsUI:
             self.editing_nick = False
             return True
         if evento.key == pygame.K_BACKSPACE:
-            draft["player_name"] = str(draft.get("player_name", ""))[:-1]
+            if (evento.mod & pygame.KMOD_CTRL) or (pygame.key.get_mods() & pygame.KMOD_CTRL):
+                draft["player_name"] = ""
+            else:
+                draft["player_name"] = str(draft.get("player_name", ""))[:-1]
             return True
-        if evento.key == pygame.K_v and (evento.mod & pygame.KMOD_CTRL):
+        if evento.key == pygame.K_DELETE:
+            draft["player_name"] = ""
+            return True
+        ctrl_held = bool((evento.mod & pygame.KMOD_CTRL) or (pygame.key.get_mods() & pygame.KMOD_CTRL))
+        if (evento.key == pygame.K_v and ctrl_held) or evento.unicode == "\x16":
             pasted = "".join(c for c in get_clipboard_text().strip() if c.isprintable())
             if pasted:
-                draft["player_name"] = (str(draft.get("player_name", "")) + pasted)[:16]
+                cur_n = str(draft.get("player_name", ""))
+                if len(cur_n) + len(pasted) > 16 and len(pasted) >= 4:
+                    draft["player_name"] = pasted[:16]
+                else:
+                    draft["player_name"] = (cur_n + pasted)[:16]
             return True
         ch = evento.unicode
         if ch and ch.isprintable() and len(str(draft.get("player_name", ""))) < 16:

@@ -1,5 +1,15 @@
 # Changelog — Ataque à Horta
 
+## v5.2.0 — Seletor de Mapa no Infinito, Zoom da Câmera, Texto Clean & Ctrl+V
+
+### Novidades & Qualidade de Vida
+- **Seletor de Mapa no Modo Infinito**: escolha qualquer um dos 6 mapas para jogar direto ou selecione **`ROTATIVO (5 ONDAS)`** para alternar automaticamente de bioma a cada 5 ondas.
+- **Zoom da Câmera (`85%` a `140%`)** em **CONFIGURAÇÕES → GRÁFICOS & EFEITOS**: controle com ícone de **lupa** e botões `-` / `+` (clique no valor para resetar a `100%`), com câmera suave seguindo o herói e mira 360° 100% recalibrada para qualquer nível de zoom.
+- **Modo de Textos de Combate (`COMPLETO` / `CLEAN`)** em **CONFIGURAÇÕES → ÁUDIO & ACESSIBILIDADE**: o modo **CLEAN** oculta spam de combos, esquivas e coletas, deixando apenas números de dano e alertas importantes de combate.
+- **Suporte real a `Ctrl+V` (Windows 64-bit)**, `Ctrl+Backspace` e `Delete` nos campos de Nickname (no primeiro acesso e em Configurações).
+
+---
+
 ## v5.1.0 — Easter Egg `ENTITY_0x00`, Menu Renovado & Qualidade Gráfica
 
 ### Novo Personagem Secreto (Easter Egg)
