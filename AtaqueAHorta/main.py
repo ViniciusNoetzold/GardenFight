@@ -6573,13 +6573,18 @@ class AtaqueAHortaGame:
             return
         for idx, entry in enumerate(self.ach_toasts[:3]):
             ach = entry["ach"]
-            box = pygame.Rect(self.WIDTH - 344, 68 + idx * 66, 330, 58)
+            box = pygame.Rect(self.WIDTH - 356, 68 + idx * 66, 342, 58)
             pygame.draw.rect(surface, (36, 26, 16), box)
             pygame.draw.rect(surface, COL_OUTLINE, box, 3)
             pygame.draw.rect(surface, COL_GOLD, box.inflate(-4, -4), 2)
-            draw_text_outlined(surface, "TROFÉU DESBLOQUEADO!", self.font_small, COL_GOLD, (box.left + 12, box.top + 6), offset=1)
-            rew = f"+{ach['reward_spoils']} ESP." + (" +SKIN!" if ach.get("reward_skin") else "")
-            draw_text_outlined(surface, f"{ach['name'][:22]} ({rew})", self.font_small, COL_CREAM, (box.left + 12, box.top + 28), offset=1)
+            rew_sp = int(ach.get("reward_spoils", 0) or 0)
+            if rew_sp > 0 or ach.get("reward_skin"):
+                draw_text_outlined(surface, "TROFÉU DESBLOQUEADO!", self.font_small, COL_GOLD, (box.left + 12, box.top + 6), offset=1)
+                rew = f"+{rew_sp} ESP." + (" +SKIN!" if ach.get("reward_skin") else "")
+                draw_text_outlined(surface, f"{ach['name'][:22]} ({rew})", self.font_small, COL_CREAM, (box.left + 12, box.top + 28), offset=1)
+            else:
+                draw_text_outlined(surface, str(ach.get("name", "DESBLOQUEADO!"))[:30], self.font_small, COL_GOLD, (box.left + 12, box.top + 6), offset=1)
+                draw_text_outlined(surface, str(ach.get("desc", ""))[:36], self.font_small, COL_CREAM, (box.left + 12, box.top + 28), offset=1)
 
     def draw_menu(self):
         eq_relic = self.meta.get("equipped_relic", "none")
@@ -7544,6 +7549,11 @@ class AtaqueAHortaGame:
                 self._confirm_nick_setup()
             elif evento.key == pygame.K_BACKSPACE:
                 self.nick_setup_draft = self.nick_setup_draft[:-1]
+            elif evento.key == pygame.K_v and (evento.mod & pygame.KMOD_CTRL):
+                from settings_ui import get_clipboard_text
+                pasted = "".join(c for c in get_clipboard_text().strip() if c.isprintable())
+                if pasted:
+                    self.nick_setup_draft = (self.nick_setup_draft + pasted)[:16]
             elif evento.unicode and evento.unicode.isprintable() and len(self.nick_setup_draft) < 16:
                 self.nick_setup_draft += evento.unicode
         elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:

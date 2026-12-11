@@ -133,6 +133,33 @@ def save_settings(settings, path="config.json"):
     return cfg
 
 
+def get_clipboard_text():
+    """Lê texto da área de transferência do Windows via ctypes (funciona no .exe sem dependências extras)."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        CF_UNICODETEXT = 13
+        if not user32.OpenClipboard(0):
+            return ""
+        try:
+            handle = user32.GetClipboardData(CF_UNICODETEXT)
+            if not handle:
+                return ""
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            ptr = kernel32.GlobalLock(handle)
+            if not ptr:
+                return ""
+            try:
+                return ctypes.wstring_at(ptr) or ""
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return ""
+
+
 class SettingsUI:
     """Tela completa de Configurações (Áudio + Gráficos/Efeitos) em pixel art."""
 
@@ -542,7 +569,7 @@ class SettingsUI:
         return None
 
     def handle_key(self, evento, draft):
-        """Processa digitação no campo NICKNAME quando ativo em Configurações."""
+        """Processa digitação e Ctrl+V no campo NICKNAME quando ativo em Configurações."""
         if not self.editing_nick:
             return False
         if evento.key == pygame.K_RETURN:
@@ -553,6 +580,11 @@ class SettingsUI:
             return True
         if evento.key == pygame.K_BACKSPACE:
             draft["player_name"] = str(draft.get("player_name", ""))[:-1]
+            return True
+        if evento.key == pygame.K_v and (evento.mod & pygame.KMOD_CTRL):
+            pasted = "".join(c for c in get_clipboard_text().strip() if c.isprintable())
+            if pasted:
+                draft["player_name"] = (str(draft.get("player_name", "")) + pasted)[:16]
             return True
         ch = evento.unicode
         if ch and ch.isprintable() and len(str(draft.get("player_name", ""))) < 16:
