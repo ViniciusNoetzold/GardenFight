@@ -148,6 +148,35 @@ def make_leaf_cluster(flip=False, scale=3):
     return pygame.transform.flip(surf, True, False) if flip else surf
 
 
+def make_hat_icon(scale=2):
+    grid = [
+        "....OOOO....",
+        "...OYYYYO...",
+        "..OYYYYYYO..",
+        "..ORRRRRRO..",
+        "OOYYYYYYYYOO",
+        "OYYYYYYYYYYO",
+        ".OOOOOOOOOO.",
+    ]
+    pal = {"O": COL_OUTLINE, "Y": COL_GOLD, "R": COL_RED}
+    return _render_pixel_grid(grid, pal, scale)
+
+
+def make_spoils_icon(scale=2):
+    grid = [
+        "...OO...",
+        "..OYYO..",
+        ".OYWWYO.",
+        "OYYYYYYO",
+        "OYYDDYYO",
+        ".OYYYYO.",
+        "..OYYO..",
+        "...OO...",
+    ]
+    pal = {"O": COL_OUTLINE, "Y": COL_GOLD, "W": COL_WHITE, "D": (196, 134, 24)}
+    return _render_pixel_grid(grid, pal, scale)
+
+
 def extract_title_logo(start_screen_surface):
     """Extrai o logo original 'ATAQUE DA HORTA' do startScreen.png com fundo transparente limpo."""
     sub = start_screen_surface.subsurface(pygame.Rect(210, 40, 580, 300)).copy().convert_alpha()
@@ -333,6 +362,7 @@ class AnimatedMenuScene:
         self.player_right = player_right
         self.player_left = player_left
         self.player_anims = player_anims
+        self.skin_name = "Clássico"
         self.enemy_img = enemy_img
         self.golden_mini = pygame.transform.scale(golden_img, (34, 34))
         self.tomato_mini = pygame.transform.scale(tomato_img, (30, 28))
@@ -345,6 +375,8 @@ class AnimatedMenuScene:
         self.icon_spk_on = make_speaker_icon(muted=False, scale=2)
         self.icon_spk_off = make_speaker_icon(muted=True, scale=2)
         self.icon_gear = make_gear_icon(scale=2)
+        self.icon_hat = make_hat_icon(scale=2)
+        self.icon_spoils = make_spoils_icon(scale=2)
         self.leaf_left = make_leaf_cluster(flip=False, scale=3)
         self.leaf_right = make_leaf_cluster(flip=True, scale=3)
 
@@ -423,10 +455,20 @@ class AnimatedMenuScene:
                 "rank",
                 "help",
                 "settings",
+                "meta_shop",
+                "skins",
+                "hero_skin",
                 "quit",
             )
         }
         self.last_hovered_key = None
+
+    def set_player_anims(self, player_anims, skin_name=None):
+        self.player_anims = player_anims
+        self.player_right = player_anims["right"]["idle"][0]
+        self.player_left = player_anims["left"]["idle"][0]
+        if skin_name is not None:
+            self.skin_name = skin_name
 
     def get_rects(self, has_save=False):
         panel = pygame.Rect(self.width // 2 - 284, 302, 568, 366)
@@ -449,7 +491,10 @@ class AnimatedMenuScene:
         rank_btn = pygame.Rect(panel.left + 26, panel.top + 242, 165, 42)
         help_btn = pygame.Rect(rank_btn.right + 10, panel.top + 242, 166, 42)
         settings_btn = pygame.Rect(help_btn.right + 10, panel.top + 242, 165, 42)
-        quit_btn = pygame.Rect(panel.centerx - 92, panel.top + 300, 184, 40)
+        meta_shop_btn = pygame.Rect(panel.left + 26, panel.top + 300, 182, 40)
+        skins_btn = pygame.Rect(meta_shop_btn.right + 10, panel.top + 300, 174, 40)
+        quit_btn = pygame.Rect(skins_btn.right + 10, panel.top + 300, 140, 40)
+        hero_skin_rect = pygame.Rect(74, self.ground_y - 166, 132, 170)
         return {
             "panel": panel,
             "fullscreen": fullscreen_btn,
@@ -463,6 +508,9 @@ class AnimatedMenuScene:
             "rank": rank_btn,
             "help": help_btn,
             "settings": settings_btn,
+            "meta_shop": meta_shop_btn,
+            "skins": skins_btn,
+            "hero_skin": hero_skin_rect,
             "quit": quit_btn,
         }
 
@@ -780,6 +828,7 @@ class AnimatedMenuScene:
         animations_enabled=True,
         particles_enabled=True,
         save_info=None,
+        spoils_balance=0,
     ):
         # 1. Fundo pré-renderizado (céu ensolarado + colinas + celeiro + cerca original)
         surface.blit(self.backdrop, (0, 0))
@@ -826,6 +875,24 @@ class AnimatedMenuScene:
         hero_rect = hero_spr.get_rect(midbottom=(hero_x, int(self.ground_y + hop_y)))
         surface.blit(hero_spr, hero_rect)
 
+        # Plaquinha discreta acima do herói indicando a skin atual (clicável!)
+        hero_hov = self.btn_hover.get("hero_skin", 0.0)
+        tag_text = "TROCAR SKIN!" if hero_hov > 0.35 else self.skin_name
+        tag_surf = fonts["small"].render(tag_text, True, COL_GOLD if hero_hov > 0.35 else COL_CREAM)
+        tag_w = max(116, tag_surf.get_width() + 20)
+        tag_rect = pygame.Rect(hero_x - tag_w // 2, self.ground_y - 168 - int(hero_hov * 3), tag_w, 24)
+        pygame.draw.rect(surface, (28, 19, 14), tag_rect)
+        pygame.draw.rect(surface, COL_GOLD if hero_hov > 0.35 else COL_WOOD_LIGHT, tag_rect, 2)
+        draw_text_outlined(
+            surface,
+            tag_text,
+            fonts["small"],
+            COL_GOLD if hero_hov > 0.35 else COL_CREAM,
+            tag_rect.center,
+            center=True,
+            offset=1,
+        )
+
         # 7. Chefe Cenoura à direita balançando com inclinação travessa
         boss_x = self.width - 140
         if animations_enabled:
@@ -856,8 +923,22 @@ class AnimatedMenuScene:
             self.btn_hover["fullscreen"],
             style="wood",
         )
+        spoils_box = pygame.Rect(20, 114, 228, 36)
+        pygame.draw.rect(surface, (20, 12, 8), spoils_box.move(0, 3))
+        pygame.draw.rect(surface, (48, 34, 18), spoils_box)
+        pygame.draw.rect(surface, COL_OUTLINE, spoils_box, 3)
+        pygame.draw.rect(surface, COL_GOLD, spoils_box.inflate(-4, -4), 2)
+        surface.blit(self.icon_spoils, (spoils_box.left + 12, spoils_box.centery - self.icon_spoils.get_height() // 2))
+        draw_text_outlined(
+            surface,
+            f"ESPÓLIOS: {int(spoils_balance)}",
+            fonts["small"],
+            COL_GOLD,
+            (spoils_box.left + 36, spoils_box.centery - fonts["small"].get_height() // 2),
+            offset=1,
+        )
         if has_save:
-            save_box = pygame.Rect(20, 114, 228, 48)
+            save_box = pygame.Rect(20, 158, 228, 48)
             pygame.draw.rect(surface, (36, 24, 16), save_box)
             pygame.draw.rect(surface, COL_GREEN_LIGHT, save_box, 2)
             st_i = int(save_info.get("stage_index", 0)) + 1
@@ -885,7 +966,7 @@ class AnimatedMenuScene:
         )
         mode_defs = [
             ("mode_campaign", "CAMPAIGN", "CAMPANHA", "História • 6 Fases x 5 Ondas + Chefes + Evoluções"),
-            ("mode_infinite", "INFINITE", "INFINITO", "Ondas + Chefes Infinitos + Cartas (Seraph's Last Stand)"),
+            ("mode_infinite", "INFINITE", "INFINITO", "Chefes nas ondas 10, 20, 30 e a cada 15 depois + Espólios!"),
             ("mode_arcade", "ARCADE", "ARCADE PURO", "Boss Rush clássico direto aos 6 Chefes — sem cartas!"),
         ]
         active_desc = ""
@@ -1005,8 +1086,26 @@ class AnimatedMenuScene:
         )
         self._draw_joyful_button(
             surface,
+            r["meta_shop"],
+            "MELHORIAS",
+            fonts["small"],
+            self.btn_hover["meta_shop"],
+            style="cyan",
+            icon=self.icon_spoils,
+        )
+        self._draw_joyful_button(
+            surface,
+            r["skins"],
+            "SKINS / TIROS",
+            fonts["small"],
+            self.btn_hover["skins"],
+            style="gold",
+            icon=self.icon_hat,
+        )
+        self._draw_joyful_button(
+            surface,
             r["quit"],
-            "SAIR DO JOGO",
+            "SAIR",
             fonts["hud"],
             self.btn_hover["quit"],
             style="red",

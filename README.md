@@ -7,15 +7,14 @@
 
 ---
 
-## ✨ Principais Funcionalidades
+## ✨ Principais Funcionalidades (v3.0.0)
 
-- **Jogabilidade Dinâmica:** Mova-se para a esquerda e direita para desviar dos projéteis.
-- **Sistema de Pontuação:** Desafie-se a bater seu próprio recorde.
-- **Interface Gráfica Viva:** Animações como o sol girando e nuvens se movendo criam um cenário agradável.
-- **Efeitos Sonoros e Música:** Áudio imersivo para uma melhor experiência de jogo.
-- **Reconhecimento de Voz:** Diga seu nome para começar a jogar, sem precisar digitar.
-- **Síntese de Fala (TTS):** O jogo interage com você através de voz.
-- **Histórico de Pontuações:** Suas últimas pontuações são salvas com data e hora e exibidas na tela de "Game Over".
+- **3 Modos de Jogo:** Campanha com história e 6 chefes, **Modo Infinito** com hordas crescentes acumulativas (chefes nas ondas 10, 20, 30 e a cada 15 ondas depois) e Arcade Puro.
+- **Evoluções / Fusões de Build (estilo Vampire Survivors):** 18 habilidades rebalanceadas e **7 Fusões de Nível Máximo** (*Tempestade Solar*, *Lança Solar*, *Cometa Supernova*, *Prisma Teleguiado*, *Ira do Olimpo*, *Bastião Sagrado* e *Ceifa Vampírica*).
+- **Espólios & Oficina de Melhorias Fixas:** ganhe Espólios ao fim de cada partida para comprar **8 upgrades permanentes** que fortalecem seu herói entre runs.
+- **Guarda-Roupa com 8 Skins & Projéteis Exclusivos:** desbloqueie 7 novos conjuntos de casacos e chapéus, cada um liberando seu próprio projétil pixel-art com efeito único em combate.
+- **Cenários 16-bit & Áudio Reformulado:** 6 biomas ricos com céus em camadas, plataformas detalhadas, proporções equilibradas, trilha sonora e efeitos sonoros orgânicos.
+- **Reconhecimento de Voz, Síntese de Fala (TTS) e Histórico:** entrada de nickname por voz, narração opcional e ranking salvo em `log.dat`.
 
 ---
 
@@ -74,23 +73,24 @@ python main.py
 ```
 ---
 
-## 📁 Estrutura do Projeto
+## 📁 Estrutura do Projeto (`AtaqueAHorta/`)
 ```
-.
-├── main.py              # Arquivo principal que inicia o jogo
-├── comandos.py          # Módulo com funções auxiliares (voz, pontuação, etc.)
+AtaqueAHorta/
+├── main.py              # Loop principal, combate, hordas e telas
+├── bosses.py            # 6 chefes, mapas 16-bit, plataformas e inimigos temáticos
+├── upgrades.py          # 18 habilidades balanceadas + 7 Evoluções/Fusões (Vampire Survivors)
+├── meta_progression.py  # Espólios, melhorias fixas, desbloqueio de skins e curva de hordas
+├── meta_shop_ui.py      # Interface da Oficina de Melhorias Fixas
+├── player_sprites.py    # 8 skins (casacos/chapéus), animações e projéteis exclusivos
+├── skins_ui.py          # Interface do Guarda-Roupa de Skins & Projéteis
+├── menu_scene.py        # Cena animada do menu principal
+├── pixel_art.py         # Sprites, componentes de UI e síntese de áudio orgânico (RetroSFX)
+├── settings_ui.py       # Tela de configurações e persistência em config.json
+├── save_system.py       # Salvamento/continuação de partida em andamento
+├── comandos.py          # Funções auxiliares (voz e ranking)
+├── jogar_dev.bat        # Atalho para rodar direto pelo ambiente Python/.venv
 ├── requirements.txt     # Lista de dependências do projeto
-├── log.dat              # Arquivo de log para salvar as pontuações
-├── README.md            # Este arquivo
-└── recursos/            # Pasta com todos os assets (imagens, ícones e sons)
-    ├── gameIcon.png
-    ├── gameMusic.mp3
-    ├── startScreen.png
-    ├── background.png
-    ├── dieScreen.png
-    ├── mainChracter.png
-    ├── enemy.png
-    └── enemyProjetil.png
+└── recursos/            # Assets originais (imagens, ícones e música)
 ```
 
 ---

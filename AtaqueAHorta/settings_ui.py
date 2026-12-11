@@ -18,6 +18,7 @@ from pixel_art import (
     draw_text_outlined,
     draw_wooden_panel,
 )
+from player_sprites import VALID_SKIN_IDS
 
 
 ASPECT_MODES = ("16:9", "4:3", "ESTENDER")
@@ -36,6 +37,7 @@ DEFAULT_SETTINGS = {
     "animations_enabled": True,
     "screen_shake": True,
     "show_fps": False,
+    "player_skin": "classic",
 }
 
 
@@ -66,6 +68,8 @@ def normalize_settings(raw):
             cfg[key] = max(0, min(100, val))
     if raw.get("aspect_mode") in ASPECT_MODES:
         cfg["aspect_mode"] = raw["aspect_mode"]
+    if raw.get("player_skin") in VALID_SKIN_IDS:
+        cfg["player_skin"] = raw["player_skin"]
     return cfg
 
 
@@ -367,8 +371,10 @@ class SettingsUI:
                 sfx.play("click")
             return "cancel"
         if layout["reset"].collidepoint(pos):
+            kept_skin = draft.get("player_skin", DEFAULT_SETTINGS["player_skin"])
             draft.clear()
             draft.update(DEFAULT_SETTINGS)
+            draft["player_skin"] = kept_skin
             if sfx is not None:
                 sfx.play("click")
             return "reset"

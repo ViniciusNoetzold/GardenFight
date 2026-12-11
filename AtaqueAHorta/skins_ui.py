@@ -1,0 +1,639 @@
+import math
+import pygame
+
+from meta_progression import get_skin_cost, is_skin_unlocked
+from pixel_art import (
+    COL_CREAM,
+    COL_GOLD,
+    COL_GREEN_LIGHT,
+    COL_MUTED,
+    COL_OUTLINE,
+    COL_RED_LIGHT,
+    COL_WHITE,
+    COL_WOOD_DARK,
+    COL_WOOD_LIGHT,
+    COL_WOOD_MID,
+    draw_pixel_button,
+    draw_text_outlined,
+    draw_wooden_panel,
+)
+from player_sprites import (
+    PLAYER_SKINS,
+    get_skin_info,
+    load_player_animations,
+    make_skin_projectile_sprites,
+)
+
+
+POSE_MODES = (
+    ("idle", "PARADO"),
+    ("walk", "ANDAR"),
+    ("jump", "PULAR"),
+    ("shoot", "ATIRAR"),
+    ("dash", "DASH"),
+    ("celebrate", "VITÓRIA"),
+)
+
+
+def _wrap_lines(text, font, max_w):
+    words = text.split()
+    lines = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if font.size(cand)[0] <= max_w:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _make_lock_icon(scale=2):
+    grid = [
+        "..OOOO..",
+        ".O....O.",
+        ".O....O.",
+        "OOOOOOOO",
+        "OYYYYYYO",
+        "OYYOOYYO",
+        "OYYYYYYO",
+        "OOOOOOOO",
+    ]
+    pal = {"O": COL_OUTLINE, "Y": COL_GOLD}
+    surf = pygame.Surface((8 * scale, 8 * scale), pygame.SRCALPHA)
+    for y, row in enumerate(grid):
+        for x, ch in enumerate(row):
+            c = pal.get(ch)
+            if c is not None:
+                pygame.draw.rect(surf, c, (x * scale, y * scale, scale, scale))
+    return surf
+
+
+def _make_spoils_icon(scale=2):
+    grid = [
+        "...OO...",
+        "..OYYO..",
+        ".OYWWYO.",
+        "OYYYYYYO",
+        "OYYDDYYO",
+        ".OYYYYO.",
+        "..OYYO..",
+        "...OO...",
+    ]
+    pal = {"O": COL_OUTLINE, "Y": COL_GOLD, "W": COL_WHITE, "D": (196, 134, 24)}
+    surf = pygame.Surface((8 * scale, 8 * scale), pygame.SRCALPHA)
+    for y, row in enumerate(grid):
+        for x, ch in enumerate(row):
+            c = pal.get(ch)
+            if c is not None:
+                pygame.draw.rect(surf, c, (x * scale, y * scale, scale, scale))
+    return surf
+
+
+class SkinsUI:
+    """Tela interativa de Guarda-Roupa de Skins (casacos, chapéus e projéteis exclusivos)."""
+
+    def __init__(self, raw_player_surf, width=1280, height=720):
+        self.width = width
+        self.height = height
+        self.t = 0.0
+        self.selected_id = PLAYER_SKINS[0]["id"]
+        self.equipped_id = PLAYER_SKINS[0]["id"]
+        self.pose_idx = 0
+        self.facing_right = True
+        self._last_click_id = None
+        self._last_click_ms = 0
+        self.feedback_msg = ""
+        self.feedback_timer = 0.0
+        self.feedback_color = COL_GOLD
+
+        self.icon_lock = _make_lock_icon(scale=2)
+        self.icon_spoils = _make_spoils_icon(scale=2)
+
+        # Pré-renderiza previews e projéteis de todas as skins
+        self.card_anims = {}
+        self.stage_anims = {}
+        self.proj_icons = {}
+        for skin in PLAYER_SKINS:
+            sid = skin["id"]
+            self.card_anims[sid] = load_player_animations(raw_player_surf, scale=4, skin_id=sid)
+            self.stage_anims[sid] = load_player_animations(raw_player_surf, scale=5, skin_id=sid)
+            self.proj_icons[sid] = make_skin_projectile_sprites(sid)["icon"]
+
+    def open(self, current_skin_id):
+        sid = get_skin_info(current_skin_id)["id"]
+        self.equipped_id = sid
+        self.selected_id = sid
+        self.pose_idx = 0
+        self.facing_right = True
+        self._last_click_id = None
+        self._last_click_ms = 0
+        self.feedback_msg = ""
+        self.feedback_timer = 0.0
+
+    def set_feedback(self, msg, color=COL_GOLD, duration=2.4):
+        self.feedback_msg = msg
+        self.feedback_color = color
+        self.feedback_timer = duration
+
+    def update(self, dt):
+        self.t += dt
+        if self.feedback_timer > 0:
+            self.feedback_timer = max(0.0, self.feedback_timer - dt)
+
+    def get_layout(self):
+        pw, ph = 1120, 640
+        panel = pygame.Rect((self.width - pw) // 2, (self.height - ph) // 2 - 4, pw, ph)
+
+        body_top = panel.top + 86
+        body_h = 468
+        showcase = pygame.Rect(panel.left + 24, body_top, 376, body_h)
+        grid_box = pygame.Rect(showcase.right + 18, body_top, panel.right - 24 - (showcase.right + 18), body_h)
+
+        # Palco interno do preview (topo do showcase)
+        stage_rect = pygame.Rect(showcase.left + 14, showcase.top + 14, showcase.width - 28, 212)
+        flip_btn = pygame.Rect(stage_rect.right - 82, stage_rect.top + 8, 74, 26)
+
+        # Caixa do Projétil Exclusivo logo abaixo do nome
+        proj_box = pygame.Rect(showcase.left + 14, stage_rect.bottom + 42, showcase.width - 28, 86)
+
+        # Botões de pose (2 linhas x 3 colunas) na base do showcase
+        pose_btns = []
+        p_cols, p_rows = 3, 2
+        p_gap = 6
+        p_w = (showcase.width - 28 - p_gap * (p_cols - 1)) // p_cols
+        p_h = 28
+        p_y0 = showcase.bottom - 12 - p_rows * p_h - p_gap
+        for idx, (code, label) in enumerate(POSE_MODES):
+            r_i = idx // p_cols
+            c_i = idx % p_cols
+            rx = showcase.left + 14 + c_i * (p_w + p_gap)
+            ry = p_y0 + r_i * (p_h + p_gap)
+            pose_btns.append({"code": code, "label": label, "idx": idx, "rect": pygame.Rect(rx, ry, p_w, p_h)})
+
+        # Grade 4x2 de cards de skins
+        cards = []
+        cols, rows = 4, 2
+        gap_x, gap_y = 12, 12
+        inner_pad = 14
+        cw = (grid_box.width - inner_pad * 2 - gap_x * (cols - 1)) // cols
+        ch = (grid_box.height - inner_pad * 2 - gap_y * (rows - 1)) // rows
+        for idx, skin in enumerate(PLAYER_SKINS):
+            r_i = idx // cols
+            c_i = idx % cols
+            cx = grid_box.left + inner_pad + c_i * (cw + gap_x)
+            cy = grid_box.top + inner_pad + r_i * (ch + gap_y)
+            cards.append({"skin": skin, "rect": pygame.Rect(cx, cy, cw, ch)})
+
+        # Rodapé
+        btn_y = panel.bottom - 66
+        back_btn = pygame.Rect(panel.left + 28, btn_y, 200, 46)
+        shop_btn = pygame.Rect(panel.centerx - 122, btn_y, 244, 46)
+        equip_btn = pygame.Rect(panel.right - 308, btn_y, 280, 46)
+
+        return {
+            "panel": panel,
+            "showcase": showcase,
+            "stage": stage_rect,
+            "flip": flip_btn,
+            "proj_box": proj_box,
+            "pose_btns": pose_btns,
+            "grid_box": grid_box,
+            "cards": cards,
+            "back": back_btn,
+            "shop": shop_btn,
+            "equip": equip_btn,
+        }
+
+    def _get_preview_sprite(self, skin_id, animations_enabled=True):
+        anims = self.stage_anims[skin_id]
+        pack = anims["right" if self.facing_right else "left"]
+        if not animations_enabled:
+            return pack["idle"][0]
+        pose = POSE_MODES[self.pose_idx][0]
+        if pose == "idle":
+            if (self.t % 3.2) > 3.05:
+                return pack["idle"][2]
+            return pack["idle"][int(self.t * 2.2) % 2]
+        if pose == "walk":
+            return pack["walk"][int(self.t * 8.0) % 4]
+        if pose == "jump":
+            return pack["jump"] if math.sin(self.t * 4.5) >= 0 else pack["fall"]
+        if pose == "shoot":
+            return pack["shoot_idle"] if int(self.t * 2.0) % 2 == 0 else pack["shoot_walk"][int(self.t * 8.0) % 2]
+        if pose == "dash":
+            return pack["dash"]
+        if pose == "celebrate":
+            return pack["celebrate"][int(self.t * 5.5) % 2]
+        return pack["idle"][0]
+
+    def draw(self, surface, fonts, meta, mouse_pos=None, animations_enabled=True, allow_shop_jump=True):
+        dim = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        dim.fill((10, 8, 14, 202))
+        surface.blit(dim, (0, 0))
+
+        mouse = mouse_pos if mouse_pos is not None else pygame.mouse.get_pos()
+        layout = self.get_layout()
+        panel = layout["panel"]
+        draw_wooden_panel(surface, panel, bg_alpha=248)
+
+        # Cabeçalho + Saldo de Espólios no canto superior direito
+        draw_text_outlined(
+            surface,
+            "GUARDA-ROUPA & PROJÉTEIS",
+            fonts["title"],
+            COL_GOLD,
+            (panel.centerx - 55, panel.top + 32),
+            center=True,
+        )
+        draw_text_outlined(
+            surface,
+            "Cada roupa desbloqueada libera um projétil exclusivo com efeito próprio!",
+            fonts["small"],
+            COL_CREAM,
+            (panel.centerx - 55, panel.top + 64),
+            center=True,
+            offset=1,
+        )
+
+        spoils = int(meta.get("spoils", 0))
+        sp_box = pygame.Rect(panel.right - 238, panel.top + 20, 214, 44)
+        pygame.draw.rect(surface, (28, 20, 14), sp_box)
+        pygame.draw.rect(surface, COL_GOLD, sp_box, 2)
+        pygame.draw.rect(surface, COL_OUTLINE, sp_box.inflate(4, 4), 2)
+        surface.blit(self.icon_spoils, (sp_box.left + 12, sp_box.centery - self.icon_spoils.get_height() // 2))
+        draw_text_outlined(
+            surface,
+            f"ESPÓLIOS: {spoils}",
+            fonts["hud"],
+            COL_GOLD,
+            (sp_box.left + 38, sp_box.centery - fonts["hud"].get_height() // 2),
+            offset=1,
+        )
+
+        # --- Coluna Esquerda: Palco de Preview + Projétil Exclusivo ---
+        showcase = layout["showcase"]
+        pygame.draw.rect(surface, (28, 19, 14), showcase)
+        pygame.draw.rect(surface, COL_WOOD_LIGHT, showcase, 2)
+        pygame.draw.rect(surface, COL_OUTLINE, showcase.inflate(4, 4), 2)
+
+        sel_skin = get_skin_info(self.selected_id)
+        sel_unlocked = is_skin_unlocked(meta, self.selected_id)
+        sel_cost = get_skin_cost(self.selected_id)
+        accent = sel_skin["accent"]
+        stage = layout["stage"]
+
+        # Céu + chão da horta no palco de preview
+        pygame.draw.rect(surface, (42, 86, 128), stage)
+        pygame.draw.rect(surface, (60, 122, 166), (stage.left, stage.top + 42, stage.width, stage.height - 72))
+        grass_y = stage.bottom - 30
+        pygame.draw.rect(surface, (62, 148, 52), (stage.left, grass_y, stage.width, 12))
+        pygame.draw.rect(surface, (88, 182, 66), (stage.left, grass_y, stage.width, 4))
+        pygame.draw.rect(surface, (112, 72, 42), (stage.left, grass_y + 12, stage.width, 18))
+        pygame.draw.rect(surface, accent, stage, 3)
+        pygame.draw.rect(surface, COL_OUTLINE, stage.inflate(4, 4), 2)
+
+        # Tag da skin no canto superior esquerdo
+        tag_surf = fonts["small"].render(sel_skin["tag"], True, COL_WHITE)
+        tag_rect = pygame.Rect(stage.left + 8, stage.top + 8, tag_surf.get_width() + 14, 24)
+        pygame.draw.rect(surface, (24, 16, 14), tag_rect)
+        pygame.draw.rect(surface, accent, tag_rect, 2)
+        draw_text_outlined(surface, sel_skin["tag"], fonts["small"], accent, tag_rect.center, center=True, offset=1)
+
+        # Botão VIRAR
+        draw_pixel_button(
+            surface,
+            layout["flip"],
+            "VIRAR",
+            fonts["small"],
+            hovered=layout["flip"].collidepoint(mouse),
+            style="wood",
+        )
+
+        # Sombra + Herói animado no centro do palco
+        pose_code = POSE_MODES[self.pose_idx][0]
+        hop_y = 0
+        if animations_enabled and pose_code == "jump":
+            hop_y = -int(abs(math.sin(self.t * 4.5)) * 18)
+        elif animations_enabled and pose_code == "celebrate":
+            hop_y = -int(abs(math.sin(self.t * 5.5)) * 9)
+
+        foot_y = grass_y + 10
+        sh_w = max(44, 66 + hop_y)
+        sh_surf = pygame.Surface((sh_w, 15), pygame.SRCALPHA)
+        pygame.draw.ellipse(sh_surf, (18, 12, 8, 130), (0, 0, sh_w, 15))
+        surface.blit(sh_surf, (stage.centerx - sh_w // 2, foot_y - 7))
+
+        hero_spr = self._get_preview_sprite(self.selected_id, animations_enabled=animations_enabled)
+        surface.blit(hero_spr, hero_spr.get_rect(midbottom=(stage.centerx, foot_y + hop_y)))
+
+        # Nome da Skin + status de bloqueio
+        name_y = stage.bottom + 20
+        draw_text_outlined(surface, sel_skin["name"].upper(), fonts["h2"], COL_GOLD, (showcase.centerx, name_y), center=True)
+
+        # Caixa de Projétil Exclusivo da Skin
+        pbox = layout["proj_box"]
+        pygame.draw.rect(surface, (22, 15, 12), pbox)
+        pygame.draw.rect(surface, accent, pbox, 2)
+        proj = sel_skin["projectile"]
+        p_icon = self.proj_icons[self.selected_id]
+        icon_slot = pygame.Rect(pbox.left + 10, pbox.top + 14, 56, 58)
+        pygame.draw.rect(surface, (36, 26, 20), icon_slot)
+        pygame.draw.rect(surface, COL_WOOD_MID, icon_slot, 2)
+        if animations_enabled and proj.get("spin_speed", 0) > 0:
+            rot_icon = pygame.transform.rotate(p_icon, (self.t * 180.0) % 360.0)
+            surface.blit(rot_icon, rot_icon.get_rect(center=icon_slot.center))
+        else:
+            bob = int(math.sin(self.t * 4.0) * 2) if animations_enabled else 0
+            surface.blit(p_icon, p_icon.get_rect(center=(icon_slot.centerx, icon_slot.centery + bob)))
+
+        tx = icon_slot.right + 12
+        draw_text_outlined(surface, f"TIRO: {proj['name'].upper()}", fonts["small"], accent, (tx, pbox.top + 10), offset=1)
+        eff_lines = _wrap_lines(proj["effect"], fonts["small"], pbox.right - tx - 10)
+        for i, line in enumerate(eff_lines[:3]):
+            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (tx, pbox.top + 32 + i * 18), offset=1)
+
+        # Feedback rápido se tentou comprar sem espólios
+        if self.feedback_timer > 0 and self.feedback_msg:
+            draw_text_outlined(
+                surface,
+                self.feedback_msg,
+                fonts["small"],
+                self.feedback_color,
+                (showcase.centerx, pbox.bottom + 14),
+                center=True,
+                offset=1,
+            )
+        else:
+            status_txt = "DESBLOQUEADA!" if sel_unlocked else f"BLOQUEADA  •  CUSTO: {sel_cost} ESPÓLIOS"
+            status_col = COL_GREEN_LIGHT if sel_unlocked else (COL_GOLD if spoils >= sel_cost else COL_RED_LIGHT)
+            draw_text_outlined(
+                surface,
+                status_txt,
+                fonts["small"],
+                status_col,
+                (showcase.centerx, pbox.bottom + 14),
+                center=True,
+                offset=1,
+            )
+
+        # Botões de Pose
+        for pbtn in layout["pose_btns"]:
+            is_cur = pbtn["idx"] == self.pose_idx
+            draw_pixel_button(
+                surface,
+                pbtn["rect"],
+                pbtn["label"],
+                fonts["small"],
+                hovered=pbtn["rect"].collidepoint(mouse),
+                style="gold" if is_cur else "wood",
+            )
+
+        # --- Coluna Direita: Grade 4x2 de Skins ---
+        grid_box = layout["grid_box"]
+        pygame.draw.rect(surface, (28, 19, 14), grid_box)
+        pygame.draw.rect(surface, COL_WOOD_LIGHT, grid_box, 2)
+        pygame.draw.rect(surface, COL_OUTLINE, grid_box.inflate(4, 4), 2)
+
+        hover_any = (
+            layout["back"].collidepoint(mouse)
+            or layout["equip"].collidepoint(mouse)
+            or layout["flip"].collidepoint(mouse)
+            or (allow_shop_jump and layout["shop"].collidepoint(mouse))
+            or any(pb["rect"].collidepoint(mouse) for pb in layout["pose_btns"])
+        )
+
+        for card in layout["cards"]:
+            skin = card["skin"]
+            sid = skin["id"]
+            rect = card["rect"]
+            unlocked = is_skin_unlocked(meta, sid)
+            cost = get_skin_cost(sid)
+            is_sel = sid == self.selected_id
+            is_eq = sid == self.equipped_id
+            is_hov = rect.collidepoint(mouse)
+            if is_hov:
+                hover_any = True
+
+            lift = -3 if (is_hov or is_sel) else 0
+            dr = rect.move(0, lift)
+            pygame.draw.rect(surface, (16, 10, 8), rect.move(0, 4))
+
+            if unlocked:
+                bg_col = (54, 40, 28) if is_sel else ((44, 32, 24) if is_hov else (34, 24, 18))
+            else:
+                bg_col = (40, 30, 24) if is_sel else ((32, 24, 20) if is_hov else (24, 18, 16))
+            pygame.draw.rect(surface, bg_col, dr)
+
+            # Faixa colorida de destaque no topo do card
+            top_col = skin["accent"] if unlocked else (96, 86, 78)
+            pygame.draw.rect(surface, top_col, (dr.left + 3, dr.top + 3, dr.width - 6, 5))
+
+            border_col = (
+                COL_GOLD
+                if is_sel
+                else (COL_GREEN_LIGHT if is_eq else (COL_WOOD_LIGHT if is_hov else COL_WOOD_MID))
+            )
+            pygame.draw.rect(surface, COL_OUTLINE, dr, 3)
+            pygame.draw.rect(surface, border_col, dr.inflate(-4, -4), 2)
+
+            # Badge superior: EQUIPADA ou PREÇO + CADEADO
+            if is_eq:
+                badge = pygame.Rect(dr.left + 8, dr.top + 12, dr.width - 16, 20)
+                pygame.draw.rect(surface, (24, 72, 34), badge)
+                pygame.draw.rect(surface, COL_GREEN_LIGHT, badge, 1)
+                draw_text_outlined(surface, "EQUIPADA", fonts["small"], COL_GREEN_LIGHT, badge.center, center=True, offset=1)
+            elif not unlocked:
+                can_buy = spoils >= cost
+                badge = pygame.Rect(dr.left + 8, dr.top + 12, dr.width - 16, 20)
+                pygame.draw.rect(surface, (48, 36, 18) if can_buy else (30, 20, 18), badge)
+                pygame.draw.rect(surface, COL_GOLD if can_buy else COL_WOOD_MID, badge, 1)
+                surface.blit(self.icon_lock, (badge.left + 4, badge.centery - self.icon_lock.get_height() // 2))
+                draw_text_outlined(
+                    surface,
+                    f"{cost} ESP.",
+                    fonts["small"],
+                    COL_GOLD if can_buy else COL_MUTED,
+                    (badge.centerx + 8, badge.centery),
+                    center=True,
+                    offset=1,
+                )
+
+            # Sprite preview no centro do card
+            card_pack = self.card_anims[sid]["right"]
+            if animations_enabled and (is_sel or is_hov):
+                spr = card_pack["walk"][int(self.t * 6.5) % 4] if is_sel else card_pack["idle"][int(self.t * 2.5) % 2]
+            else:
+                spr = card_pack["idle"][0]
+            if not unlocked:
+                spr = spr.copy()
+                spr.fill((175, 168, 164, 255), special_flags=pygame.BLEND_RGBA_MULT)
+
+            spr_y = dr.bottom - 36
+            pygame.draw.ellipse(surface, (18, 12, 10), (dr.centerx - 24, spr_y - 6, 48, 11))
+            surface.blit(spr, spr.get_rect(midbottom=(dr.centerx, spr_y)))
+
+            # Mini ícone do projétil no canto inferior direito do card
+            mini_p = self.proj_icons[sid]
+            surface.blit(mini_p, mini_p.get_rect(center=(dr.right - 20, dr.bottom - 52)))
+
+            # Nome da skin na base do card
+            name_col = COL_GOLD if is_sel else (COL_CREAM if unlocked else COL_MUTED)
+            draw_text_outlined(
+                surface,
+                skin["name"],
+                fonts["small"],
+                name_col,
+                (dr.centerx, dr.bottom - 18),
+                center=True,
+                offset=1,
+            )
+
+        # --- Rodapé ---
+        draw_pixel_button(
+            surface,
+            layout["back"],
+            "VOLTAR (ESC)",
+            fonts["hud"],
+            hovered=layout["back"].collidepoint(mouse),
+            style="red",
+        )
+
+        if allow_shop_jump:
+            draw_pixel_button(
+                surface,
+                layout["shop"],
+                "OFICINA MELHORIAS",
+                fonts["hud"],
+                hovered=layout["shop"].collidepoint(mouse),
+                style="cyan",
+            )
+
+        if not sel_unlocked:
+            can_buy = spoils >= sel_cost
+            btn_lbl = f"DESBLOQUEAR ({sel_cost})" if can_buy else f"FALTAM {sel_cost - spoils} ESP."
+            btn_style = "gold" if can_buy else "wood"
+        elif self.selected_id == self.equipped_id:
+            btn_lbl = "USAR ESTA SKIN"
+            btn_style = "green"
+        else:
+            btn_lbl = "EQUIPAR & SALVAR"
+            btn_style = "green"
+
+        draw_pixel_button(
+            surface,
+            layout["equip"],
+            btn_lbl,
+            fonts["hud"],
+            hovered=layout["equip"].collidepoint(mouse),
+            style=btn_style,
+        )
+
+        draw_text_outlined(
+            surface,
+            "Setas/WASD: Navegar  |  ESPAÇO: Trocar Pose  |  ENTER: Desbloquear/Equipar  |  ESC: Voltar",
+            fonts["small"],
+            COL_CREAM,
+            (panel.centerx, panel.bottom + 18),
+            center=True,
+            offset=1,
+        )
+
+        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+
+    def handle_event(self, evento, meta, virtual_pos=None, sfx=None, allow_shop_jump=True):
+        """Retorna ('equip', skin_id), ('unlock', skin_id), ('open_shop', None), ('close', None) ou (None, None)."""
+        def _confirm_selected():
+            if is_skin_unlocked(meta, self.selected_id):
+                if sfx is not None:
+                    sfx.play("draft")
+                return ("equip", self.selected_id)
+            cost = get_skin_cost(self.selected_id)
+            spoils = int(meta.get("spoils", 0))
+            if spoils >= cost:
+                if sfx is not None:
+                    sfx.play("level_up")
+                return ("unlock", self.selected_id)
+            if sfx is not None:
+                sfx.play("click")
+            self.set_feedback(f"Espólios insuficientes! Faltam {cost - spoils}.", COL_RED_LIGHT)
+            return (None, None)
+
+        if evento.type == pygame.KEYDOWN:
+            ids = [s["id"] for s in PLAYER_SKINS]
+            cur_idx = ids.index(self.selected_id) if self.selected_id in ids else 0
+            if evento.key == pygame.K_ESCAPE:
+                if sfx is not None:
+                    sfx.play("click")
+                return ("close", None)
+            if evento.key == pygame.K_RETURN:
+                return _confirm_selected()
+            if evento.key == pygame.K_SPACE:
+                self.pose_idx = (self.pose_idx + 1) % len(POSE_MODES)
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            if evento.key in (pygame.K_RIGHT, pygame.K_d):
+                self.selected_id = ids[(cur_idx + 1) % len(ids)]
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            if evento.key in (pygame.K_LEFT, pygame.K_a):
+                self.selected_id = ids[(cur_idx - 1) % len(ids)]
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            if evento.key in (pygame.K_DOWN, pygame.K_s):
+                self.selected_id = ids[(cur_idx + 4) % len(ids)]
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            if evento.key in (pygame.K_UP, pygame.K_w):
+                self.selected_id = ids[(cur_idx - 4) % len(ids)]
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+
+        elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+            pos = virtual_pos if virtual_pos is not None else evento.pos
+            layout = self.get_layout()
+            if layout["back"].collidepoint(pos):
+                if sfx is not None:
+                    sfx.play("click")
+                return ("close", None)
+            if allow_shop_jump and layout["shop"].collidepoint(pos):
+                if sfx is not None:
+                    sfx.play("click")
+                return ("open_shop", None)
+            if layout["equip"].collidepoint(pos):
+                return _confirm_selected()
+            if layout["flip"].collidepoint(pos):
+                self.facing_right = not self.facing_right
+                if sfx is not None:
+                    sfx.play("click")
+                return (None, None)
+            for pbtn in layout["pose_btns"]:
+                if pbtn["rect"].collidepoint(pos):
+                    self.pose_idx = pbtn["idx"]
+                    if sfx is not None:
+                        sfx.play("click")
+                    return (None, None)
+            now_ms = pygame.time.get_ticks()
+            for card in layout["cards"]:
+                if card["rect"].collidepoint(pos):
+                    sid = card["skin"]["id"]
+                    if sid == self._last_click_id and (now_ms - self._last_click_ms) < 420:
+                        self.selected_id = sid
+                        return _confirm_selected()
+                    self.selected_id = sid
+                    self._last_click_id = sid
+                    self._last_click_ms = now_ms
+                    if sfx is not None:
+                        sfx.play("click")
+                    return (None, None)
+
+        return (None, None)

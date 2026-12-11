@@ -1,7 +1,10 @@
 import os
 import re
 import time
-import speech_recognition as sr
+try:
+    import speech_recognition as sr
+except Exception:
+    sr = None
 
 
 def cleanScreen():
@@ -81,6 +84,8 @@ def get_last_player_name(log_path='log.dat'):
 def nameInput():
     """Captura o nome do jogador por voz (sem travar com popups Tkinter).
     Retorna (nome, mensagem_erro)."""
+    if sr is None:
+        return None, "Reconhecimento de voz não instalado neste ambiente."
     recognizer = sr.Recognizer()
     try:
         with sr.Microphone() as source:

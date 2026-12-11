@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 build_pyinstaller/
 dist/
+config.json
+meta_progress.json
+savegame.json

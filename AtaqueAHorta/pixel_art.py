@@ -340,48 +340,101 @@ def draw_text_outlined(surface, text, font, color, pos, center=False, outline=CO
 
 
 class RetroSFX:
-    """Sintetiza efeitos sonoros retrô em memória sem depender de arquivos extras."""
+    """Sintetiza efeitos sonoros suaves e orgânicos em memória (sem bips estridentes)."""
+
+    # Cooldown mínimo (ms) para sons frequentes nunca virarem metralhadora irritante
+    MIN_INTERVAL_MS = {
+        "shoot": 75,
+        "boss_hit": 75,
+        "enemy_kill": 80,
+        "xp": 70,
+        "dodge": 130,
+        "explosion": 105,
+        "lightning": 135,
+        "crumble": 120,
+        "hover": 55,
+    }
 
     def __init__(self):
         self.enabled = True
         self.volume = 0.8
-        self.sounds = {}
+        self.sounds = {}  # name -> pygame.Sound ou lista de variações [Sound, ...]
+        self._last_play_ms = {}
+        self._var_cursor = {}
         try:
             if not pygame.mixer.get_init():
                 return
-            self.sounds["pickup"] = self._build_arpeggio([(523, 0.06), (659, 0.06), (784, 0.09)], 0.28)
-            self.sounds["golden"] = self._build_arpeggio(
-                [(659, 0.055), (784, 0.055), (1046, 0.06), (1318, 0.12)], 0.32
+
+            # --- Sons de combate frequentes: suaves, quentes, baixinhos e com variações de pitch ---
+            # Tiro: "thwip / pop" macio de semente (zero onda quadrada estridente!)
+            self.sounds["shoot"] = [
+                self._build_soft_pop(310, 128, 0.042, 0.085, noise_mix=0.22, cutoff=0.26),
+                self._build_soft_pop(340, 140, 0.040, 0.082, noise_mix=0.20, cutoff=0.28),
+                self._build_soft_pop(285, 118, 0.044, 0.085, noise_mix=0.24, cutoff=0.24),
+            ]
+            # Acerto em inimigo/chefe: "thud" abafado e satisfatório
+            self.sounds["boss_hit"] = [
+                self._build_soft_pop(195, 86, 0.048, 0.095, noise_mix=0.18, cutoff=0.22),
+                self._build_soft_pop(215, 94, 0.046, 0.090, noise_mix=0.16, cutoff=0.24),
+                self._build_soft_pop(178, 78, 0.050, 0.095, noise_mix=0.20, cutoff=0.20),
+            ]
+            # Morte de inimigo: "bloop" orgânico suave (tipo fruta/bolha)
+            self.sounds["enemy_kill"] = [
+                self._build_soft_pop(240, 440, 0.068, 0.115, noise_mix=0.10, cutoff=0.30),
+                self._build_soft_pop(270, 495, 0.065, 0.112, noise_mix=0.10, cutoff=0.30),
+                self._build_soft_pop(220, 405, 0.070, 0.115, noise_mix=0.10, cutoff=0.28),
+            ]
+            # Cristal de XP: gotinha/marimba pentatônica delicada que sobe suavemente
+            self.sounds["xp"] = [
+                self._build_marimba_note(523.25, 0.055, 0.068),
+                self._build_marimba_note(587.33, 0.055, 0.068),
+                self._build_marimba_note(659.25, 0.055, 0.068),
+                self._build_marimba_note(783.99, 0.055, 0.068),
+            ]
+            # Projétil inimigo batendo no chão: "puf" terroso super discreto (sem bip!)
+            self.sounds["dodge"] = [
+                self._build_soft_pop(122, 62, 0.045, 0.058, noise_mix=0.45, cutoff=0.14),
+                self._build_soft_pop(108, 56, 0.048, 0.055, noise_mix=0.48, cutoff=0.13),
+            ]
+
+            # --- Movimento e UI: toque de madeira e vento suave ---
+            self.sounds["click"] = self._build_soft_pop(420, 230, 0.032, 0.11, noise_mix=0.12, cutoff=0.28)
+            self.sounds["hover"] = self._build_marimba_note(440, 0.024, 0.045)
+            self.sounds["jump"] = self._build_soft_pop(230, 470, 0.095, 0.125, noise_mix=0.05, cutoff=0.32)
+            self.sounds["double_jump"] = self._build_soft_pop(330, 620, 0.095, 0.125, noise_mix=0.05, cutoff=0.34)
+            self.sounds["dash"] = self._build_whoosh(0.10, 0.13, f_start=260, f_end=520)
+            self.sounds["perfect_dodge"] = self._build_melody([(587.33, 0.045), (880.0, 0.085)], 0.16)
+
+            # --- Impactos & Poderes: encorpados e musicais (sem distorção aguda) ---
+            self.sounds["hit"] = self._build_soft_pop(175, 58, 0.20, 0.24, noise_mix=0.35, cutoff=0.18)
+            self.sounds["shield_break"] = self._build_soft_pop(540, 190, 0.16, 0.19, noise_mix=0.22, cutoff=0.28)
+            self.sounds["explosion"] = self._build_soft_pop(118, 38, 0.15, 0.18, noise_mix=0.55, cutoff=0.14)
+            self.sounds["lightning"] = self._build_whoosh(0.15, 0.18, f_start=720, f_end=150, rumble=True)
+            self.sounds["crumble"] = self._build_soft_pop(160, 74, 0.075, 0.08, noise_mix=0.50, cutoff=0.16)
+
+            # --- Coletáveis e Fanfarras (timbre quente de marimba/flauta 16-bit) ---
+            self.sounds["pickup"] = self._build_melody([(523.25, 0.05), (659.25, 0.05), (783.99, 0.085)], 0.17)
+            self.sounds["golden"] = self._build_melody(
+                [(587.33, 0.048), (783.99, 0.048), (987.77, 0.055), (1174.66, 0.11)], 0.19
             )
-            self.sounds["powerup"] = self._build_arpeggio(
-                [(440, 0.06), (554, 0.06), (659, 0.06), (880, 0.14)], 0.30
+            self.sounds["powerup"] = self._build_melody(
+                [(440.0, 0.055), (554.37, 0.055), (659.25, 0.055), (880.0, 0.12)], 0.18
             )
-            self.sounds["dodge"] = self._build_tone(420, 0.045, 0.10, wave="triangle")
-            self.sounds["hit"] = self._build_slide(220, 75, 0.22, 0.35, wave="square")
-            self.sounds["shield_break"] = self._build_slide(680, 260, 0.18, 0.28, wave="triangle")
-            self.sounds["level_up"] = self._build_arpeggio(
-                [(523, 0.07), (659, 0.07), (784, 0.07), (1046, 0.18)], 0.32
+            self.sounds["speed"] = self._build_melody(
+                [(523.25, 0.042), (659.25, 0.042), (783.99, 0.042), (1046.5, 0.095)], 0.17
             )
-            self.sounds["click"] = self._build_tone(640, 0.035, 0.16, wave="square")
-            self.sounds["hover"] = self._build_tone(520, 0.022, 0.07, wave="triangle")
-            self.sounds["dash"] = self._build_slide(340, 620, 0.08, 0.16, wave="triangle")
-            self.sounds["jump"] = self._build_slide(240, 560, 0.10, 0.18, wave="square")
-            self.sounds["double_jump"] = self._build_slide(380, 780, 0.10, 0.18, wave="square")
-            self.sounds["perfect_dodge"] = self._build_arpeggio([(784, 0.045), (1175, 0.08)], 0.24)
-            self.sounds["speed"] = self._build_arpeggio([(587, 0.045), (784, 0.045), (1046, 0.045), (1396, 0.10)], 0.28)
-            self.sounds["shoot"] = self._build_slide(660, 420, 0.045, 0.12, wave="square")
-            self.sounds["boss_hit"] = self._build_slide(300, 180, 0.04, 0.14, wave="triangle")
-            self.sounds["super_shot"] = self._build_arpeggio([(523, 0.04), (784, 0.04), (1046, 0.05), (1568, 0.12)], 0.30)
-            self.sounds["boss_defeat"] = self._build_arpeggio(
-                [(523, 0.08), (659, 0.08), (784, 0.08), (1046, 0.10), (1318, 0.22)], 0.34
+            self.sounds["super_shot"] = self._build_melody(
+                [(392.0, 0.04), (587.33, 0.04), (783.99, 0.05), (1046.5, 0.12)], 0.20
             )
-            self.sounds["lightning"] = self._build_slide(1400, 180, 0.16, 0.26, wave="square")
-            self.sounds["explosion"] = self._build_slide(190, 55, 0.14, 0.24, wave="square")
-            self.sounds["xp"] = self._build_tone(880, 0.032, 0.11, wave="triangle")
-            self.sounds["draft"] = self._build_arpeggio([(440, 0.06), (659, 0.06), (880, 0.14)], 0.28)
-            self.sounds["crumble"] = self._build_arpeggio([(260, 0.03), (175, 0.035), (115, 0.055)], 0.17)
-            self.sounds["gameover"] = self._build_arpeggio(
-                [(392, 0.12), (349, 0.12), (311, 0.14), (261, 0.28)], 0.30
+            self.sounds["level_up"] = self._build_melody(
+                [(523.25, 0.06), (659.25, 0.06), (783.99, 0.065), (1046.5, 0.16)], 0.21
+            )
+            self.sounds["draft"] = self._build_melody([(440.0, 0.055), (587.33, 0.055), (880.0, 0.12)], 0.17)
+            self.sounds["boss_defeat"] = self._build_melody(
+                [(523.25, 0.075), (659.25, 0.075), (783.99, 0.075), (1046.5, 0.095), (1318.5, 0.22)], 0.24
+            )
+            self.sounds["gameover"] = self._build_melody(
+                [(392.0, 0.11), (349.23, 0.11), (311.13, 0.13), (261.63, 0.26)], 0.21
             )
             self.set_volume(self.volume)
         except Exception:
@@ -389,63 +442,123 @@ class RetroSFX:
 
     def set_volume(self, volume):
         self.volume = max(0.0, min(1.0, float(volume)))
-        for snd in self.sounds.values():
-            try:
-                snd.set_volume(self.volume)
-            except Exception:
-                pass
+        eff = self.volume * 0.85
+        for item in self.sounds.values():
+            targets = item if isinstance(item, list) else [item]
+            for snd in targets:
+                try:
+                    snd.set_volume(eff)
+                except Exception:
+                    pass
 
-    def _build_samples(self, freq_fn, duration, volume, wave="square"):
-        freq_hz, _fmt, channels = pygame.mixer.get_init()
-        n = int(freq_hz * duration)
+    def _pack_mono(self, samples_float):
+        _freq_hz, _fmt, channels = pygame.mixer.get_init()
         buf = array.array("h")
-        amp = int(32767 * volume)
-        phase = 0.0
-        for i in range(n):
-            t = i / freq_hz
-            f = freq_fn(t, duration)
-            phase += 2.0 * math.pi * f / freq_hz
-            if wave == "square":
-                val = 1.0 if math.sin(phase) >= 0 else -1.0
-            elif wave == "triangle":
-                val = (2.0 / math.pi) * math.asin(math.sin(phase))
-            else:
-                val = math.sin(phase)
-            # Envelope suave para evitar cliques
-            env = min(1.0, i / max(1, int(freq_hz * 0.008)), (n - i) / max(1, int(freq_hz * 0.02)))
-            sample = int(amp * val * env)
+        for s in samples_float:
+            clamped = max(-0.98, min(0.98, s))
+            v = int(32767 * clamped)
             if channels == 2:
-                buf.append(sample)
-                buf.append(sample)
+                buf.append(v)
+                buf.append(v)
             else:
-                buf.append(sample)
+                buf.append(v)
         return buf
 
-    def _build_tone(self, freq, duration, volume, wave="square"):
-        buf = self._build_samples(lambda t, d: freq, duration, volume, wave)
-        return pygame.mixer.Sound(buffer=buf)
+    def _build_soft_pop(self, f_start, f_end, duration, volume, noise_mix=0.15, cutoff=0.25):
+        """Sintetiza um pop/thud suave com seno quente + ruído filtrado passa-baixa e decay exponencial."""
+        freq_hz, _fmt, _ch = pygame.mixer.get_init()
+        n = max(1, int(freq_hz * duration))
+        phase = 0.0
+        lp = 0.0
+        seed = int((f_start * 13 + f_end * 7) * 100) & 0xFFFF
+        out = []
+        atk_n = max(1, int(freq_hz * 0.004))
+        for i in range(n):
+            u = i / float(n)
+            # Curva exponencial de pitch (muito mais natural que linear!)
+            f = f_start * ((f_end / max(1.0, f_start)) ** u)
+            phase += 2.0 * math.pi * f / freq_hz
+            tone = 0.82 * math.sin(phase) + 0.18 * math.sin(phase * 2.0)
+            # Gerador determinístico rápido de ruído filtrado
+            seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+            noise = ((seed / 0xFFFFFFFF) * 2.0 - 1.0)
+            lp += cutoff * (noise - lp)
+            raw = (1.0 - noise_mix) * tone + noise_mix * lp
+            # Envelope: ataque instantâneo macio + decay exponencial natural
+            atk = min(1.0, i / float(atk_n))
+            dec = math.exp(-4.6 * u) * (1.0 - u ** 4)
+            out.append(raw * atk * dec * volume)
+        return pygame.mixer.Sound(buffer=self._pack_mono(out))
 
-    def _build_slide(self, f_start, f_end, duration, volume, wave="square"):
-        buf = self._build_samples(
-            lambda t, d: f_start + (f_end - f_start) * (t / max(d, 0.001)),
-            duration,
-            volume,
-            wave,
-        )
-        return pygame.mixer.Sound(buffer=buf)
+    def _build_whoosh(self, duration, volume, f_start=260, f_end=520, rumble=False):
+        """Sintetiza um whoosh de vento/raio macio sem aspereza."""
+        freq_hz, _fmt, _ch = pygame.mixer.get_init()
+        n = max(1, int(freq_hz * duration))
+        phase = 0.0
+        lp1 = 0.0
+        lp2 = 0.0
+        seed = int((f_start + f_end) * 31) & 0xFFFF
+        out = []
+        for i in range(n):
+            u = i / float(n)
+            f = f_start + (f_end - f_start) * u
+            phase += 2.0 * math.pi * f / freq_hz
+            seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+            noise = ((seed / 0xFFFFFFFF) * 2.0 - 1.0)
+            c = 0.24 if not rumble else 0.16
+            lp1 += c * (noise - lp1)
+            lp2 += (c * 0.65) * (lp1 - lp2)
+            body = math.sin(phase) * (0.45 if rumble else 0.28)
+            env = math.sin(math.pi * u) ** 0.7 * math.exp(-2.2 * u)
+            out.append((lp2 * 0.85 + body) * env * volume)
+        return pygame.mixer.Sound(buffer=self._pack_mono(out))
 
-    def _build_arpeggio(self, notes, volume):
-        full = array.array("h")
+    def _build_marimba_samples(self, freq, duration, volume):
+        """Nota musical suave estilo marimba/kalimba (combina perfeitamente com a música de fundo)."""
+        freq_hz, _fmt, _ch = pygame.mixer.get_init()
+        n = max(1, int(freq_hz * duration))
+        phase = 0.0
+        atk_n = max(1, int(freq_hz * 0.005))
+        out = []
+        for i in range(n):
+            u = i / float(n)
+            phase += 2.0 * math.pi * freq / freq_hz
+            # Fundamental quente + 2º harmônico suave que decai mais rápido
+            val = 0.80 * math.sin(phase) + 0.16 * math.sin(phase * 2.0) * math.exp(-6.0 * u) + 0.04 * math.sin(phase * 3.0) * math.exp(-9.0 * u)
+            atk = min(1.0, i / float(atk_n))
+            dec = math.exp(-3.4 * u) * (1.0 - u ** 3)
+            out.append(val * atk * dec * volume)
+        return out
+
+    def _build_marimba_note(self, freq, duration, volume):
+        return pygame.mixer.Sound(buffer=self._pack_mono(self._build_marimba_samples(freq, duration, volume)))
+
+    def _build_melody(self, notes, volume):
+        full = []
         for freq, dur in notes:
-            full.extend(self._build_samples(lambda t, d, f=freq: f, dur, volume, wave="square"))
-        return pygame.mixer.Sound(buffer=full)
+            full.extend(self._build_marimba_samples(freq, dur, volume))
+        return pygame.mixer.Sound(buffer=self._pack_mono(full))
 
     def play(self, name):
         if not self.enabled:
             return
-        snd = self.sounds.get(name)
-        if snd:
-            try:
-                snd.play()
-            except Exception:
-                pass
+        item = self.sounds.get(name)
+        if not item:
+            return
+        min_gap = self.MIN_INTERVAL_MS.get(name, 0)
+        if min_gap > 0:
+            now_ms = pygame.time.get_ticks()
+            if (now_ms - self._last_play_ms.get(name, -9999)) < min_gap:
+                return
+            self._last_play_ms[name] = now_ms
+
+        if isinstance(item, list):
+            idx = self._var_cursor.get(name, 0) % len(item)
+            self._var_cursor[name] = idx + 1
+            snd = item[idx]
+        else:
+            snd = item
+        try:
+            snd.play()
+        except Exception:
+            pass
