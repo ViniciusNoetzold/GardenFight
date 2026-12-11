@@ -95,6 +95,12 @@ AtaqueAHorta/
 
 ---
 
+## 🗺️ Roadmap & Próximos Passos
+
+Confira o plano completo de evoluções futuras (Baús com Roleta, Elites, Febre da Horta, Canteiros Vivos, Conquistas, Relíquias e mais) em [`ROADMAP.md`](ROADMAP.md).
+
+---
+
 ## 📜 Licença
 
 Sinta-se à vontade para usar, modificar e distribuir para fins educacionais e pessoais.
