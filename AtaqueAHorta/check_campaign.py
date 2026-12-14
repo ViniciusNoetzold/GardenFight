@@ -90,6 +90,61 @@ def check(game, pygame, scenes):
     assert len(fingerprints)==6 and rng==random.getstate()
     game.settings.update(flags)
 
+    import enemy_life
+    with patch("random.random",return_value=.98):
+        for i,pool in enumerate(game.stage_enemies):
+            for j,spec in enumerate(pool):
+                m = game._spawn_stage_enemy(i,j,4)
+                assert m.species==spec["id"] and m.species in enemy_life.EYES
+                assert (m.wing_frame is not None)==(m.species in enemy_life.WINGS)
+                before = pygame.image.tostring(m.sprite,"RGBA")
+                m.age = .5
+                m.hurt = .12
+                enemy_life.pose(m,m.sprite)
+                assert pygame.image.tostring(m.sprite,"RGBA")==before
+        game.minions.clear()
+        guard = game._spawn_stage_enemy(1,2,4,True,"guardião")
+        flower = game._spawn_stage_enemy(1,2,4,True,"florido")
+        ally = game._spawn_stage_enemy(2,1,4)
+        ally.x,ally.y = 480,200
+        guard.x,guard.y = 517,218
+        ally.hp=ally.max_hp=100
+        game._damage_minion(ally,20,480,200,from_proc=True)
+        assert ally.hp==85
+        guard.x=960
+        game._damage_minion(ally,20,480,200,from_proc=True)
+        assert ally.hp==65
+        flower.hp=flower.max_hp//2
+        half=flower.hp
+        assert not enemy_life.grow(flower,.8)
+        assert enemy_life.grow(flower,.81) and flower.hp==half+flower.max_hp//4
+        flower.hp=1
+        assert not enemy_life.grow(flower,5) and flower.hp==1
+        ally.target_y=200
+        ally.dive_cooldown=0
+        ally.update(.02,1920,1,830,980)
+        assert ally.telegraph_timer>0 and ally.dive_target==(830,936)
+        game.draw_gameplay(game.screen)
+        ally.update(.7,1920,1,1800,950)
+        assert ally.diving
+        for _ in range(160):
+            ally.update(.02,1920,1,1800,950)
+            if ally.dive_duration<=0:
+                break
+        assert abs(ally.x-830)<.01 and abs(ally.y-936)<.01
+        game.settings["animations_enabled"]=True
+        game._damage_minion(ally,100,830,936,from_proc=True)
+        assert game.fallen and ally not in game.minions
+        game.draw_gameplay(game.screen)
+        enemy_life.update_fallen(game,.5)
+        assert not game.fallen
+        game.settings["animations_enabled"]=False
+        game._damage_minion(flower,100,517,218,from_proc=True)
+        assert not game.fallen
+        game.minions.clear()
+    game.settings.update(flags)
+    random.setstate(rng)
+    print("OK: 18 espécies aéreas, 4 pares de asas, Guardião, Florido, alvo fixo e derrotas.")
     from campaign_map import route_progress
     from dialogue_voice import VOICES
     from settings_ui import normalize_settings

@@ -1,5 +1,17 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.0.7 — Pragas em movimento
+
+- Os inimigos ganham animações de entrada, reações ao dano e uma breve queda quando são derrotados. Pulgões, mariposas, vespas e morcegos batem as asas.
+- Os voadores mudam de ritmo conforme o bioma. Na Horta Ensolarada eles desaceleram para mirar. Na Horta Vulcânica aceleram depois do disparo.
+- **Guardião** protege inimigos comuns próximos. Os vínculos azuis indicam quem recebe 25% menos dano. Ataques perfurantes e o especial ignoram a proteção.
+- **Florido** começa a se curar ao chegar à metade da vida. Depois de 1,6 s em velocidade normal, recupera até 25% da vida máxima. Isso acontece uma única vez.
+- O mergulho agora tem um alvo fixo. Saia do círculo marcado durante o aviso. A Formiga Explosiva mostra o raio da explosão antes de detonar.
+
+## Como jogar no Windows
+
+Baixe **AtaqueAHorta.exe** ou extraia o ZIP do Windows em uma pasta com permissão de escrita. Para atualizar, feche o jogo e substitua apenas o executável na pasta atual. Mantenha seus arquivos de progresso no mesmo lugar. O arquivo **SHA256SUMS.txt** permite verificar os dois downloads.
+
 ## Campanha v4.0.6 — Os sete mundos da horta
 
 Esta edição segue a numeração da campanha e incorpora os recursos da edição Roguelike v5.2.0.

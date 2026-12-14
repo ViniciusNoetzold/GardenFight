@@ -32,6 +32,7 @@ from campaign_map import CampaignMap, WAVES, phase_label, phase_number
 from dialogue_voice import DialogueVoice
 import dialogue_stage
 import biomes
+import enemy_life
 from campaign_music import CampaignMusic
 import campaign_cinema as cinema
 from boss_duel import Duel
@@ -553,6 +554,10 @@ class MinionEnemy:
         self.is_elite = bool(is_elite)
         self.elite_mod = elite_mod
         self.elite_split_child = bool(elite_split_child)
+        self.species = self.wing_frame = None
+        self.age = self.hurt = self.after_shot = 0.
+        self.bloom_left = None
+        self.bloom_used = False
 
         if archetype == "tank":
             self.target_y = float(random.randint(155, 255))
@@ -594,6 +599,9 @@ class MinionEnemy:
         return self.archetype in ("chaser", "acid_slug", "hopper", "boom_ant", "pill_bug")
 
     def update(self, dt, width, slow_factor, player_x=None, player_y=None, ground_y=674):
+        self.age += dt
+        self.hurt = max(0.,self.hurt-dt)
+        self.after_shot = max(0.,self.after_shot-dt*slow_factor)
         if self.slow_timer > 0:
             self.slow_timer = max(0.0, self.slow_timer - dt)
         if self.melee_cd > 0:
@@ -710,29 +718,29 @@ class MinionEnemy:
                 self.telegraph_timer = max(0.0, self.telegraph_timer - step_dt)
                 if self.telegraph_timer <= 0:
                     self.diving = True
-                    tx = player_x if player_x is not None else self.x
-                    ty = ground_y - 78
-                    dx = tx - self.x
-                    dy = max(120.0, ty - self.y)
-                    dist = max(1.0, math.hypot(dx, dy))
-                    spd = 360.0
-                    self.dive_vx = (dx / dist) * spd
-                    self.dive_vy = (dy / dist) * spd
-                self.fire_timer -= step_dt
+                    dx, dy = self.dive_target[0]-self.x, self.dive_target[1]-self.y
+                    self.dive_duration = max(.1, math.hypot(dx,dy)/425)
+                    self.dive_vx = dx/self.dive_duration
+                    self.dive_vy = dy/self.dive_duration
                 return
-            elif self.diving:
-                self.x += self.dive_vx * step_dt
-                self.y += self.dive_vy * step_dt
-                self.x = max(44.0, min(width - 44.0, self.x))
-                if self.y >= ground_y - 84:
-                    self.y = float(ground_y - 84)
+            if self.diving:
+                if self.dive_duration <= 0:
                     self.diving = False
                     self.dive_cooldown = random.uniform(3.2, 5.0)
+                else:
+                    duration = min(step_dt,self.dive_duration)
+                    self.x += self.dive_vx*duration
+                    self.y += self.dive_vy*duration
+                    self.dive_duration -= duration
+                    return
+            self.dive_cooldown -= step_dt
+            if self.dive_cooldown <= 0 and abs(self.y-self.target_y)<28:
+                tx = player_x if player_x is not None else self.x
+                ty = player_y if player_y is not None else ground_y
+                self.dive_target = (max(44,min(width-44,tx)), max(self.y+90,ty-44))
+                self.telegraph_timer = .68
+                self.fire_timer = max(.6,self.fire_timer)
                 return
-            else:
-                self.dive_cooldown -= step_dt
-                if self.dive_cooldown <= 0 and self.y >= self.target_y - 12:
-                    self.telegraph_timer = 0.55
 
         if self.y < self.target_y:
             self.y += 175.0 * step_dt
@@ -743,7 +751,7 @@ class MinionEnemy:
             self.y += math.sin(self.phase) * amp * step_dt
             self.y = max(84.0, min(375.0, self.y))
 
-        self.x += self.vx * step_dt
+        self.x += enemy_life.drift(self,player_x if player_x is not None else width/2) * step_dt
         if self.x < 100:
             self.x = 100
             self.vx = abs(self.vx)
@@ -1736,6 +1744,7 @@ class AtaqueAHortaGame:
 
         self.projectiles = []
         self.minions = []
+        self.fallen = []
         self.xp_gems = []
         self.collectibles = []
         self.particles = []
@@ -2006,6 +2015,7 @@ class AtaqueAHortaGame:
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.fallen.clear()
         self.moles.clear()
         self.scythes.clear()
         self.whip_slashes.clear()
@@ -2109,6 +2119,7 @@ class AtaqueAHortaGame:
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.fallen.clear()
         self.moles.clear()
         self.scythes.clear()
         self.whip_slashes.clear()
@@ -2148,6 +2159,7 @@ class AtaqueAHortaGame:
         self.projectiles.clear()
         self.player_shots.clear()
         self.minions.clear()
+        self.fallen.clear()
         self.moles.clear()
         self.scythes.clear()
         self.whip_slashes.clear()
@@ -3303,7 +3315,7 @@ class AtaqueAHortaGame:
                 is_elite = True
 
             if is_elite:
-                elite_mod = elite_mod_override or random.choice(("veloz", "blindado", "divisor"))
+                elite_mod = elite_mod_override or random.choice(enemy_life.MODS)
                 nw = max(24, int(round(spr.get_width() * 1.32)))
                 nh = max(24, int(round(spr.get_height() * 1.32)))
                 spr = pygame.transform.scale(spr, (nw, nh))
@@ -3316,8 +3328,13 @@ class AtaqueAHortaGame:
                 score_val = spec["score"] * 3
                 xp_cnt = max(3, spec["xp_gems"] + 2)
                 self.sfx.play("elite_spawn")
+                message, color = {
+                    "guardião": ("GUARDIÃO • Protege aliados próximos", enemy_life.GUARD),
+                    "florido": ("FLORIDO • Cura-se uma vez", enemy_life.BLOOM),
+                }.get(elite_mod, (f"ELITE {elite_mod.upper()}!", COL_PURPLE))
                 self.floating_texts.append(
-                    FloatingText(x, 108, f"ELITE {elite_mod.upper()}!", COL_PURPLE, self.font_float, life=1.3, pop_scale=1.25)
+                    FloatingText(max(275,min(self.WORLD_W-275,x)), 215, message, color,
+                                 self.font_float, life=1.7, vy=-31, pop_scale=1.15)
                 )
 
         enemy = MinionEnemy(
@@ -3337,6 +3354,8 @@ class AtaqueAHortaGame:
             elite_mod=elite_mod,
             elite_split_child=is_split_child,
         )
+        enemy.species = spec["id"] if archetype == spec["archetype"] else archetype
+        enemy.wing_frame = enemy_life.wings(enemy)
         self.minions.append(enemy)
         return enemy
 
@@ -3359,7 +3378,7 @@ class AtaqueAHortaGame:
             scale = 1 + depth * .018 + max(0,depth-8)*.006
             enemy.hp = enemy.max_hp = round(enemy.max_hp * scale)
             enemy.fire_interval /= 1 + depth * .009
-        if self.selected_mode == "CAMPAIGN" and self.stage_index == 4 and phase_number(w) == 2:
+        if self.selected_mode == "CAMPAIGN" and self.stage_index == 4 and phase_number(w) == 2 and not enemy.is_elite:
             enemy.elite_mod = "blindado"
         if self.selected_mode == "CAMPAIGN" and self.stage_index == 2 and phase_number(w) == 1:
             enemy.vx *= 1.25
@@ -4676,6 +4695,8 @@ class AtaqueAHortaGame:
                 and (self.player_x-minion.x)*minion.vx > 0):
             self.quest.say("Armadura! Ataque pelas costas ou use o especial.", 1.3)
             return
+        if (not (is_super or armor_pierce) and enemy_life.protected(minion,self.minions)):
+            final_dmg = max(1,round(final_dmg*.75))
         if minion.elite_mod == "blindado" and not is_crit:
             final_dmg = max(1, int(round(final_dmg * 0.68)))
         if minion.archetype == "armored_beetle" and not (armor_pierce or is_crit or is_super or from_proc):
@@ -4686,6 +4707,7 @@ class AtaqueAHortaGame:
         minion.hp -= final_dmg
         self._record_dps(final_dmg)
         minion.hit_flash = 0.08
+        minion.hurt = .19
         if not from_proc:
             if minion.hp > 0:
                 self.sfx.play("armor_clang" if armored_hit else "boss_hit")
@@ -4714,6 +4736,7 @@ class AtaqueAHortaGame:
 
         if minion.hp <= 0 and minion in self.minions:
             self.minions.remove(minion)
+            enemy_life.defeated(self,minion)
             if self.attempt and not self.on_ground:
                 self.attempt.count("air")
             self.sfx.play("enemy_kill")
@@ -5128,6 +5151,8 @@ class AtaqueAHortaGame:
                 self.shake_timer = max(0.0, self.shake_timer - dt * 0.5)
             return
 
+        if self.fallen:
+            enemy_life.update_fallen(self,dt)
         if self.fury_elapsed is not None:
             self.fury_elapsed += dt
             self.dialogue_voice.update(self.fury_elapsed, 36, self.settings)
@@ -5734,6 +5759,9 @@ class AtaqueAHortaGame:
                 continue
             m_ground_y = self._find_safe_floor_y(m.x, half_w=20)
             m.update(dt, self.WORLD_W, slow_factor * ev_spd_m, player_x=self.player_x, player_y=self.player_y, ground_y=m_ground_y)
+            if enemy_life.grow(m,dt*slow_factor):
+                self.sfx.play("heal_pulse")
+                self.floating_texts.append(FloatingText(m.x,m.y-52,"FLORESCEU!",enemy_life.BLOOM,self.font_small))
             if m.archetype == "healer_bee":
                 m.heal_timer -= dt * slow_factor
                 if m.heal_timer <= 0:
@@ -5790,6 +5818,7 @@ class AtaqueAHortaGame:
                 max_enemy_proj = min(28, 10 + extra_sh * 3 + (self.infinite_wave // 4 if self.is_infinite_like() else 2))
                 if len(self.projectiles) >= max_enemy_proj:
                     continue
+                m.after_shot = .38
                 cfg = self.boss_configs[m.kind_idx]
                 dx = self.player_x - m.x
                 dy = max(140.0, self.player_y - m.y)
@@ -6518,7 +6547,11 @@ class AtaqueAHortaGame:
             "veloz": COL_GOLD,
             "blindado": COL_CYAN,
             "divisor": COL_PURPLE,
+            "guardião": enemy_life.GUARD,
+            "florido": enemy_life.BLOOM,
         }
+        if anim_on:
+            enemy_life.draw_fallen(self,world)
         for m in self.minions:
             spr = m.flash_sprite if m.hit_flash > 0 else m.sprite
             if self.quest.route == "zero" and not self.quest.fight:
@@ -6527,6 +6560,8 @@ class AtaqueAHortaGame:
                     pygame.draw.rect(spr, COL_CYAN, spr.get_rect(), 2)
                 elif self.campaign_wave <= 2 and anim_on and int(t_now*5)%2:
                     spr = m.flash_sprite
+            if anim_on and not (self.quest.route=="zero" and self.campaign_wave==5):
+                spr = enemy_life.pose(m,spr)
             if m.archetype == "pill_bug" and abs(m.roll_angle) > 1.0:
                 spr = pygame.transform.rotate(spr, m.roll_angle)
             elif m.is_ground_melee() and not m.facing_right:
@@ -6542,24 +6577,20 @@ class AtaqueAHortaGame:
                 pygame.draw.circle(eaura, (*ecol, 64), (erad + 4, erad + 4), erad)
                 pygame.draw.circle(eaura, (*ecol, 210), (erad + 4, erad + 4), erad, 3)
                 world.blit(eaura, (mr.centerx - erad - 4, mr.centery - erad - 4))
+            enemy_life.signals(self,world,m,mr,anim_on)
             world.blit(spr, mr)
             # Telegrafia clara: perseguidor carregando bote (!) ou inimigo do céu prestes a atirar!
-            if m.lunge_telegraph > 0:
+            if m.lunge_telegraph > 0 or m.telegraph_timer>0:
                 pulse_r = int(max(mr.width, mr.height) * 0.56 + math.sin(t_now * 28.0) * 4)
                 pygame.draw.circle(world, (255, 72, 42), mr.center, pulse_r, 3)
                 pygame.draw.circle(world, COL_RED, (int(m.x), mr.top - 16), 10)
-                draw_text_outlined(world, "!", self.font_small, COL_WHITE, (int(m.x), mr.top - 16), center=True, offset=1)
+                draw_text_outlined(world, "!", self.font_hud, COL_WHITE, (int(m.x), mr.top - 16), center=True, offset=1)
             elif (not m.is_ground_melee()) and 0.0 < m.fire_timer <= 0.42:
                 prog = 1.0 - (m.fire_timer / 0.42)
                 r_ch = max(4, int(13 - prog * 7))
                 cy_ch = mr.bottom + 3
                 pygame.draw.circle(world, COL_OUTLINE, (int(m.x), cy_ch), r_ch + 2, 2)
                 pygame.draw.circle(world, COL_GOLD if prog < 0.65 else COL_RED_LIGHT, (int(m.x), cy_ch), r_ch, 2)
-            if m.telegraph_timer > 0 and int(t_now * 20) % 2 == 0:
-                aim_col = (255, 68, 72)
-                pygame.draw.line(world, aim_col, (int(m.x), mr.bottom), (int(self.player_x), int(self.player_y - 44)), 2)
-                pygame.draw.circle(world, COL_RED, (int(m.x), mr.top - 16), 10)
-                draw_text_outlined(world, "!", self.font_small, COL_WHITE, (int(m.x), mr.top - 16), center=True, offset=1)
             # Mini barra de HP acima do minion ferido ou Elite
             if m.hp < m.max_hp or m.is_elite:
                 bw = 54 if m.is_elite else 38
@@ -6571,7 +6602,10 @@ class AtaqueAHortaGame:
             if m.is_elite:
                 ecol = elite_colors.get(m.elite_mod, COL_GOLD)
                 etag = f"[{(m.elite_mod or 'ELITE').upper()}]"
-                draw_text_outlined(world, etag, self.font_small, ecol, (int(m.x), mr.top - 22), center=True, offset=1)
+                label_y = mr.top - (44 if m.lunge_telegraph>0 or m.telegraph_timer>0 else 24)
+                if label_y<115:
+                    label_y = mr.bottom+32
+                draw_text_outlined(world, etag, self.font_hud, ecol, (int(m.x), label_y), center=True, offset=2)
 
         # Toupeiras Furtivas na terra/blocos
         for ml in self.moles:
