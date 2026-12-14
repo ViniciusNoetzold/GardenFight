@@ -1320,6 +1320,10 @@ def _build_debug_stickman_animations(scale):
         "dash": dash,
         "hurt": hurt,
         "celebrate": celebrate,
+        "run": walk, "run_fire": shoot_walk,
+        "rest": [idle[1], idle[2], idle[0]], "apex": jump,
+        "land": [idle[1], idle[0]], "brake": fall, "collect": celebrate[0],
+        "cast": [shoot_idle, celebrate[1]], "win": [idle[1], *celebrate, celebrate[0]],
     }
     return {"right": right, "left": _flip_pack(right)}
 
@@ -1495,7 +1499,44 @@ def load_player_animations(raw_player_surf, scale=4, skin_id="classic"):
 
     celebrate_frames = [_make_celebrate(0), _make_celebrate(1)]
 
+    # Poses articuladas na mesma grade, com as botas ancoradas na base.
+    def action(body, lean, legs, arms, face=None, pose="walk"):
+        frame = _new_canvas()
+        for front, (stride,lift) in enumerate(legs):
+            _draw_leg(frame, pal, base, (10 if front else 5)+DX, 24+DY-lift,
+                      is_front=bool(front), knee_up=lift>0, stride=stride)
+        x, y = 6+DX+lean, body+DY
+        _draw_torso_core(frame, x, y, pose=pose)
+        _draw_head(frame, x-4, y-13, pose=pose, face_fn=face)
+        for front, gesture in enumerate(arms):
+            _draw_arm(frame, pal, x+(7 if front else -2), y+1,
+                      raised=gesture=="up", spread=gesture if isinstance(gesture,int) else 0,
+                      side="front" if front else "back")
+        return frame
+
+    run = [
+        action(16,1,((-2,1),(2,0)),(1,-2)),
+        action(17,1,((-1,2),(0,0)),(0,-1)),
+        action(15,1,((1,2),(-1,1)),(-2,1)),
+        action(16,1,((2,0),(-2,1)),(-2,2)),
+        action(17,1,((0,0),(-1,2)),(-1,0)),
+        action(15,1,((-1,1),(1,2)),(1,-1)),
+    ]
+    land = [action(19,1,((-1,0),(1,0)),(-2,1),_close_eyes),
+            action(18,0,((-1,0),(1,0)),(-1,1),_eyes_focus)]
+    salute = action(17,0,((0,0),(0,0)),(0,"up"),_happy_face)
     native_right = {
+        "run": run,
+        "run_fire": [_make_shoot(f,3+DX,h+DY) for f,h in zip(run,(3,4,2,3,4,2))],
+        "apex": action(15,0,((-1,2),(1,2)),(-2,2),_eyes_up,"jump"),
+        "land": land,
+        "brake": action(18,-1,((0,0),(2,0)),(-1,2),_eyes_focus,"dash"),
+        "collect": salute,
+        "cast": [action(18,0,((-1,0),(1,0)),(-1,1),_eyes_focus),
+                 action(16,0,((-1,0),(1,0)),("up","up"),_eyes_up,"celebrate")],
+        "rest": [action(17,0,((0,0),(0,0)),(0,0),_eyes_up),
+                 action(18,0,((0,0),(0,0)),(0,0),_close_eyes),idle_0],
+        "win": [land[0],_make_celebrate(1),_make_celebrate(3),salute],
         "idle": [idle_0, idle_1, idle_blink],
         "walk": walk_frames,
         "jump": jump_f,

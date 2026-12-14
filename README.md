@@ -6,18 +6,22 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com 2ª fase de Fúria, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.0.7-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
+[![Versão](https://img.shields.io/badge/versão-v4.0.8-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame-2.6-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.0.7)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.0.8)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
 
-## Campanha v4.0.7
+## Campanha v4.0.8
+
+A corrida acompanha os passos do Defensor. Ele agora reage à aterrissagem, à coleta de itens e à vitória sobre os chefes. Cada skin tem um emblema próprio na esquiva e no especial.
+
+![Estudo de poses do Defensor com Chapéu de Palha](docs/screenshots/poses-408.png)
 
 Os inimigos reagem ao dano e mudam de ritmo em cada bioma. Observe os vínculos azuis do Guardião, o anel de cura do Florido e o alvo marcado antes de um mergulho.
 
@@ -56,7 +60,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.0.7)
+## ✨ Principais Recursos (v4.0.8)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |

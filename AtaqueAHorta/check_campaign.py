@@ -227,20 +227,47 @@ def check(game, pygame, scenes):
             game.draw_story_cutscene()
 
     from player_sprites import PLAYER_SKINS
+    import hero_motion
+    assert set(hero_motion.MARKS)=={s["id"] for s in PLAYER_SKINS}
+    game.settings.update(animations_enabled=True, particles_enabled=True)
     for skin in PLAYER_SKINS:
         game._load_stage(0, announce=False)
         game.apply_player_skin(skin["id"], persist=False, allow_locked=True)
+        assert hero_motion.emblem(skin["id"]).get_bounding_rect().width>0
+        for side in ("left","right"):
+            pack=game.player_anims[side]
+            boxes=game._get_player_hitboxes(pack["idle"][0])[1:]
+            for pose in ("run","run_fire","rest","win","cast","land","apex","brake","collect"):
+                frames=pack[pose] if isinstance(pack[pose],list) else [pack[pose]]
+                for frame in frames:
+                    assert frame.get_bounding_rect().height>0
+                    assert game._get_player_hitboxes(frame)[1:]==boxes
         game.boss_bob_t = 1.2
         game.boss_recoil = .1
         assert game._get_boss_rect()[0].centery == int(game.boss_y)
         game.boss_hp = 78
         game.super_charge = game.super_max
         game._fire_super_attack()
+        assert game.motion.cast>0
+        game.motion.draw(game,game.world_surface)
         game._update_ult_effects(.36)
         assert game.super_charge < game.super_max, skin["id"]
         game.ult_effects.clear()
 
     game.apply_player_skin("classic", persist=False)
+    game.motion=hero_motion.Motion()
+    game.celebrate_timer=1.2
+    game.pending_post="post1"
+    game.stage_clear_timer=1.6
+    game.hitstop_timer=0
+    game.entrance_time=None
+    first=game._get_current_player_sprite()
+    game.update_playing(.2)
+    assert game.motion.win>0 and game._get_current_player_sprite() is not first
+    game.settings["animations_enabled"]=False
+    assert game._get_current_player_sprite() is game.player_anims["right" if game.facing_right else "left"]["idle"][0]
+    game.settings["animations_enabled"]=True
+    print("OK: 12 skins, poses espelhadas, colisões, especiais e comemoração.")
     game.start_new_game()
     skip()
     skip()

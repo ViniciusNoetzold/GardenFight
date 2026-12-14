@@ -1,5 +1,17 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.0.8 — O Defensor em movimento
+
+- A corrida acompanha a distância percorrida, inclusive enquanto o Defensor atira.
+- O salto tem uma pose no ponto mais alto. O Defensor dobra os joelhos ao pousar e freia depois da esquiva.
+- Novas reações de descanso, recuperação após dano e coleta de itens. Durante o descanso e a subida de nível, os losangos mostram a evolução do personagem em grupos de três níveis, até cinco marcas.
+- Cada skin tem um emblema em pixel art que acompanha a esquiva, a coleta e o especial. Desative as partículas para ocultar esses efeitos.
+- O Defensor comemora a vitória antes do diálogo seguinte. As poses mantêm as áreas de dano e de coleta.
+
+## Como jogar no Windows
+
+Baixe **AtaqueAHorta.exe** ou extraia o ZIP em uma pasta com permissão de escrita. Para atualizar, feche o jogo e substitua somente o executável na pasta atual. Mantenha os arquivos de progresso no mesmo lugar. Confira os downloads pelo **SHA256SUMS.txt**.
+
 ## Campanha v4.0.7 — Pragas em movimento
 
 - Os inimigos ganham animações de entrada, reações ao dano e uma breve queda quando são derrotados. Pulgões, mariposas, vespas e morcegos batem as asas.

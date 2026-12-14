@@ -33,6 +33,7 @@ from dialogue_voice import DialogueVoice
 import dialogue_stage
 import biomes
 import enemy_life
+import hero_motion
 from campaign_music import CampaignMusic
 import campaign_cinema as cinema
 from boss_duel import Duel
@@ -1682,6 +1683,7 @@ class AtaqueAHortaGame:
         self.facing_right = True
         self.walk_phase = 0.0
         self.anim_t = 0.0
+        self.motion = hero_motion.Motion()
         self.shoot_anim_timer = 0.0
         self.hurt_anim_timer = 0.0
         self.celebrate_timer = 0.0
@@ -2888,6 +2890,7 @@ class AtaqueAHortaGame:
             del self.particles[: len(self.particles) - 200]
 
     def _spawn_landing_dust(self, y_surf, fall_vy):
+        self.motion.land = .16 if fall_vy>420 else .09
         if not self.settings.get("particles_enabled", True) or fall_vy <= 180:
             return
         dust_cols = ((188, 154, 114), (225, 208, 175), (160, 126, 90))
@@ -3027,6 +3030,7 @@ class AtaqueAHortaGame:
         if self.xp >= self.xp_to_next:
             self.xp -= self.xp_to_next
             self.xp_level += 1
+            self.motion.level = .9
             self.xp_to_next = int(self.xp_to_next * 1.38 + 95)
             has_evo_ready = bool(self.build.available_evolutions())
             title = f"SUBIU PARA O NÍVEL {self.xp_level}!"
@@ -3432,24 +3436,7 @@ class AtaqueAHortaGame:
         pack = self.player_anims["right" if self.facing_right else "left"]
         if not self.settings.get("animations_enabled", True):
             return pack["idle"][0]
-        if self.hurt_anim_timer > 0:
-            return pack["hurt"]
-        if self.dash_timer > 0:
-            return pack["dash"]
-        if self.celebrate_timer > 0:
-            return pack["celebrate"][int(self.anim_t * 6.5) % 2]
-        if not self.on_ground:
-            return pack["jump"] if self.player_vy < 40 else pack["fall"]
-        if abs(self.player_vx) > 35:
-            if self.shoot_anim_timer > 0:
-                return pack["shoot_walk"][int(self.anim_t * 9.0) % 2]
-            rate = 13.0 if self.speed_timer > 0 else 9.5
-            return pack["walk"][int(self.anim_t * rate) % 4]
-        if self.shoot_anim_timer > 0:
-            return pack["shoot_idle"]
-        if (self.anim_t % 3.4) > 3.26:
-            return pack["idle"][2]
-        return pack["idle"][int(self.anim_t * 2.2) % 2]
+        return self.motion.sprite(self,pack)
 
     @property
     def boss_y(self):
@@ -4175,6 +4162,7 @@ class AtaqueAHortaGame:
             self.attempt.count("super")
         self.super_charge = 0.0
         self.shoot_anim_timer = 0.34
+        self.motion.cast = .62
         self.shake_timer = 0.26
         self.shake_intensity = 7
         self.sfx.play("super_shot")
@@ -5151,6 +5139,7 @@ class AtaqueAHortaGame:
                 self.shake_timer = max(0.0, self.shake_timer - dt * 0.5)
             return
 
+        self.motion.update(self,dt)
         if self.fallen:
             enemy_life.update_fallen(self,dt)
         if self.fury_elapsed is not None:
@@ -5160,6 +5149,7 @@ class AtaqueAHortaGame:
                 self.fury_elapsed = None
                 self.dialogue_voice.stop()
         if self.pending_post:
+            self.celebrate_timer = max(0., self.celebrate_timer-dt)
             self.stage_banner_timer = 0
             self.stage_clear_timer -= dt
             self.shake_timer = max(0, self.shake_timer - dt)
@@ -6377,6 +6367,7 @@ class AtaqueAHortaGame:
         self.xp_gems.append(XPGem(cx, gy - 10, value=1, tiny=True))
 
     def _apply_collectible(self, item):
+        self.motion.pickup = .38
         x, y = item.x, item.y - 18
         if item.kind == "tomato":
             self.streak += 2
@@ -6712,7 +6703,11 @@ class AtaqueAHortaGame:
         if self.invuln_timer > 0 and self.dash_timer <= 0:
             show_player = (int(self.invuln_timer * 14) % 2) == 0
         p_sprite = self._get_current_player_sprite()
+        if anim_on and self.celebrate_timer>0:
+            show_player = True
         if show_player:
+            if anim_on:
+                self.motion.draw(self,world)
             p_rect = p_sprite.get_rect(midbottom=(int(self.player_x), int(self.player_y)))
             if self.combo_fever_active:
                 frad = int(48 + (math.sin(t_now * 9.0) * 4 if anim_on else 0))
@@ -6726,7 +6721,9 @@ class AtaqueAHortaGame:
                 world.blit(dash_spr, p_rect)
             else:
                 world.blit(p_sprite, p_rect)
-                self._draw_player_weapon(world)
+                if not anim_on or not (self.celebrate_timer or self.motion.cast>.29 or
+                                       self.motion.rest>=4 or (self.motion.pickup and not self.shoot_anim_timer)):
+                    self._draw_player_weapon(world)
 
             if self.speed_timer > 0:
                 pygame.draw.ellipse(world, COL_GOLD, (p_rect.left - 4, int(self.player_y) - 10, p_rect.width + 8, 16), 2)
