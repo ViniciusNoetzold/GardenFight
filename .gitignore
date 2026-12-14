@@ -8,3 +8,5 @@ dist/
 config.json
 meta_progress.json
 savegame.json
+campanha.json
+campanha.json.tmp

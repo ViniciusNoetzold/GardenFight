@@ -61,6 +61,7 @@ DEFAULT_SETTINGS = {
     "sfx_enabled": True,
     "sfx_volume": 80,
     "voice_enabled": False,
+    "dialogue_blips": True,
     "fullscreen": False,
     "aspect_mode": "16:9",
     "graphics_quality": "high",
@@ -91,6 +92,7 @@ def normalize_settings(raw):
         "music_enabled",
         "sfx_enabled",
         "voice_enabled",
+        "dialogue_blips",
         "fullscreen",
         "smooth_scale",
         "particles_enabled",
@@ -234,20 +236,21 @@ class SettingsUI:
 
         controls = {}
 
-        # Coluna Esquerda: Áudio & Acessibilidade (9 linhas)
+        # Coluna Esquerda: Áudio & Acessibilidade (10 linhas)
         audio_rows = [
             ("audio_master", "SOM GERAL", "toggle"),
             ("music_enabled", "MÚSICA FUNDO", "toggle"),
             ("music_volume", "VOL. MÚSICA", "volume"),
             ("sfx_enabled", "EFEITOS (SFX)", "toggle"),
             ("sfx_volume", "VOL. EFEITOS", "volume"),
+            ("dialogue_blips", "VOZES 8-BIT", "toggle"),
             ("player_name", "NICKNAME", "text"),
             ("combat_text_mode", "TEXTOS COMBATE", "combat_text"),
             ("colorblind_mode", "MODO DALTÔNICO", "toggle"),
             ("show_dps", "BARRA DE DPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(audio_rows):
-            ry = col_top + 44 + idx * 46
+            ry = col_top + 44 + idx * 42
             lx = left_box.left + 18
             if kind in ("toggle", "text", "combat_text"):
                 btn = pygame.Rect(left_box.right - 170, ry, 152, 32)
@@ -371,7 +374,7 @@ class SettingsUI:
         controls = layout["controls"]
         audio_muted = not draft.get("audio_master", True)
         for key, item in controls.items():
-            label_col = COL_MUTED if (audio_muted and key in ("music_enabled", "music_volume", "sfx_enabled", "sfx_volume", "voice_enabled")) else COL_CREAM
+            label_col = COL_MUTED if (audio_muted and key in ("music_enabled", "music_volume", "sfx_enabled", "sfx_volume", "dialogue_blips")) else COL_CREAM
             draw_text_outlined(
                 surface,
                 item["label"],

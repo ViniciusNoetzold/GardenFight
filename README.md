@@ -6,20 +6,26 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com 2ª fase de Fúria, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v5.2.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
+[![Versão](https://img.shields.io/badge/versão-v4.0.6-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame-2.6-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v5.2.0)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.0.6)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
 
+## Campanha v4.0.6
+
+A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos da edição Roguelike v5.2.0. Escolha **História → Mapa de fases** para iniciar ou retomar a aventura. O jogo salva o progresso na pasta do executável.
+
+![Os sete mundos da campanha e duas etapas do Canteiro Zero](docs/screenshots/mundos-406.png)
+
 ## 📸 Galeria de Prints
 
-### 🏡 Menu Principal & Seletor de Mapas do Modo Infinito
+### 🏡 Menu principal na edição Roguelike v5.2.0
 <p align="center">
   <img src="docs/screenshots/menu.png" alt="Menu Principal — Ataque à Horta" width="880" />
 </p>
@@ -46,12 +52,12 @@
 
 ---
 
-## ✨ Principais Recursos (v5.2.0)
+## ✨ Principais Recursos (v4.0.6)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |
 | :--- | :--- |
-| **Campanha** | História em **6 biomas únicos**, cada um com 5 ondas progressivas, elites, eventos e um Chefe exclusivo. |
+| **Campanha** | **7 mundos, 21 fases e 63 estrelas**, com rotas alternativas, missões, mini-chefes, desafios opcionais e salvamento automático. |
 | **Infinito** | Hordas acumulativas sem fim com chefes nas ondas `10, 20, 30` e a cada `15` ondas depois. Permite **escolher qualquer um dos 6 mapas** ou usar o modo **`ROTATIVO (5 ONDAS)`**! |
 | **Desafio Diário** | Seed fixa por data (mesma skin, relíquia, praga e ondas para todos) + bônus diário de Espólios. |
 | **Arcade** | *Boss Rush* direto contra os 6 chefes, no estilo clássico sem cartas. |

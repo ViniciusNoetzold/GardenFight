@@ -183,7 +183,7 @@ class GamepadManager:
         if b == 1:  # B / Circle
             return pygame.K_ESCAPE
         if b == 2:  # X / Square
-            if state == "UPGRADE_DRAFT":
+            if state in ("STORY_MAP","UPGRADE_DRAFT"):
                 return pygame.K_r
             if state == "SKINS":
                 return pygame.K_SPACE

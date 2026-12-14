@@ -1,5 +1,21 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.0.6 — Os sete mundos da horta
+
+Esta edição segue a numeração da campanha e incorpora os recursos da edição Roguelike v5.2.0.
+
+- Explore 21 fases em sete mundos, com rotas alternativas, progresso automático e 63 estrelas.
+- Veja o sol baixar na fronteira, as gotas caírem na estufa e a iluminação mudar nas ruínas. O Canteiro Zero mistura memórias dos outros mundos.
+- Enfrente seis mini-chefes, sete chefes da história e dois desafios opcionais.
+- Acompanhe 46 cenas com reações do Defensor, chamadas do Rádio Cocoricó e 28 vozes sintetizadas.
+- Ouça as trilhas de batalha ganharem uma segunda camada na fúria dos chefes. Nos diálogos, a música dá espaço às vozes e às pausas cômicas.
+
+## Como jogar no Windows
+
+Baixe **AtaqueAHorta.exe** ou extraia o ZIP do Windows para uma pasta com permissão de escrita. Abra o executável e escolha **História → Mapa de fases**. O pacote inclui as músicas e os gráficos.
+
+Para atualizar, feche o jogo e faça uma cópia dos seus arquivos de progresso. Substitua somente o executável na pasta em que você já joga. O arquivo **SHA256SUMS.txt** permite conferir os downloads.
+
 ## v5.2.0 — Seletor de Mapa no Infinito, Zoom da Câmera, Texto Clean & Ctrl+V
 
 ### Novidades & Qualidade de Vida

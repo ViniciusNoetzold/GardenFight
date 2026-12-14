@@ -1,0 +1,662 @@
+"""Teste de integração sem janela. Rode com o mesmo Python de jogar_dev.bat."""
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+
+def check(game, pygame, scenes):
+    def skip():
+        game._handle_story_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+
+    game.selected_mode = "CAMPAIGN"
+    game.player_name = "Ana"
+    game.state = "MENU"
+    def key(k):
+        return pygame.event.Event(pygame.KEYDOWN, key=k)
+    menu = game.menu_scene
+    game.draw_menu()
+    game._handle_menu_event(key(pygame.K_DOWN))
+    game._handle_menu_event(key(pygame.K_RETURN))
+    assert menu.page == "defender" and not game._menu_rects()["play"]
+    game.draw_menu()
+    game._handle_menu_event(key(pygame.K_ESCAPE))
+    game._handle_menu_event(key(pygame.K_ESCAPE))
+    assert menu.page == "extras" and game._menu_rects()["quit"]
+    game.draw_menu()
+    game._handle_menu_event(key(pygame.K_ESCAPE))
+    game._handle_menu_event(key(pygame.K_RIGHT))
+    assert game.selected_mode == "INFINITE"
+    game.draw_menu()
+    game._handle_menu_event(key(pygame.K_LEFT))
+    assert game.selected_mode == "CAMPAIGN"
+    game.start_new_game()
+    assert game.state == "STORY_MAP"
+    game.story_menu.draw(game)
+    game.story_menu.select(game, 1)
+    assert game.state == "STORY_MAP"
+    game.story_menu.select(game, 0)
+    assert game.scene_key == "prologue"
+    from story_data import COMIC_BREAKS
+    import match_hud
+    for scene, indices in COMIC_BREAKS.items():
+        for index in indices:
+            assert scenes[scene][index][1]
+    game.settings.update(audio_master=True, music_enabled=True, music_volume=70)
+    game._sync_campaign_music(.5)
+    quiet = pygame.mixer.music.get_volume()
+    assert 0 < quiet < .16
+    game.scene_line = 2
+    game._show_line()
+    game._sync_campaign_music(.06)
+    assert pygame.mixer.music.get_busy() and pygame.mixer.music.get_volume() == 0
+    game.dialogue_voice.update(.04, game.story_speed, game.settings)
+    assert game.dialogue_voice.note == 1
+    game.scene_line = 3
+    game._show_line()
+    game._sync_campaign_music(.09)
+    assert 0 < pygame.mixer.music.get_volume() < quiet
+    skip()
+    skip()
+    assert game.state == "PLAYING"
+    game._sync_campaign_music(1)
+    assert pygame.mixer.music.get_volume() > quiet
+    from unittest.mock import patch
+    with patch.object(game, "to_virtual_pos", side_effect=lambda pos: pos):
+        game._handle_playing_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=match_hud.PAUSE.center))
+    assert game.state == "PAUSED"
+    game.draw_pause()
+    game._handle_pause_event(key(pygame.K_ESCAPE))
+    assert game.state == "PLAYING"
+
+    # O fundo não altera o sorteio da partida e deve ficar estático sem animações.
+    import random
+    import biomes
+    background = pygame.Surface((game.WORLD_W,game.WORLD_H))
+    flags = game.settings.copy()
+    game.settings.update(animations_enabled=False, particles_enabled=False)
+    rng = random.getstate()
+    fingerprints = set()
+    for world in range(6):
+        background.blit(game.stage_maps[world],(0,0))
+        biomes.weather(game,background,world)
+        first = pygame.image.tostring(background,"RGB")
+        fingerprints.add(hash(first))
+        game.ambient_life.t += 1
+        background.blit(game.stage_maps[world],(0,0))
+        biomes.weather(game,background,world)
+        assert first==pygame.image.tostring(background,"RGB")
+    assert len(fingerprints)==6 and rng==random.getstate()
+    game.settings.update(flags)
+
+    from campaign_map import route_progress
+    from dialogue_voice import VOICES
+    from settings_ui import normalize_settings
+
+    assert normalize_settings({"voice_enabled": False})["dialogue_blips"]
+    assert not normalize_settings({"dialogue_blips": False})["dialogue_blips"]
+    samples = set()
+    for speaker in VOICES:
+        voice = game.dialogue_voice
+        voice.begin(speaker, "Teste")
+        voice.update(.04, 40, {"audio_master": False})
+        voice.update(.04, 40, {"dialogue_blips": False})
+        assert voice.note == 0
+        voice.update(.04, 40, {"sfx_volume": 50})
+        assert voice.note == 1 and voice.sound.get_volume() == .5
+        samples.add(voice.sound.get_raw())
+        voice.stop()
+    assert len(samples) == len(VOICES)
+    assert {speaker for scene in scenes.values() for speaker,_ in scene} <= VOICES.keys()
+    reactions = set()
+    for punctuation in ("!", "?", "…", "♥"):
+        voice.begin("DEFENSOR", punctuation + " (reação)")
+        voice.update(.04,40,game.settings)
+        voice.update(1,40,game.settings)
+        assert voice.note == 1 and voice.channel
+        reactions.add(voice.sound.get_raw())
+        voice.stop()
+    assert len(reactions)==4
+    assert route_progress(1, 0) == 0 and route_progress(5, 1) == 1
+    for wave in range(1, 5):
+        assert route_progress(wave, 1) == route_progress(wave + 1, 0)
+
+    game._open_upgrade_draft("Teste", "Teste")
+    rect = game.draft_ui.get_card_rects(3)[0]
+    game.to_virtual_pos = lambda pos: pos
+    def mouse(event, pos=rect.center):
+        game._handle_draft_event(pygame.event.Event(event,button=1,pos=pos))
+    mouse(pygame.MOUSEBUTTONDOWN)
+    mouse(pygame.MOUSEBUTTONUP)
+    assert game.state=="UPGRADE_DRAFT"
+    game.draft_ready = 0
+    game.draft_wait_release = True
+    mouse(pygame.MOUSEBUTTONDOWN)
+    mouse(pygame.MOUSEBUTTONUP)
+    assert game.state=="UPGRADE_DRAFT"
+    mouse(pygame.MOUSEBUTTONDOWN)
+    mouse(pygame.MOUSEBUTTONUP,(0,0))
+    game.draft_ready = 0
+    assert game.state=="UPGRADE_DRAFT"
+    mouse(pygame.MOUSEBUTTONDOWN)
+    mouse(pygame.MOUSEBUTTONUP)
+    assert game.state=="PLAYING"
+    del game.to_virtual_pos
+    import dialogue_stage
+    game.settings.update(audio_master=True, dialogue_blips=True, sfx_enabled=True, animations_enabled=True)
+    game._scene("intro1")
+    assert game.dialogue_voice.radio_channel is not None
+    game._handle_story_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
+    assert game.dialogue_voice.radio_channel is None and game.scene_line == 0
+    game._handle_story_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
+    assert game.scene_line == 1 and game.dialogue_voice.radio_channel is None
+    game.settings.update(animations_enabled=False, sfx_enabled=False)
+    game._scene("intro1")
+    assert game.dialogue_voice.radio_channel is None
+    assert game._visible_letters() == game.story_length
+    game.draw_story_cutscene()
+    game.settings.update(animations_enabled=True, sfx_enabled=True)
+    assert dialogue_stage.partner("intro3",6) == "XERIFE MANDACARU"
+    assert dialogue_stage.partner("post7",2) == "VÓ ZU"
+    for key, scene in scenes.items():
+        game._scene(key)
+        for index in range(len(scene)):
+            game.scene_line = index
+            game._show_line()
+            game.story_elapsed = 10
+            long_name = scene[index][1].replace("{NOME}", "W"*16)
+            lines = game._wrap_text(long_name,game.font_dialogue,880)
+            assert len(lines)<=4 and all(game.font_dialogue.size(line)[0]<=880 for line in lines), (key,index)
+            game.reaction_time = .3
+            game.draw_story_cutscene()
+
+    from player_sprites import PLAYER_SKINS
+    for skin in PLAYER_SKINS:
+        game._load_stage(0, announce=False)
+        game.apply_player_skin(skin["id"], persist=False, allow_locked=True)
+        game.boss_bob_t = 1.2
+        game.boss_recoil = .1
+        assert game._get_boss_rect()[0].centery == int(game.boss_y)
+        game.boss_hp = 78
+        game.super_charge = game.super_max
+        game._fire_super_attack()
+        game._update_ult_effects(.36)
+        assert game.super_charge < game.super_max, skin["id"]
+        game.ult_effects.clear()
+
+    game.apply_player_skin("classic", persist=False)
+    game.start_new_game()
+    skip()
+    skip()
+    from garden_quest import MINI_WAVES
+    from campaign_music import WORLDS
+    game.settings.update(music_enabled=True, audio_master=True, music_volume=70)
+    themes = set()
+
+    def check_sequences():
+        from boss_duel import Duel
+        kind = game.current_boss()["id"]
+        assert game.duel.kind==kind
+        old_hp = game.boss_hp
+        safe = pygame.Rect(-200,0,26,54)
+        for phase,ratio in enumerate((1,.44,.22)):
+            game.boss_hp = int(game.boss_max_hp*ratio)
+            for cycle in range(2):
+                duel = Duel(game,kind)
+                duel.round = cycle
+                duel.update(game,2,safe)
+                assert duel.phase==phase and duel.state=="warn", (kind,phase,duel.state,game.quest.dash)
+                for step in range(len(duel.pattern)):
+                    assert duel.state=="warn" and duel.lead>=.85
+                    assert duel.zones and duel.step==step
+                    duel.draw(game.world_surface,game.font_hud)
+                    duel.hud(game.screen,game.font_hud,640,120)
+                    rects = [r.copy() for r in duel.zones]
+                    duel.update(game,duel.timer+.001,safe)
+                    assert duel.state=="strike" and duel.zones==rects
+                    duel.draw(game.world_surface,game.font_hud)
+                    duel.update(game,duel.timer+.001,safe)
+                assert duel.exposed and not duel.zones
+                duel.update(game,2,safe)
+                assert duel.state=="wait"
+        game.boss_hp = old_hp
+
+    def check_theme():
+        from campaign_cinema import DURATION
+        assert game.entrance_time is None
+        game._scene(game.scene_key)
+        game.scene_line = len(scenes[game.scene_key])-1
+        game._show_line()
+        game.story_elapsed = .14
+        game.draw_story_cutscene()
+        game.story_elapsed = 100
+        game._handle_story_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_RETURN))
+        assert game.entrance_time == 0
+        before = (game.boss_hp, game.boss_x, game.lives, game.super_charge, game.boss_attack_timer)
+        game._handle_playing_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_e))
+        for dt in (.18,.76,.98):
+            game.update_playing(dt)
+            game.draw_gameplay(game.screen)
+        assert before == (game.boss_hp, game.boss_x, game.lives, game.super_charge, game.boss_attack_timer)
+        if len(themes)%2:
+            game._handle_playing_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_SPACE))
+        else:
+            game.update_playing(DURATION)
+        assert game.entrance_time is None
+        game._sync_campaign_music(.1)
+        assert game.track == game.current_boss()["id"]+".ogg", game.track
+        themes.add(game.track)
+        check_sequences()
+        base,extra = game.music.pair
+        assert base.get_busy() and extra.get_busy() and extra.get_volume()==0
+        original = base.get_sound()
+        hp = game.boss_hp
+        game.boss_hp=1
+        game._sync_campaign_music(.25)
+        assert 0 < extra.get_volume() < base.get_volume()
+        game.draw_gameplay(game.screen)
+        game._sync_campaign_music(.6)
+        assert extra.get_volume() > base.get_volume()
+        previous = game.scene_key, game.scene_line
+        game.state = "STORY_CUTSCENE"
+        game.scene_key, game.scene_line = "pre1", 2
+        game._sync_campaign_music(.06)
+        assert base.get_volume() == extra.get_volume() == 0
+        assert base.get_busy() and extra.get_busy()
+        game.scene_key, game.scene_line = previous
+        game.state="PAUSED"
+        game._sync_campaign_music()
+        assert game.music.paused
+        game.state="PLAYING"
+        game.settings["audio_master"]=False
+        game._sync_campaign_music()
+        assert game.music.paused
+        game.settings["audio_master"]=True
+        game.boss_hp=hp
+        game._sync_campaign_music(1)
+        assert not game.music.paused and original is base.get_sound()
+        assert extra.get_volume()==0
+
+    def settle():
+        for i in range(70):
+            if i==12:
+                game.draw_gameplay(game.screen)
+            if game.state=="STORY_CUTSCENE":
+                break
+            game.update_playing(.02)
+        assert game.state=="STORY_CUTSCENE", game.state
+    for stage in range(7):
+        if stage < 6:
+            game.state = "PLAYING"
+            game._start_campaign_stage(stage, show_story=False)
+            game._sync_campaign_music()
+            assert game.track==WORLDS[stage] and pygame.mixer.music.get_busy()
+            game.transition_active = True
+            game.transition_target_stage = stage
+            game.transition_alpha = 240
+            game.draw_gameplay(game.screen)
+            game.transition_active = False
+            game.transition_alpha = 0
+            for wave in range(1, 6):
+                assert game.campaign_wave == wave
+                assert game.wave_progress == 0
+                game._spawn_minion()
+                game._update_phase_hazards(4.1)
+                game.draw_hud(game.screen)
+                for kind, number, x in game.quest.items[:]:
+                    game.player_x = x
+                    game.player_y = game._find_safe_floor_y(x)
+                    game.quest.collect(game)
+                    assert number in game.meta[kind]
+                if game.quest.blocked:
+                    assert game.quest.crates or game.quest.remaining > 0
+                    game.quest.remaining = 0
+                    for box in game.quest.crates[:]:
+                        game.quest.break_crate(game,box)
+                game.minions.clear()
+                game.wave_pending_spawns = 0
+                game.stage_clear_timer = .005
+                game.hitstop_timer = 0
+                game.update_playing(.016)
+                if wave == MINI_WAVES[stage]:
+                    assert game.scene_key==f"mini{stage+1}", (game.scene_key,stage,wave,game.state)
+                    skip()
+                    check_theme()
+                    for t in (.3, 1.9, 3.55, 5.7):
+                        game.quest.clock=t
+                        game.update_playing(.02)
+                        game._boss_fire_pattern()
+                        game.draw_gameplay(game.screen)
+                    game.quest.guard = game.quest.hidden = False
+                    game._damage_boss(9999, 800,500,from_proc=True)
+                    if game.quest.pilot:
+                        game._damage_boss(9999,800,500,from_proc=True)
+                    settle()
+                    assert game.scene_key==f"won{stage+1}"
+                while game.state in ("STORY_CUTSCENE","STORY_MAP"):
+                    if game.state=="STORY_MAP":
+                        assert game.path_pending
+                        game.story_menu.draw(game)
+                        game.story_menu.choose(game,2 if game.story_menu.fork==2 else stage%3)
+                        game.story_menu.confirm(game,0)
+                        game.story_menu.update(game,1)
+                        assert not game.path_pending
+                    else:
+                        skip()
+        else:
+            assert game.scene_key == "pre7"
+            skip()
+        assert game.boss_alive
+        check_theme()
+        for ratio in (1, .45):
+            game.boss_hp = int(game.boss_max_hp * ratio)
+            for _ in range(6):
+                game.boss_attack_timer = .12
+                game.update_playing(.016)
+                game.draw_gameplay(game.screen)
+                game._boss_fire_pattern()
+            if stage == 6 and ratio == 1:
+                game.register.update(game, 2.51)
+                game.draw_gameplay(game.screen)
+                game.register.update(game, 2.5)
+                assert game.register.buff
+                game.save_current_game()
+                game.continue_saved_game()
+                assert game.register
+        assert game.boss_phase2_announced
+        game._on_boss_defeated()
+        for tick in range(60):
+            if game.state == "STORY_CUTSCENE":
+                break
+            game.update_playing(.02)
+            if tick == 20:
+                game.draw_gameplay(game.screen)
+        assert game.scene_key == f"post{stage + 1}"
+        skip()
+
+    assert game.scene_key == "fair"
+    skip()
+    assert game.scene_key == "signal"
+    skip()
+    assert game.state == "VICTORY"
+    assert {"straw_farmer", "wizard", "cowboy", "winter_parka", "explorer", "royal_lord"} <= set(game.meta["unlocked_skins"])
+    game.draw_victory()
+    assert game.meta["campaign_clear"]
+    assert len(game.meta["pages"])==6 and len(game.meta["proofs"])==18
+    game.open_encyclopedia("VICTORY","DIARY")
+    game.encyclopedia_ui.draw(game.screen,game.menu_fonts,game.meta)
+    game.start_challenge("zero")
+    assert game.track==WORLDS[6]
+    skip()
+    for wave in range(1,6):
+        game.draw_gameplay(game.screen)
+        game.minions.clear()
+        game.wave_pending_spawns = 0
+        game.stage_clear_timer = .005
+        game.update_playing(.016)
+        if game.state=="STORY_CUTSCENE":
+            skip()
+    assert game.quest.fight=="zero"
+    check_theme()
+    game._damage_boss(9999, 900,400,from_proc=True)
+    assert game.quest.comfort and game.boss_hp==1
+    game.duel.update(game,3,pygame.Rect(0,0,1,1))
+    assert not game.duel.zones
+    game._sync_campaign_music()
+    assert game.track==WORLDS[6] and not game.music.pair
+    game.draw_gameplay(game.screen)
+    game.player_x = game.boss_x
+    game.player_y = game._find_safe_floor_y(game.player_x)
+    game.player_vx = 0
+    game.on_ground = True
+    for _ in range(120):
+        game.update_playing(.05)
+        if game.pending_post:
+            break
+    settle()
+    skip()
+    skip()
+    assert game.meta["true_end"]
+    import phase_stars as stars
+    from meta_progression import load_meta_progress, normalize_meta_progress
+    assert all(stars.mask(game,i)&stars.CLEAR for i in range(21)), game.meta["phase_stars"]
+    assert load_meta_progress()["phase_stars"]==game.meta["phase_stars"]
+    assert set(game.story_menu.data["zero_starts"])=={"0","1","2"}
+    before_melon = stars.total(game)
+    game.start_challenge("melon")
+    skip()
+    check_theme()
+    game._damage_boss(9999,900,400,from_proc=True)
+    assert len(game.minions)==3
+    game.duel.update(game,2,pygame.Rect(0,0,1,1))
+    assert game.duel.phase==1 and game.duel.state=="warn"
+    game._sync_campaign_music(1)
+    assert game.track=="melon.ogg" and game.music.fury==1
+    assert len(themes)==15 and not game.music.failed
+    game.update_playing(.02)
+    game.draw_gameplay(game.screen)
+    for m in game.minions[:]:
+        game._damage_minion(m,9999,m.x,m.y,from_proc=True)
+    settle()
+    skip()
+    assert game.meta["champion"] and stars.total(game)==before_melon
+    game.settings["animations_enabled"]=False
+    game.start_challenge("melon")
+    game._finish_scene()
+    assert game.entrance_time is None
+    game.settings["animations_enabled"]=True
+    from story_menu import StoryMenu
+    game.story_menu=StoryMenu(game)
+    assert game.story_menu.limit(game)==17
+    game.story_menu.open(game)
+    game.story_menu.draw(game)
+    from trail_events import offer
+    menu = game.story_menu
+    game.settings.update(audio_master=True,music_enabled=True,music_volume=40)
+    game._sync_campaign_music()
+    assert game.track=="trilhas.wav" and pygame.mixer.music.get_busy()
+    game.settings["music_enabled"]=False
+    game._sync_campaign_music()
+    assert not pygame.mixer.music.get_busy()
+    game.settings["music_enabled"]=True
+    for idx in (1,2):
+        for choice in range(3):
+            menu.select(game,idx)
+            game.score=800
+            game.lives=2
+            game.super_charge=0
+            game.has_shield=False
+            menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_1+choice))
+            expected = offer(game,menu.fork,choice)
+            game.continue_saved_game(StoryMenu(game).data["last"])
+            assert game.map_event==choice and expected==offer(game,menu.fork,choice)
+            menu.draw(game)
+            count = game.wave_elites_pending
+            menu.confirm(game,int(idx==2 and choice==2))
+            menu.update(game,.4)
+            menu.draw(game)
+            menu.update(game,1)
+            menu.update(game,1)
+            assert not game.path_pending and game.map_event is None
+            if idx==1 and choice==0:
+                assert game.has_shield and game.lives==3
+            if idx==1 and choice==2:
+                assert game.wave_elites_pending==count+1
+            if idx==2:
+                assert game.score==(300 if choice==0 else 800)
+                assert game.lives==(1 if choice==2 else 2)
+                if choice==1:
+                    assert game.super_charge==game.super_max
+            game._sync_campaign_music()
+            assert game.track=="bom_broto.wav" and pygame.mixer.music.get_busy()
+    menu.select(game,2)
+    game.score=0
+    menu.choose(game,0)
+    menu.confirm(game,0)
+    assert menu.walk is None
+    menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
+    assert game.map_event is None
+    game.settings["animations_enabled"]=False
+    menu.choose(game,2)
+    game.lives=1
+    menu.confirm(game,1)
+    assert menu.walk is None
+    menu.draw(game)
+    menu.confirm(game,0)
+    menu.update(game,.016)
+    assert game.has_shield and not game.path_pending
+    game.settings["animations_enabled"]=True
+    game.story_menu.select(game, 10)
+    assert game.stage_index==3 and game.campaign_wave==3
+    assert game.path_pending
+    game.story_menu.choose(game,1)
+    game.story_menu.confirm(game,0)
+    game.story_menu.update(game,1)
+    while game.state=="STORY_CUTSCENE":
+        skip()
+    game.state="PAUSED"
+    game._go_to_menu()
+    assert StoryMenu(game).data["last"]["stage_index"]==3
+    # Registro independente da conclusão, objetivo e vida. Sem repetir pagamentos.
+    menu.open(game)
+    menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_r))
+    assert menu.book
+    for world in range(7):
+        menu.page = world
+        menu.draw(game)
+    menu.row=1
+    menu.play_row(game)
+    assert game.quest.route=="zero" and game.attempt.idx==19 and game.attempt.eligible
+    game.state="GAME_OVER"
+    game.start_new_game()
+    assert game.campaign_wave==3 and game.attempt.idx==19
+    menu.data["zero_starts"].pop("2")
+    menu.row=2
+    menu.play_row(game)
+    assert game.campaign_wave==5 and game.quest.route=="zero" and game.attempt.idx==20
+    game.meta["phase_stars"]={}
+    menu.select(game,0)
+    assert game.attempt.idx==0 and game.attempt.eligible
+    game.has_shield=True
+    game.invuln_timer=0
+    game._apply_player_hit()
+    assert game.attempt.clean
+    game.invuln_timer=0
+    game._apply_player_hit()
+    assert not game.attempt.clean
+    game.attempt.count("air")
+    game._start_campaign_wave(2,record=False)
+    game.continue_saved_game(game._run_data())
+    assert game.attempt.value==1 and not game.attempt.clean
+    game.attempt.count("air")
+    balance=game.meta["spoils"]
+    game.attempt.finish(game)
+    assert stars.mask(game,0)==3 and game.meta["spoils"]==balance+10
+    menu.select(game,0)
+    assert game.attempt.clean and not game.attempt.value
+    game.attempt.finish(game)
+    assert stars.mask(game,0)==7 and game.meta["spoils"]==balance+30
+    menu.select(game,0)
+    game.attempt.count("air",2)
+    game.attempt.finish(game)
+    assert game.meta["spoils"]==balance+30 and stars.total(game)==3
+    menu.select(game,2)
+    menu.choose(game,3)
+    assert game.map_event is None
+    game.meta["phase_stars"]["1"]=5
+    assert stars.secret(game,0)
+    menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_4))
+    assert game.map_event==3
+    game.continue_saved_game(StoryMenu(game).data["last"])
+    menu.draw(game)
+    menu.confirm(game,1)
+    count=game.wave_elites_pending
+    menu.update(game,1)
+    assert game.trail=="trial" and game.wave_elites_pending==count+2
+    game.continue_saved_game(StoryMenu(game).data["last"])
+    assert game.trail=="trial" and game.wave_elites_pending==count+2
+    legacy=game._run_data()
+    legacy.pop("attempt")
+    game.continue_saved_game(legacy)
+    assert not game.attempt.eligible
+    menu.open(game)
+    for i in range(21):
+        menu.page,menu.row=divmod(i,3)
+        menu.play_row(game)
+        assert game.attempt.idx==i and game.attempt.eligible
+        game.attempt.count(game.attempt.metric,game.attempt.target)
+        game.attempt.finish(game)
+        assert stars.mask(game,i)==7
+    assert stars.total(game)==63 and len(load_meta_progress()["phase_stars"])==21
+    assert game.gamepad.map_ui_button(2,"STORY_MAP")==pygame.K_r
+    game.meta = normalize_meta_progress({"spoils":98})
+    stars.migrate(game,{"furthest":5})
+    assert stars.total(game)==5 and game.meta["spoils"]==98
+    for mode in ("ARCADE", "INFINITE", "DAILY"):
+        game.selected_mode = mode
+        game.start_new_game()
+        assert game.register is None and game.state == "PLAYING" and game.duel is None
+        game.update_playing(.016)
+        game.draw_gameplay(game.screen)
+        assert game.track=="gameMusic.mp3"
+    # Isola a colisão do especial com a física real do personagem e dos fardos.
+    game.apply_player_skin("classic",persist=False)
+    game.settings["animations_enabled"]=False
+    game.settings["screen_shake"]=False
+    game.selected_mode="CAMPAIGN"
+    for idx in (0,1,4):
+        for dodge in (False,True):
+            for x in (64,960,1860):
+                game._init_run_state(show_story=False)
+                game._start_campaign_stage(idx,show_story=False)
+                game._load_stage(idx,announce=False)
+                game.state="PLAYING"
+                game.stage_banner_timer=0
+                game.player_x=x
+                game.player_y=game._find_safe_floor_y(x)
+                game.invuln_timer=0
+                game.lives=5
+                game.has_shield=False
+                game.boss_attack_timer=99
+                game.boss_add_timer=99
+                game.event_mgr.reset()
+                game.duel.timer=.15
+                moved=False
+                for i in range(145):
+                    d=game.duel
+                    if dodge and d.state=="warn" and d.timer<=.35 and not moved:
+                        if d.jump:
+                            game._trigger_jump()
+                        else:
+                            game._trigger_dash(1 if x<1500 else -1)
+                        moved=True
+                    game.update_playing(1/60)
+                    if d.exposed:
+                        break
+                assert game.lives==(5 if dodge else 4)
+                assert d.exposed
+                hp=game.boss_hp
+                game._damage_boss(10,game.boss_x,game.boss_y,from_proc=True)
+                assert game.boss_hp==hp-13
+    print(f"OK: estrelas em 21 fases, prêmios, rotas, migração, 18 testes de esquiva, {len(scenes)} cenas, {len(samples)} vozes, 90 sequências de combate, 15 temas de batalha, 7 mundos, 12 especiais, 30 ondas simuladas, 6 mini-chefes, 7 chefes, 2 desafios, mapa, save e cartas.")
+
+
+if __name__ == "__main__":
+    os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    root = Path(__file__).resolve().parent
+    original = Path.cwd()
+    # main usa o diretório do próprio arquivo para o progresso e o placar.
+    with tempfile.TemporaryDirectory() as folder:
+        for source in root.glob("*.py"):
+            shutil.copy(source, folder)
+        shutil.copytree(root / "recursos", Path(folder) / "recursos")
+        sys.path.insert(0, folder)
+        import pygame
+        try:
+            import main
+            pygame.mouse.set_cursor = lambda *args: None
+            check(main.AtaqueAHortaGame(), pygame, main.SCENES)
+        finally:
+            pygame.quit()
+            os.chdir(original)

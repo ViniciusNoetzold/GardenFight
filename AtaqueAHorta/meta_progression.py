@@ -146,6 +146,9 @@ META_STAT_KEYS = (
 
 def default_meta_progress():
     return {
+        "phase_stars": {}, "stars_migrated": False,
+        "pages": [], "proofs": [], "campaign_clear": False,
+        "true_end": False, "champion": False,
         "spoils": 0,
         "total_spoils_earned": 0,
         "runs_played": 0,
@@ -177,6 +180,19 @@ def normalize_meta_progress(raw):
             except (TypeError, ValueError):
                 pass
 
+    for key, count in (("pages", 6), ("proofs", 18)):
+        values = raw.get(key)
+        if isinstance(values, list):
+            data[key] = sorted({v for v in values if type(v) is int and 1 <= v <= count})
+    stars = raw.get("phase_stars")
+    if isinstance(stars,dict):
+        data["phase_stars"] = {str(i): stars[str(i)] for i in range(21)
+                               if type(stars.get(str(i))) is int and stars[str(i)] in (1,3,5,7)}
+    for key in ("campaign_clear", "champion", "true_end", "stars_migrated"):
+        data[key] = raw.get(key) is True
+
+    if isinstance(raw.get("achievements"), list) and "ach_campaign_victory" in raw["achievements"]:
+        data["campaign_clear"] = True
     unlocked = raw.get("unlocked_skins")
     if isinstance(unlocked, list):
         valid = ["classic"]
@@ -305,8 +321,10 @@ def save_meta_progress(data, path=META_FILE):
     parent = os.path.dirname(os.path.abspath(path))
     if parent and not os.path.exists(parent):
         os.makedirs(parent, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    temporary = os.fspath(path)+".tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
         json.dump(clean, f, indent=2, ensure_ascii=False)
+    os.replace(temporary,path)
     return clean
 
 

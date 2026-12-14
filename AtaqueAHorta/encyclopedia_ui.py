@@ -1,4 +1,6 @@
 import pygame
+from garden_quest import available, CLUES
+from story_data import DIARY
 
 from meta_progression import SKIN_UNLOCK_COSTS, format_play_time
 from pixel_art import (
@@ -217,7 +219,8 @@ class EncyclopediaUI:
             self.bestiary_sil_lg[bid] = _make_silhouette(lg)
 
     def open(self, tab="FUSIONS", build=None):
-        self.active_tab = tab if tab in ("FUSIONS", "TROPHIES", "BESTIARY", "STATS") else "FUSIONS"
+        self.page = 0
+        self.active_tab = tab if tab in ("FUSIONS", "TROPHIES", "BESTIARY", "STATS", "DIARY") else "FUSIONS"
         self.selected_idx = 0
         self.bestiary_idx = 0
         self.trophy_page = 0
@@ -269,6 +272,10 @@ class EncyclopediaUI:
         close_btn = pygame.Rect(panel.centerx - 125, panel.bottom - 52, 250, 40)
         return {
             "panel": panel,
+            "diary": pygame.Rect(panel.left+26,panel.top+19,204,38),
+            "worlds": [pygame.Rect(panel.x+30,panel.y+143+i*67,222,54) for i in range(6)],
+            "zero": pygame.Rect(panel.x+280,panel.y+504,394,54),
+            "melon": pygame.Rect(panel.x+691,panel.y+504,410,54),
             "tab_fusions": tab_fusions,
             "tab_trophies": tab_trophies,
             "tab_bestiary": tab_bestiary,
@@ -283,10 +290,16 @@ class EncyclopediaUI:
 
     def handle_event(self, evento, to_virtual_pos, sfx=None):
         lay = self.get_layout()
-        tab_order = ("FUSIONS", "TROPHIES", "BESTIARY", "STATS")
+        tab_order = ("FUSIONS", "TROPHIES", "BESTIARY", "STATS", "DIARY")
         per_page = 10
         max_page = max(0, (len(ACHIEVEMENT_DEFS) - 1) // per_page)
         if evento.type == pygame.KEYDOWN:
+            if self.active_tab == "DIARY":
+                if evento.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
+                    self.page = (self.page + (-1 if evento.key in (pygame.K_LEFT,pygame.K_UP) else 1)) % 6
+                    return None
+                if evento.key in (pygame.K_7,pygame.K_8):
+                    return "zero" if evento.key == pygame.K_7 else "melon"
             if evento.key in (pygame.K_ESCAPE, pygame.K_RETURN):
                 if sfx:
                     sfx.play("click")
@@ -360,6 +373,16 @@ class EncyclopediaUI:
                 if sfx:
                     sfx.play("click")
                 return "CLOSE"
+            if lay["diary"].collidepoint(pos):
+                self.active_tab = "DIARY"
+                return None
+            if self.active_tab == "DIARY":
+                for i, box in enumerate(lay["worlds"]):
+                    if box.collidepoint(pos):
+                        self.page = i
+                for key in ("zero", "melon"):
+                    if lay[key].collidepoint(pos):
+                        return key
             if lay["tab_fusions"].collidepoint(pos):
                 if self.active_tab != "FUSIONS":
                     self.active_tab = "FUSIONS"
@@ -428,6 +451,8 @@ class EncyclopediaUI:
             center=True,
         )
 
+        draw_pixel_button(surface,lay["diary"],"DIÁRIO DO VÔ TONICO",fonts["small"],
+                          hovered=lay["diary"].collidepoint(mouse),style="gold" if self.active_tab=="DIARY" else "wood")
         discovered = set(meta.get("discovered_evolutions", []))
         if build is not None:
             discovered.update(build.evolutions)
@@ -489,7 +514,10 @@ class EncyclopediaUI:
                     break
             self._draw_bestiary_tab(surface, fonts, lay, meta)
         else:
-            self._draw_stats_tab(surface, fonts, panel, meta, run_info)
+            if self.active_tab == "DIARY":
+                self._draw_diary(surface, fonts, lay, meta, mouse, run_info)
+            else:
+                self._draw_stats_tab(surface, fonts, panel, meta, run_info)
 
         draw_pixel_button(
             surface,
@@ -506,6 +534,33 @@ class EncyclopediaUI:
         if self.active_tab == "TROPHIES":
             hover_any = hover_any or lay["trophy_prev"].collidepoint(mouse) or lay["trophy_next"].collidepoint(mouse)
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+
+    def _draw_diary(self, surface, fonts, lay, meta, mouse, run_info):
+        panel = lay["panel"]
+        page = self.page
+        pages, proofs = meta["pages"], meta["proofs"]
+        def line(y, text, color=COL_CREAM, font="body"):
+            draw_text_outlined(surface,text,fonts[font],color,(panel.x+286,panel.y+y),offset=1)
+        for i,box in enumerate(lay["worlds"]):
+            total = sum(3*i < n <= 3*i+3 for n in proofs)
+            draw_pixel_button(surface, box, f"MUNDO {i+1}   •   {total}/3 PROVAS",fonts["small"],
+                              hovered=box.collidepoint(mouse),style="green" if page==i else "wood")
+        line(148, f"PÁGINA {page+1}    •    {len(pages)}/6 PÁGINAS    •    {len(proofs)}/18 PROVAS", COL_GOLD, "hud")
+        entry = DIARY[page] if page+1 in pages else "Procure uma folha nos cantos da arena, a partir da segunda fase deste mundo."
+        for j, text in enumerate(self._wrap_text(entry,fonts["body"],790)):
+            line(185+j*24,text)
+        line(253,"CADERNO DO DETETIVE ALECRIM",COL_CYAN)
+        for j,note in enumerate(("Pó roxo. Até meu espirro ficou suspeito.", "Etiqueta de palha. Quem embrulhou o embrulho?", CLUES[page])):
+            n = page*3+j+1
+            line(284+j*25,f"#{n:02d}    " + (note if n in proofs else f"Procure o saco roxo na fase {page+1}-{j+1}."),COL_CREAM if n in proofs else COL_MUTED)
+        if meta["champion"]:
+            line(372,"FAIXA DE CAMPEÃO INVICTO   •   A PRIMEIRA REVOLTA",COL_GOLD)
+            line(399,"Tonico selou a Semente com o Titã. O campeão que escapou da panela viu tudo.")
+            line(422,"Quarenta anos depois, a própria Semente vestiu a roupa de palha do guardião.")
+        line(464,"Volte ao menu para iniciar um desafio." if run_info else "Vença Seu Trapo e reúna as coleções. Os desafios têm progresso próprio.",COL_GREEN_LIGHT)
+        for key,title in (("zero","[7] CANTEIRO ZERO  •  6 PÁGINAS"),("melon","[8] MELANCIÃO  •  18 PROVAS")):
+            draw_pixel_button(surface,lay[key],title,fonts["body"],hovered=lay[key].collidepoint(mouse),
+                              disabled=bool(run_info) or not available(meta,key),style="gold" if key=="melon" else "green")
 
     def _evo_status(self, evo, discovered, build):
         is_disc = evo["id"] in discovered

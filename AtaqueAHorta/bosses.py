@@ -570,14 +570,7 @@ def build_stage_maps(width, height, bg_game):
         (int(height * 0.53), int(height * 0.65), (254, 194, 112)),
         (int(height * 0.65), hill_bot, (255, 226, 156)),
     ])
-    # Halo do pôr do sol
-    sun_x, sun_y = width // 2, fence_y - 44
-    s_halo = pygame.Surface((320, 320), pygame.SRCALPHA)
-    pygame.draw.circle(s_halo, (255, 212, 120, 48), (160, 160), 152)
-    pygame.draw.circle(s_halo, (255, 232, 156, 72), (160, 160), 116)
-    m3.blit(s_halo, (sun_x - 160, sun_y - 160))
-    pygame.draw.circle(m3, (255, 232, 142), (sun_x, sun_y), 92)
-    pygame.draw.circle(m3, (255, 248, 206), (sun_x, sun_y), 66)
+    # O sol é desenhado em biomes.weather de acordo com a onda.
     _draw_distant_cloud_band(m3, width, int(height * 0.33), (238, 128, 104), (255, 186, 122), seed=33)
     for x in range(0, width, 8):
         hy = int((fence_y - 78) + math.sin(x * 0.0055 + 0.4) * 26)

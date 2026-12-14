@@ -24,6 +24,21 @@ try:
 except Exception:
     pyttsx3 = None
 
+from story_menu import StoryMenu
+from garden_quest import Quest, MINI_WAVES, available, award
+from quest_art import make_cast, KINDS, paint_arena
+from bosses import _make_white_flash
+from campaign_map import CampaignMap, WAVES, phase_label, phase_number
+from dialogue_voice import DialogueVoice
+import dialogue_stage
+import biomes
+from campaign_music import CampaignMusic
+import campaign_cinema as cinema
+from boss_duel import Duel
+import phase_stars as stars
+import match_hud
+from campaign_fx import Register, draw_defeat, draw_pose, draw_stall, merchant_config
+from story_data import SCENES, FURY
 from ambient_life import StageAmbientLife
 from ground_enemies import GROUND_ENEMY_SPECS, HazardZone, make_ground_enemy_sprites
 from shrine_ui import ShrineEventUI, roll_shrine_offers
@@ -921,7 +936,7 @@ class AtaqueAHortaGame:
         self.crosshair_kick = 0.0
         self.weapon_recoil = 0.0
         self.muzzle_flash_timer = 0.0
-        self.aim_line_btn_rect = pygame.Rect(self.WIDTH - 246, 60, 118, 24)
+        self.aim_line_btn_rect = match_hud.AIM
         self.clock = pygame.time.Clock()
 
         for icone_candidato in ("recursos/gameIcon.png", "recursos/gameIcon.ico"):
@@ -949,14 +964,10 @@ class AtaqueAHortaGame:
 
         self.sfx = RetroSFX()
         self.voice = VoiceAnnouncer()
+        self.dialogue_voice = DialogueVoice()
+        self.campaign_map = CampaignMap()
         self.audio_enabled = True
-        self.music_loaded = False
-        try:
-            pygame.mixer.music.load(resource_path("recursos/gameMusic.mp3"))
-            pygame.mixer.music.set_volume(0.40)
-            self.music_loaded = True
-        except Exception:
-            self.music_loaded = False
+        self.music = CampaignMusic(resource_path)
 
         # Telas originais em resolução nativa (1000x700) para extrair logo e cerca sem distorção
         raw_start = pygame.image.load(resource_path("recursos/startScreen.png")).convert()
@@ -982,6 +993,7 @@ class AtaqueAHortaGame:
         self.stage_enemies = load_themed_stage_enemies(raw_enemy)
         self.world_surface = pygame.Surface((self.WORLD_W, self.WORLD_H))
         self.stage_maps = build_stage_maps(self.WORLD_W, self.WORLD_H, raw_bg_game)
+        biomes.decorate(self.stage_maps)
         self.platforms = make_arena_platforms(self.WORLD_W, self.GROUND_Y)
         self.victory_bg = pygame.transform.scale(self.stage_maps[5], (self.WIDTH, self.HEIGHT))
         self.enemy_img = self.boss_configs[0]["frames"][0]
@@ -1124,11 +1136,11 @@ class AtaqueAHortaGame:
         self.transition_phase = "OUT"
         self.transition_alpha = 0.0
         self.transition_target_stage = 0
-        self.story_title = ""
+        self.story_portraits = {}
+        self.merchant = merchant_config()
+        self.cast = make_cast(self.boss_configs, self.font_small)
         self.story_lines = []
-        self.story_speaker_sprite = None
-        self.story_boss_name = ""
-        self.story_map_name = ""
+        self.font_dialogue = pygame.font.SysFont("segoeui", 22, bold=True)
         self.pause_feedback = ""
         self.pause_feedback_timer = 0.0
         self.pause_confirm_give_up = False
@@ -1168,6 +1180,8 @@ class AtaqueAHortaGame:
         ]
         self.ambient_life = StageAmbientLife(self.WORLD_W, self.WORLD_H)
 
+        self.story_menu = StoryMenu(self)
+        stars.migrate(self,self.story_menu.data)
         self._init_run_state(show_story=False)
         self.state = "MENU" if self.player_name else "NICK_SETUP"
 
@@ -1387,7 +1401,7 @@ class AtaqueAHortaGame:
         mx, my = self.get_virtual_mouse()
         if mx < 0 or my < 0 or mx > self.WIDTH or my > self.HEIGHT:
             return
-        if self.state == "PLAYING":
+        if self.state == "PLAYING" and not (match_hud.AIM.collidepoint(mx,my) or match_hud.PAUSE.collidepoint(mx,my)):
             self._draw_hotline_crosshair(surface, mx, my)
         else:
             surface.blit(self.cursor_pointer, (mx - 1, my - 1))
@@ -1402,9 +1416,9 @@ class AtaqueAHortaGame:
         self._native_world_frame = False
         target_hud = self.hud_layer if native_play else self.screen
 
-        if self.settings.get("show_fps", False):
+        if self.settings.get("show_fps", False) and self.state!="PLAYING":
             fps_val = int(round(self.clock.get_fps()))
-            fps_y = 60 if self.state == "PLAYING" else (self.HEIGHT - 34)
+            fps_y = self.HEIGHT - 34
             fps_rect = pygame.Rect(self.WIDTH - 96, fps_y, 84, 24)
             bg_f = pygame.Surface((fps_rect.width, fps_rect.height), pygame.SRCALPHA)
             pygame.draw.rect(bg_f, (18, 16, 22, 210), (0, 0, fps_rect.width, fps_rect.height), border_radius=5)
@@ -1446,18 +1460,17 @@ class AtaqueAHortaGame:
             self.display.blit(scaled, (self.vp_x, self.vp_y))
         pygame.display.flip()
 
-    def _should_play_music(self):
-        return (
-            self.music_loaded
-            and bool(self.settings.get("audio_master", True))
-            and bool(self.settings.get("music_enabled", True))
-        )
+    @property
+    def track(self):
+        return self.music.track
+
+    def _sync_campaign_music(self, dt=0.0):
+        self.music.sync(self, dt)
 
     def apply_settings(self, apply_display=True):
         s = self.settings
         master = bool(s.get("audio_master", True))
         sfx_on = master and bool(s.get("sfx_enabled", True))
-        mus_on = master and bool(s.get("music_enabled", True))
         voice_on = master and bool(s.get("voice_enabled", True))
 
         self.audio_enabled = master
@@ -1465,20 +1478,7 @@ class AtaqueAHortaGame:
         self.sfx.enabled = sfx_on
         self.voice.enabled = voice_on
 
-        if self.music_loaded:
-            mus_vol = (s.get("music_volume", 75) / 100.0) * 0.68 if mus_on else 0.0
-            try:
-                pygame.mixer.music.set_volume(mus_vol)
-            except Exception:
-                pass
-            in_match = self.state in ("PLAYING", "UPGRADE_DRAFT", "STORY_CUTSCENE", "CHEST_ROULETTE")
-            if mus_on and in_match:
-                if not pygame.mixer.music.get_busy():
-                    pygame.mixer.music.play(-1)
-                else:
-                    pygame.mixer.music.unpause()
-            else:
-                pygame.mixer.music.pause()
+        self._sync_campaign_music()
 
         if apply_display:
             want_fs = bool(s.get("fullscreen", False))
@@ -1621,6 +1621,20 @@ class AtaqueAHortaGame:
         return best_y
 
     def _init_run_state(self, keep_score=False, next_loop=False, show_story=True):
+        self.attempt = self.star_result = None
+        self.quest = Quest()
+        self.duel = None
+        self.path_pending = False
+        self.map_seed = random.getrandbits(30)
+        self.map_event = None
+        self.trail = None
+        self.autosave_timer = 12
+        self.register = None
+        self.pending_post = None
+        self.entrance_time = None
+        self.rage_time = 0.
+        self.fury_elapsed = None
+        self.dialogue_voice.stop()
         if not keep_score:
             if self.selected_mode == "DAILY":
                 self.daily_info = get_daily_challenge()
@@ -1836,13 +1850,129 @@ class AtaqueAHortaGame:
         return lines
 
     def _open_story_cutscene(self, stage_index):
-        cfg = self.boss_configs[stage_index]
-        self.story_title = cfg["chapter_title"]
-        self.story_lines = self._wrap_text(cfg["story_intro"], self.font_body, 520)
-        self.story_speaker_sprite = crop_and_scale(cfg["frames"][0], 112)
-        self.story_boss_name = cfg["name"]
-        self.story_map_name = cfg["map_name"]
+        self._scene("prologue" if stage_index == 0 else f"intro{stage_index + 1}")
+
+    def _scene(self, key):
+        self.scene_key = key
+        self.scene_line = 0
         self.state = "STORY_CUTSCENE"
+        self._show_line()
+        self.checkpoint()
+
+    def _show_line(self):
+        who, text = SCENES[self.scene_key][self.scene_line]
+        self.story_lines = self._wrap_text(text.replace("{NOME}", self.player_name or "Defensor"), self.font_dialogue, 880)
+        self.story_speaker = who
+        self.dialogue_voice.begin(who, "".join(self.story_lines))
+        self.story_elapsed = 0
+        self.story_speed = 60 if text.isupper() else 40
+        self.story_length = sum(map(len, self.story_lines))
+        dialogue_stage.prepare(self)
+
+    def _portrait(self, who):
+        if who == "VÔ TONICO":
+            return dialogue_stage.tonico()
+        if who == "DEFENSOR":
+            return crop_and_scale(self.player_img_right, 110)
+        if who not in self.story_portraits:
+            skins = {"DETETIVE ALECRIM": "detective", "MESTRE HORTELINO": "wizard",
+                     "XERIFE MANDACARU": "cowboy", "SARGENTO GEADA": "winter_parka",
+                     "DRA. RAIZA": "explorer", "CAVALEIRO ABÓBORA": "pumpkin_knight",
+                     "K-7": "cyber_gardener"}
+            if who in skins:
+                frames = load_player_animations(self.raw_player, scale=3, skin_id=skins[who])
+                self.story_portraits[who] = crop_and_scale(frames["right"]["idle"][0], 110)
+            else:
+                for cfg in [*self.boss_configs, self.merchant, *self.cast.values()]:
+                    if cfg["name"] == who:
+                        self.story_portraits[who] = crop_and_scale(cfg["frames"][0], 104)
+                        break
+        return self.story_portraits.get(who)
+
+    def _finish_scene(self, skip=False):
+        self.dialogue_voice.stop()
+        key = self.scene_key
+        if key.startswith("won"):
+            if key == "won3":
+                award(self, "pumpkin_knight")
+            self.quest.fight = None
+            self._start_campaign_wave(self.campaign_wave + 1, record=False)
+            self.story_menu.crossroads(self)
+            return
+        if key == "zero_end":
+            self._scene("true_end")
+            return
+        if key in ("true_end", "melon_end"):
+            self.meta["true_end" if key == "true_end" else "champion"] = True
+            award(self, *(("cyber_gardener", "debug_stickman") if key == "true_end" else ()))
+            self.trigger_victory()
+            return
+        if key == "fair":
+            self.meta["campaign_clear"] = True
+            award(self, *(("scarecrow_legend",) if available(self.meta, "zero") else ()))
+            SCENES["signal"] = SCENES["signal"][:5] + [("K-7", "CANTEIRO ZERO LIBERADO. ABRA O DIÁRIO." if available(self.meta, "zero") else "ACESSO NEGADO. MEMÓRIAS INSUFICIENTES. ENCONTRE AS SEIS PÁGINAS.")]
+        rewards = {"prologue": "straw_farmer", "post2": "wizard", "post3": "cowboy",
+                   "post4": "winter_parka", "post5": "explorer", "fair": "royal_lord"}
+        skin = rewards.get(key)
+        if skin and not is_skin_unlocked(self.meta, skin):
+            self.meta.setdefault("unlocked_skins", ["classic"]).append(skin)
+            self.meta = save_meta_progress(self.meta)
+            self.stage_banner_title = "VISUAL DESBLOQUEADO"
+            self.stage_banner_sub = get_skin_info(skin)["name"]
+            self.stage_banner_timer = 2.4
+        if key == "coop":
+            self._scene("hint1")
+            return
+        if key in ("post1","post2","post3","post4","post5"):
+            # A próxima horta já fica acessível mesmo antes de atravessar a saída.
+            self.story_menu.unlock_world(self)
+        if key == "post6":
+            self._load_stage(5, announce=False, merchant=True)
+            self.stage_banner_timer = 0
+        following = {"prologue": "intro1", "post6": "pre7", "post7": "fair", "fair": "signal"}
+        if key in following:
+            self._scene(following[key])
+        elif key == "signal":
+            self.trigger_victory()
+        else:
+            self.state = "PLAYING"
+            if (not skip and self.boss_alive and self.settings.get("animations_enabled", True)
+                    and (key.startswith(("pre","mini")) or key in ("zero_pre","melon_pre"))):
+                self.entrance_time = 0.
+            if key.startswith("intro"):
+                self.voice.say(f"{self.current_boss()['map_name']}! Onda 1 de {self.CAMPAIGN_WAVES_PER_STAGE}!")
+            elif key.startswith("pre"):
+                if self.register:
+                    self.stage_banner_title = "SEU TRAPO"
+                    self.stage_banner_sub = "Acerte o caixa para cancelar a compra!"
+                    self.stage_banner_timer = 2.2
+                self.voice.say(self.current_boss()["name"])
+
+    def enter_challenge(self, route):
+        if not available(self.meta, route):
+            return
+        saved = self.story_menu.data.get(route)
+        if saved and not saved.get("after"):
+            self.continue_saved_game(saved)
+        else:
+            self.start_challenge(route)
+
+    def start_challenge(self, route):
+        if not available(self.meta, route):
+            return
+        self.selected_mode = "CAMPAIGN"
+        self._init_run_state(show_story=False)
+        self.quest.set_route(self, route)
+        self.attempt = None
+        self.event_mgr.reset()
+        self.lives = self.max_lives = max(self.max_lives, 7)
+        if route == "zero":
+            self._start_campaign_stage(0, show_story=False)
+            self._scene("zero_intro")
+        else:
+            self.quest.start(self, "melon")
+            self._scene("melon_pre")
+        self._sync_campaign_music()
 
     def _start_campaign_stage(self, stage_index, show_story=True, keep_player_x=False):
         self.stage_index = stage_index % len(self.boss_configs)
@@ -1855,12 +1985,20 @@ class AtaqueAHortaGame:
             self.player_vx = 0.0
             self.player_vy = 0.0
             self.on_ground = True
-        self._start_campaign_wave(1)
+        self._start_campaign_wave(1, record=False)
+        if show_story or keep_player_x or self.quest.route=="zero":
+            self.checkpoint(entry=True)
         if show_story:
             self._open_story_cutscene(self.stage_index)
 
-    def _start_campaign_wave(self, wave_num):
+    def _start_campaign_wave(self, wave_num, record=True):
         self.campaign_wave = wave_num
+        if wave_num in (1, 3, 5):
+            self.attempt = stars.Attempt(self)
+            self.trail = None
+        self.stage_clear_timer = 0
+        self.duel = None
+        self.quest.wave(self, wave_num)
         self.campaign_phase = "WAVES"
         self.stage_exit_open = False
         self.boss_alive = False
@@ -1876,8 +2014,15 @@ class AtaqueAHortaGame:
         cfg = self.boss_configs[self.stage_index]
         base_counts = {1: 4, 2: 6, 3: 7, 4: 9, 5: 10}
         cnt = base_counts.get(wave_num, 6) + self.stage_index + (wave_num == 5) * self.stage_index
+        if self.quest.route == "zero":
+            cnt += 3
+        if not self.quest.route and self.stage_index == 0 and wave_num == 5:
+            cnt += 3
         self.wave_pending_spawns = cnt
         self.wave_total_spawns = max(1, cnt)
+        self.wave_progress = 0.0
+        self.phase_timer = 4.0
+        self.hazard_zones.clear()
         self.wave_elites_pending = 1 if wave_num >= 4 else 0
         self.minion_spawn_timer = 0.35
         ev_cfg = self.event_mgr.maybe_trigger_for_wave(
@@ -1887,27 +2032,59 @@ class AtaqueAHortaGame:
             stage_index=self.stage_index,
             force_storm=self.plague_summary.get("event_storm", False),
         )
-        if ev_cfg:
+        if self.quest.route == "zero":
+            self.event_mgr.reset()
+            self.stage_banner_title = phase_label(6, wave_num).upper()
+            self.stage_banner_sub = "K-7  •  Aguarde a varredura" if wave_num == 5 else "CANTEIRO ZERO"
+            self.stage_banner_timer = 2.4
+        elif ev_cfg:
             self.sfx.play("event_start")
             self.stage_banner_title = f"EVENTO: {ev_cfg['name']}!"
             self.stage_banner_sub = ev_cfg["banner_sub"]
             self.stage_banner_timer = 3.0
         else:
-            self.stage_banner_title = f"FASE {self.stage_index + 1}/6 — ONDA {wave_num}/{self.CAMPAIGN_WAVES_PER_STAGE}"
+            self.stage_banner_title = phase_label(self.stage_index, wave_num).upper()
             self.stage_banner_sub = f"{cfg['map_name']}  •  Derrote {cnt} inimigos!"
             self.stage_banner_timer = 2.1
 
-    def _load_stage(self, stage_index, announce=True):
+        if record:
+            self.checkpoint(entry=True)
+
+    def _update_phase_hazards(self, dt):
+        phase = phase_number(self.campaign_wave)
+        self.phase_timer -= dt
+        if self.phase_timer > 0:
+            return
+        self.phase_timer = 5.5
+        zone = {(2, 3): "acid", (3, 1): "fire"}.get((self.stage_index, phase))
+        if zone:
+            self.hazard_zones.append(HazardZone(zone, self.player_x, self.GROUND_Y,
+                                                width=158, height=26, duration=3.3, telegraph=1.1))
+        elif self.stage_index == 4 and phase == 3:
+            self.shake_timer = max(self.shake_timer, .3)
+            self.shake_intensity = max(self.shake_intensity, 6)
+
+    def _load_stage(self, stage_index, announce=True, merchant=False):
         self.stage_index = stage_index % len(self.boss_configs)
-        cfg = self.boss_configs[self.stage_index]
+        self.rage_time = 0.
+        self.register = Register() if merchant else None
+        cfg = self.current_boss()
         scale_factor = (1.10 + self.stage_index * 0.18) * (1.0 + (self.loop_num - 1) * 0.65)
         if self.is_infinite_like():
             sector = infinite_wave_sector(self.infinite_wave)
             scale_factor = (1.25 + sector * 0.65 + (sector ** 1.5) * 0.25) * (1.0 + (self.loop_num - 1) * 0.65)
         self.campaign_phase = "BOSS"
+        self.quest.mission = "fog" if self.quest.fight == "shiitake" else None
+        self.quest.crates.clear()
         self.stage_exit_open = False
         boss_hp_m = self.plague_summary.get("boss_hp_mult", 1.0) * (1.25 if self.active_relic_id == "dark_scarecrow" else 1.0)
+        if self.selected_mode == "CAMPAIGN" and not self.quest.route:
+            scale_factor *= 1.05 + self.stage_index * .045
+        self.duel = Duel(self,cfg["id"]) if self.selected_mode=="CAMPAIGN" else None
         self.boss_max_hp = int(cfg["hp"] * scale_factor * boss_hp_m)
+        if self.duel:
+            base = 1050 if cfg["id"]=="zero" else self.boss_max_hp
+            self.boss_max_hp = round(base*self.duel.multiplier)
         self.boss_hp = self.boss_max_hp
         self.boss_took_damage = False
         self.boss_alive = True
@@ -1946,6 +2123,9 @@ class AtaqueAHortaGame:
                 loop_tag = f" (LOOP {self.loop_num})" if self.loop_num > 1 else ""
                 self.stage_banner_title = f"CHEFE DA FASE {self.stage_index + 1}/6: {cfg['name']}{loop_tag}"
                 self.stage_banner_sub = cfg["boss_quote"]
+            if self.register:
+                self.stage_banner_title = "SEU TRAPO"
+                self.stage_banner_sub = "Acerte o caixa para cancelar a compra!"
             self.stage_banner_timer = 2.8
 
     def _start_infinite_wave(self, wave_num):
@@ -2021,6 +2201,9 @@ class AtaqueAHortaGame:
             if after_callback:
                 after_callback()
             return
+        self.draft_ready = pygame.time.get_ticks() + 380
+        self.draft_wait_release = pygame.mouse.get_pressed()[0]
+        self.draft_pressed = None
         self.draft_choices = choices
         self.draft_title = title
         self.draft_subtitle = subtitle
@@ -2029,6 +2212,7 @@ class AtaqueAHortaGame:
         self.draft_after_callback = after_callback
         self.state = "UPGRADE_DRAFT"
         self.sfx.play("draft")
+        self.checkpoint()
 
     def _select_upgrade(self, idx):
         if idx < 0 or idx >= len(self.draft_choices):
@@ -2065,6 +2249,7 @@ class AtaqueAHortaGame:
             self.state = "PLAYING"
             if cb:
                 cb()
+            self.checkpoint()
             return
 
         is_evo = bool(upg.get("is_evolution", False))
@@ -2098,8 +2283,17 @@ class AtaqueAHortaGame:
         self.state = "PLAYING"
         if cb:
             cb()
+        if self.campaign_phase == "EXIT" and self.selected_mode == "CAMPAIGN":
+            self.story_menu.unlock_world(self)
+        self.checkpoint()
 
     def current_boss(self):
+        if self.quest.fight:
+            return self.cast[self.quest.fight]
+        if self.quest.route == "zero":
+            return self.cast["zero"]
+        if self.register is not None:
+            return self.merchant
         return self.boss_configs[self.stage_index]
 
     def toggle_audio(self):
@@ -2119,20 +2313,53 @@ class AtaqueAHortaGame:
         return 1
 
     def _go_to_menu(self):
-        if self.music_loaded:
-            pygame.mixer.music.stop()
+        if self.state == "PAUSED":
+            self.checkpoint()
+        self.music.stop()
         self.sfx.set_dynamic_layer(None)
         self._restore_daily_skin()
         self.save_summary = load_game_state()
         self.state = "MENU"
 
-    def save_current_game(self):
-        data = {
+    def checkpoint(self, entry=False):
+        if self.selected_mode != "CAMPAIGN" or self.lives <= 0 or self.pending_post:
+            return
+        data = self._run_data()
+        if self.state == "STORY_CUTSCENE":
+            data["scene"] = self.scene_key
+            data["line"] = self.scene_line
+        if self.campaign_phase == "BOSS" and not self.boss_alive:
+            if self.state == "STORY_CUTSCENE" and self.scene_key.startswith(("post","won","zero_end","melon_end")):
+                data["after"] = self.scene_key
+            else:
+                return
+        if self.state == "UPGRADE_DRAFT" and not self.draft_after_callback:
+            data["draft"] = [choice["id"] for choice in self.draft_choices]
+            data["rerolls"] = self.draft_rerolls
+        self.story_menu.write(self, data, entry)
+
+    def _run_data(self):
+        return {
             "player_name": self.player_name,
             "selected_mode": self.selected_mode,
             "stage_index": self.stage_index,
             "campaign_wave": self.campaign_wave,
             "campaign_phase": self.campaign_phase,
+            "merchant": self.register is not None,
+            "attempt": self.attempt.dump() if self.attempt else None,
+            "path_pending": self.path_pending,
+            "map_seed": self.map_seed, "map_event": self.map_event,
+            "trail": self.trail,
+            "remaining": self.wave_pending_spawns + len(self.minions),
+            "elites_left": self.wave_elites_pending + sum(m.is_elite for m in self.minions),
+            "mission_left": self.quest.remaining,
+            "guide": getattr(self.quest,"guide",0),
+            "crates": [box.centerx for box in self.quest.crates],
+            "route": self.quest.route,
+            "fight": self.quest.fight,
+            "comfort": self.quest.comfort,
+            "pilot": self.quest.pilot,
+            "pieces": {str(m.piece): m.hp for m in self.minions if hasattr(m, "piece")},
             "infinite_wave": self.infinite_wave,
             "loop_num": self.loop_num,
             "lives": self.lives,
@@ -2166,13 +2393,17 @@ class AtaqueAHortaGame:
                 for b in self.garden_beds
             ],
         }
-        self.save_summary = save_game_state(data)
+
+    def save_current_game(self):
+        self.checkpoint()
+        self.save_summary = save_game_state(self._run_data())
         self.pause_feedback = "JOGO SALVO COM SUCESSO!"
         self.pause_feedback_timer = 2.4
         self.sfx.play("draft")
 
-    def continue_saved_game(self):
-        data = load_game_state()
+    def continue_saved_game(self, data=None):
+        if data is None:
+            data = load_game_state()
         if not data:
             self.save_summary = None
             self.menu_feedback = "Nenhum jogo salvo encontrado!"
@@ -2184,8 +2415,10 @@ class AtaqueAHortaGame:
         self.state = "PLAYING"
         self._init_run_state(keep_score=False, next_loop=False, show_story=False)
 
+        self.map_seed = data.get("map_seed", self.map_seed)
+        self.map_event = data.get("map_event")
         self.loop_num = max(1, int(data.get("loop_num", 1)))
-        self.max_lives = max(1, min(8, int(data.get("max_lives", self.BASE_MAX_LIVES))))
+        self.max_lives = max(1, min(9, int(data.get("max_lives", self.BASE_MAX_LIVES))))
         self.lives = max(1, min(self.max_lives, int(data.get("lives", self.max_lives))))
         self.score = max(0, int(data.get("score", 0)))
         self.xp = max(0, int(data.get("xp", 0)))
@@ -2253,9 +2486,27 @@ class AtaqueAHortaGame:
             cph = data.get("campaign_phase", "WAVES")
             self.stage_index = st_idx
             self.campaign_wave = cw
-            if cph == "BOSS":
-                self._load_stage(st_idx, announce=True)
-                if int(data.get("boss_hp", 0)) > 0:
+            route = data.get("route")
+            fight = data.get("fight")
+            if available(self.meta, route):
+                self.quest.set_route(self, route)
+            if self.quest.route and fight == self.quest.route:
+                self.quest.start(self, fight)
+                self.boss_hp = max(1, min(self.boss_max_hp, int(data.get("boss_hp", 1))))
+                if fight == "zero" and data.get("comfort"):
+                    self.quest.special_damage(self, self.boss_hp)
+                if fight == "melon" and cph == "SLICES":
+                    self.boss_alive = False
+                    self.quest.split = True
+                    self.campaign_phase = "SLICES"
+                    self.spawn_slices(data.get("pieces", {}))
+            elif cph == "BOSS" and fight == KINDS[st_idx]:
+                self.quest.start(self, fight)
+                self.quest.pilot = bool(data.get("pilot"))
+                self.boss_hp = max(1, min(self.boss_max_hp, int(data.get("boss_hp", 1))))
+            elif cph == "BOSS":
+                self._load_stage(st_idx, announce=True, merchant=st_idx == 5 and data.get("merchant", False))
+                if not data.get("replay_boss") and int(data.get("boss_hp", 0)) > 0:
                     self.boss_hp = min(self.boss_max_hp, int(data["boss_hp"]))
             elif cph == "EXIT" and st_idx < len(self.boss_configs) - 1:
                 self.boss_alive = False
@@ -2268,15 +2519,60 @@ class AtaqueAHortaGame:
                 self.stage_banner_sub = self.boss_configs[st_idx]["story_outro"]
                 self.stage_banner_timer = 3.2
             else:
-                self._start_campaign_wave(cw)
+                self._start_campaign_wave(cw, record=False)
+                self.trail = data.get("trail")
+                self.wave_pending_spawns = max(0,int(data.get("remaining",self.wave_pending_spawns)))
+                self.wave_elites_pending = max(0,int(data.get("elites_left",self.wave_elites_pending)))
+                self.quest.remaining = data.get("mission_left",self.quest.remaining)
+                self.quest.guide = data.get("guide",self.quest.guide)
+                if "crates" in data:
+                    self.quest.crates = [b for b in self.quest.crates if b.centerx in data["crates"]]
 
         self.state = "PLAYING"
+        if self.selected_mode == "CAMPAIGN":
+            self.attempt = None
+            if self.quest.route!="melon":
+                self.attempt = stars.Attempt(self,eligible=bool(data.get("fresh_phase")))
+                if data.get("replay_boss"):
+                    self.attempt.finished = True
+                elif not data.get("fresh_phase"):
+                    self.attempt.restore(data.get("attempt"))
+            scene = data.get("after") or data.get("scene")
+            if data.get("path_pending"):
+                self.story_menu.crossroads(self)
+            elif scene in SCENES:
+                if data.get("after"):
+                    self.boss_alive = False
+                    self.stage_clear_timer = .6
+                self.scene_key = scene
+                self.scene_line = min(len(SCENES[scene])-1, max(0, int(data.get("line", 0))))
+                self.state = "STORY_CUTSCENE"
+                self._show_line()
+            elif data.get("draft"):
+                self._open_upgrade_draft(f"SUBIU PARA O NÍVEL {self.xp_level}!", "Escolha uma carta")
+                cards = [UPGRADE_BY_ID[c] for c in data["draft"] if c in UPGRADE_BY_ID]
+                if cards:
+                    self.draft_choices = cards
+                self.draft_rerolls = data.get("rerolls", self.draft_rerolls)
         self.best_score = get_best_score()
         self.sfx.play("level_up")
-        if self._should_play_music():
-            pygame.mixer.music.play(-1)
+        self._sync_campaign_music()
 
     def start_new_game(self, continue_loop=False):
+        if self.selected_mode == "CAMPAIGN" and self.state == "MENU":
+            self.story_menu.open(self)
+            return
+        if self.quest.route and self.state in ("GAME_OVER", "VICTORY", "PAUSED") and not continue_loop:
+            phase = phase_number(self.campaign_wave)-1
+            saved = self.story_menu.data.get("zero_starts",{}).get(str(phase))
+            if self.quest.route=="zero" and saved and self.state!="VICTORY":
+                self.continue_saved_game(dict(saved,fresh_phase=True))
+            else:
+                self.start_challenge(self.quest.route)
+            return
+        if self.selected_mode == "CAMPAIGN" and self.state in ("GAME_OVER","PAUSED"):
+            self.story_menu.select(self, self.stage_index*3 + phase_number(self.campaign_wave)-1)
+            return
         clean_name = self.player_name.strip()
         if not clean_name:
             self.menu_feedback = "Digite ou fale seu nickname antes de jogar!"
@@ -2298,8 +2594,7 @@ class AtaqueAHortaGame:
                 self.voice.say(f"Sobrevivência infinita! Boa sorte, {self.player_name}!")
             else:
                 self.voice.say(self.current_boss()["voice"])
-        if self._should_play_music():
-            pygame.mixer.music.play(-1)
+        self._sync_campaign_music()
 
     def start_voice_input(self):
         if self.voice_listening:
@@ -2367,14 +2662,14 @@ class AtaqueAHortaGame:
         self.meta = save_meta_progress(self.meta)
 
     def trigger_game_over(self, gave_up=False):
-        if self.music_loaded:
-            pygame.mixer.music.stop()
+        self.music.stop()
         self.sfx.set_dynamic_layer(None)
         self.sfx.set_biome_ambience(None)
         self.last_run_gave_up = bool(gave_up)
         self.pause_confirm_give_up = False
-        clear_save_game()
-        self.save_summary = None
+        if not self.quest.route or (self.save_summary or {}).get("route") == self.quest.route:
+            clear_save_game()
+            self.save_summary = None
         self.sfx.play("gameover")
         self._save_run_record()
         self._award_run_spoils(victory=False)
@@ -2389,13 +2684,13 @@ class AtaqueAHortaGame:
             self.voice.say(f"Fim de jogo! Você fez {self.score} pontos.")
 
     def trigger_victory(self):
-        if self.music_loaded:
-            pygame.mixer.music.stop()
+        self.music.stop()
         self.sfx.set_dynamic_layer(None)
         self.sfx.set_biome_ambience(None)
         self.last_run_gave_up = False
-        clear_save_game()
-        self.save_summary = None
+        if not self.quest.route or (self.save_summary or {}).get("route") == self.quest.route:
+            clear_save_game()
+            self.save_summary = None
         self.sfx.play("boss_defeat")
         self._save_run_record()
         self._award_run_spoils(victory=True)
@@ -2672,6 +2967,8 @@ class AtaqueAHortaGame:
         plague_m = self.plague_summary.get("score_mult", 1.0)
         gained = int(round(base_points * mult * self.build.score_mult * fever_mult * plague_m))
         self.score += gained
+        if self.attempt:
+            self.attempt.count("score",gained)
         self.score_pop = 0.22
         if self.score > self.best_score:
             self.best_score = self.score
@@ -2681,6 +2978,8 @@ class AtaqueAHortaGame:
     def add_super_charge(self, amount):
         was_full = self.super_charge >= self.super_max
         meta_mult = get_meta_bonuses(self.meta)["super_charge_mult"]
+        if self.selected_mode=="CAMPAIGN" and stars.total(self)>=6:
+            meta_mult *= 1.08
         self.super_charge = min(self.super_max, self.super_charge + amount * self.build.super_charge_mult * meta_mult)
         if not was_full and self.super_charge >= self.super_max:
             self.floating_texts.append(
@@ -2692,6 +2991,10 @@ class AtaqueAHortaGame:
         if not self.is_roguelike_mode() or self.transition_active or self.state != "PLAYING":
             return
         xp_mult = get_meta_bonuses(self.meta)["xp_mult"] * (0.85 if self.active_relic_id == "dew_chalice" else 1.0)
+        if self.selected_mode=="CAMPAIGN" and stars.total(self)>=30:
+            xp_mult *= 1.08
+        if self.campaign_phase == "WAVES":
+            xp_mult *= {"wild":1.5,"trial":2}.get(self.trail,1)
         gained_xp = int(round(amount * xp_mult * self.event_mgr.xp_mult))
         self.xp += gained_xp
         # Sinergia Chapéu de Palha (Colheita Farta): XP carrega +20% mais Ultimate!
@@ -2723,6 +3026,24 @@ class AtaqueAHortaGame:
             self._open_upgrade_draft(title, sub)
 
     # --- Ataques dos 6 Bosses ---
+    def spawn_slices(self, lives=None):
+        self.minions.clear()
+        spr = self.quest.slice_sprite
+        for i in range(3):
+            hp = self.boss_max_hp // 6 if lives is None else lives.get(str(i), 0)
+            if hp > 0:
+                m = MinionEnemy(0, spr, _make_white_flash(spr), 460+i*490, 310, hp, 0, 2,
+                                archetype="slice", name="Fatia", score_value=450)
+                m.piece = i
+                self.minions.append(m)
+
+    def seed_fan(self, x, y, count):
+        seed = pygame.Surface((20, 32), pygame.SRCALPHA)
+        pygame.draw.ellipse(seed, COL_GOLD, seed.get_rect())
+        pygame.draw.ellipse(seed, COL_OUTLINE, seed.get_rect().inflate(-5, -5))
+        for i in range(count):
+            self.projectiles.append(BossProjectile("carrot", seed, x, y, 5, vx=(i-(count-1)/2)*1.6))
+
     def _boss_fire_pattern(self):
         cfg = self.current_boss()
         pat = cfg["pattern"]
@@ -2731,6 +3052,34 @@ class AtaqueAHortaGame:
         rage = self._is_boss_enraged()
         loop_spd = 1.0 + (self.loop_num - 1) * 0.16
         bx, by = self.boss_x, self.boss_y_base + 48
+        if self.quest.fight:
+            if self.quest.comfort or self.quest.hidden:
+                return
+            if pat == "melon":
+                if self.quest.dash or int(self.quest.clock / 1.7)%4 == 2:
+                    return
+                if self.boss_pattern_step % 2:
+                    self.hazard_zones.append(HazardZone("root_spike", self.player_x, self.GROUND_Y,
+                                                       width=330, height=92, duration=1.4, telegraph=.85))
+                else:
+                    self.seed_fan(bx, by, 7)
+                self.boss_pattern_step += 1
+                return
+            if pat == "zero":
+                index = self.boss_pattern_step % 3 + (3 if rage else 0)
+            else:
+                index = (0, 1, 2, 3, 4, 1)[self.stage_index]
+            echo = self.boss_configs[index]
+            pat, spr, kind = echo["pattern"], echo["proj_sprite"], echo["proj_kind"]
+            if self.quest.fight == "zero":
+                spr = spr.copy()
+                spr.fill((142, 35, 232, 0), special_flags=pygame.BLEND_RGB_ADD)
+        if self.register:
+            if rage:
+                echo = self.boss_configs[self.boss_pattern_step % len(self.boss_configs)]
+                pat, spr, kind = echo["pattern"], echo["proj_sprite"], echo["proj_kind"]
+            else:
+                pat = "broccoli"
         self.boss_pattern_step += 1
         self.boss_recoil = 0.16
 
@@ -2738,8 +3087,12 @@ class AtaqueAHortaGame:
             spd = (4.0 + (0.8 if rage else 0.0)) * loop_spd
             self.projectiles.append(BossProjectile(kind, spr, bx, by, spd))
             if rage or self.boss_pattern_step % 2 == 0:
-                wx = random.randint(60, self.WORLD_W - 60)
-                vx = random.uniform(-1.2, 1.2) if rage else 0.0
+                if self.duel and self.boss_pattern_step%4==2:
+                    wx = max(60,min(self.WORLD_W-60,self.player_x+self.player_vx*.35))
+                    vx = 0.
+                else:
+                    wx = random.randint(60, self.WORLD_W - 60)
+                    vx = random.uniform(-1.2, 1.2) if rage else 0.0
                 self.projectiles.append(BossProjectile(kind, spr, wx, 102, spd * 1.1, vx=vx, warning_time=0.45))
             self.spawn_burst(bx, by, [(244, 132, 34), COL_GREEN_LIGHT], count=6, speed_max=2.8, size=4)
 
@@ -2989,7 +3342,28 @@ class AtaqueAHortaGame:
 
     def _spawn_minion(self):
         w = self.infinite_wave if self.is_infinite_like() else self.campaign_wave
-        self._spawn_stage_enemy(self.stage_index, variant_idx=None, wave_num=w)
+        biome = self.stage_index
+        if self.quest.route == "zero":
+            biome = random.randrange(6) if w >= 3 else 0
+        if self.selected_mode == "CAMPAIGN" and not self.quest.route and biome == 5 and phase_number(w) == 3:
+            biome = (self.wave_total_spawns - self.wave_pending_spawns) % len(self.stage_enemies)
+        variant = None
+        if self.selected_mode == "CAMPAIGN" and not self.quest.route:
+            if biome == 5 and phase_number(w) == 1 and self.wave_pending_spawns % 2 == 0:
+                variant = 1
+        enemy = self._spawn_stage_enemy(biome, variant_idx=variant, wave_num=w)
+        if self.selected_mode == "CAMPAIGN":
+            depth = self.stage_index * 3 + phase_number(w) - 1
+            if self.quest.route:
+                depth = 18 + phase_number(w)-1
+            scale = 1 + depth * .018 + max(0,depth-8)*.006
+            enemy.hp = enemy.max_hp = round(enemy.max_hp * scale)
+            enemy.fire_interval /= 1 + depth * .009
+        if self.selected_mode == "CAMPAIGN" and self.stage_index == 4 and phase_number(w) == 2:
+            enemy.elite_mod = "blindado"
+        if self.selected_mode == "CAMPAIGN" and self.stage_index == 2 and phase_number(w) == 1:
+            enemy.vx *= 1.25
+            enemy.base_speed *= 1.25
 
     def _spawn_collectible(self):
         greed = self.build.lv("greed")
@@ -3058,12 +3432,16 @@ class AtaqueAHortaGame:
             return pack["idle"][2]
         return pack["idle"][int(self.anim_t * 2.2) % 2]
 
+    @property
+    def boss_y(self):
+        """Altura atual compartilhada pelo desenho, colisões e especiais."""
+        return self.boss_y_base + math.sin(self.boss_bob_t) * 8.0 - self.boss_recoil * 38.0
+
     def _get_boss_rect(self):
         cfg = self.current_boss()
         frame_idx = int(self.boss_anim_t * 3.5) % len(cfg["frames"])
-        spr = cfg["frames"][frame_idx]
-        boss_y = self.boss_y_base + math.sin(self.boss_bob_t) * 8.0 - (self.boss_recoil * 38.0)
-        return spr.get_rect(center=(int(self.boss_x), int(boss_y))), frame_idx
+        spr = self.quest.pilot_sprite if self.quest.pilot else cfg["frames"][frame_idx]
+        return spr.get_rect(center=(int(self.boss_x), int(self.boss_y))), frame_idx
 
     def _get_orbital_positions(self):
         cnt = self.build.orbital_count
@@ -3322,6 +3700,8 @@ class AtaqueAHortaGame:
             return False
 
         self.lives -= 1
+        if self.attempt:
+            self.attempt.clean = False
         if self.campaign_phase == "BOSS":
             self.boss_took_damage = True
         self.hurt_anim_timer = 0.36
@@ -3588,6 +3968,8 @@ class AtaqueAHortaGame:
         self.facing_right = d_dir > 0
         meta_b = get_meta_bonuses(self.meta)
         self.dash_max_cooldown = (1.0 if self.speed_timer > 0 else 2.0) * meta_b["dash_cd_mult"] * self.build.dash_cd_mult
+        if self.selected_mode=="CAMPAIGN" and stars.total(self)>=15:
+            self.dash_max_cooldown *= .94
         self.dash_cooldown = self.dash_max_cooldown
         if not self.on_ground:
             self.player_vy = 0.0
@@ -3662,6 +4044,8 @@ class AtaqueAHortaGame:
         bounces = self.build.bounce_count + skin_p.get("bounce_bonus", 0)
         scale_b = (1.0 + 0.12 * self.build.lv("heavy_caliber")) * (1.0 + 0.08 * self.build.lv("area_lens"))
         spd_mult = skin_p.get("speed_mult", 1.0) * (1.22 if is_super else 1.0)
+        if self.selected_mode=="CAMPAIGN" and stars.total(self)>=45:
+            spd_mult *= 1.06
         shot_spd = (16.0 if is_super else 15.0) * spd_mult
         prism_on = self.build.has_evo("evo_prism_seeker")
         is_boom = bool(skin_p.get("boomerang", False))
@@ -3768,6 +4152,8 @@ class AtaqueAHortaGame:
     def _fire_super_attack(self):
         if self.super_charge < self.super_max:
             return
+        if self.attempt:
+            self.attempt.count("super")
         self.super_charge = 0.0
         self.shoot_anim_timer = 0.34
         self.shake_timer = 0.26
@@ -4230,6 +4616,16 @@ class AtaqueAHortaGame:
         crit_p = min(0.78, self.build.crit_chance + get_meta_bonuses(self.meta)["bonus_crit"] + (0.10 if self.active_relic_id == "glass_scythe" else 0.0) + extra_crit)
         is_crit = (not from_proc) and (random.random() < crit_p)
         final_dmg = int(round(dmg * self.build.crit_mult)) if is_crit else dmg
+        if self.duel and self.duel.exposed:
+            final_dmg = round(final_dmg*1.3)
+        if self.register and self.register.buff and self.register.index == 0:
+            final_dmg = max(1, final_dmg // 2)
+        if self.quest.fight:
+            final_dmg = self.quest.special_damage(self, final_dmg)
+            if not final_dmg:
+                return
+        if self.attempt and self.duel and self.duel.exposed:
+            self.attempt.count("opening",min(final_dmg,self.boss_hp))
         self._record_dps(final_dmg)
         self.boss_hp = max(0, self.boss_hp - final_dmg)
         self.boss_hit_flash = 0.08
@@ -4261,7 +4657,7 @@ class AtaqueAHortaGame:
         if not from_proc:
             self._trigger_hit_synergies(hit_x, hit_y, is_crit, is_super)
 
-        if self.boss_hp <= 0:
+        if self.boss_alive and self.boss_hp <= 0:
             self._on_boss_defeated()
 
     def _damage_minion(self, minion, dmg, hit_x, hit_y, is_super=False, from_proc=False, extra_crit=0.0, armor_pierce=False):
@@ -4276,11 +4672,17 @@ class AtaqueAHortaGame:
         elif self.player_skin_id == "scarecrow_legend" and math.hypot(minion.x - self.player_x, minion.y - self.player_y) <= 210.0:
             final_dmg = int(round(final_dmg * 1.20))
         armored_hit = False
+        if (self.quest.mission == "armor" and not (is_super or armor_pierce or from_proc)
+                and (self.player_x-minion.x)*minion.vx > 0):
+            self.quest.say("Armadura! Ataque pelas costas ou use o especial.", 1.3)
+            return
         if minion.elite_mod == "blindado" and not is_crit:
             final_dmg = max(1, int(round(final_dmg * 0.68)))
         if minion.archetype == "armored_beetle" and not (armor_pierce or is_crit or is_super or from_proc):
             final_dmg = max(2, int(round(final_dmg * 0.35)))
             armored_hit = True
+        if self.duel and self.duel.exposed and hasattr(minion,"piece"):
+            final_dmg = round(final_dmg*1.3)
         minion.hp -= final_dmg
         self._record_dps(final_dmg)
         minion.hit_flash = 0.08
@@ -4312,6 +4714,8 @@ class AtaqueAHortaGame:
 
         if minion.hp <= 0 and minion in self.minions:
             self.minions.remove(minion)
+            if self.attempt and not self.on_ground:
+                self.attempt.count("air")
             self.sfx.play("enemy_kill")
             self.streak += 1
             self.best_combo = max(self.best_combo, self.get_combo_multiplier())
@@ -4437,6 +4841,11 @@ class AtaqueAHortaGame:
             }
             self.stage_banner_title = f"{cfg['name']} — FÚRIA!"
             self.stage_banner_sub = p2_names.get(pat, "ATAQUES INTENSIFICADOS!")
+            if self.selected_mode == "CAMPAIGN":
+                self.stage_banner_title = p2_names.get(pat, "FÚRIA: ECOS DE PALHA!")
+                self.stage_banner_sub = FURY[6 if self.register else self.stage_index]
+                self.dialogue_voice.begin(cfg["name"], self.stage_banner_sub)
+                self.fury_elapsed = 0
             self.stage_banner_timer = 2.8
             self.spawn_burst(self.boss_x, self.boss_y_base, [COL_RED_LIGHT, COL_GOLD, cfg["accent"]], count=28, speed_max=7.2, size=6)
 
@@ -4447,7 +4856,7 @@ class AtaqueAHortaGame:
                 self.player_x = max(36.0, min(self.WORLD_W - 36.0, self.player_x))
 
         self.boss_phase2_timer -= dt
-        if self.boss_phase2_timer > 0:
+        if self.boss_phase2_timer > 0 or (self.duel and self.duel.state!="wait"):
             return
         self.boss_phase2_timer = 3.6 if pat != "potato" else 4.0
 
@@ -4486,8 +4895,27 @@ class AtaqueAHortaGame:
                 self.projectiles.append(BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], cx_cl, cy_cl + 40, 4.4, vx=vx_c))
 
     def _on_boss_defeated(self):
+        # A última fase do jardim real inclui o duelo de Seu Trapo.
+        if self.attempt and (self.stage_index!=5 or self.register or self.quest.fight):
+            self.attempt.finish(self)
+        self.duel = None
         cfg = self.current_boss()
         self.boss_alive = False
+        if self.quest.fight:
+            self.pending_post = self.quest.route + "_end" if self.quest.route else f"won{self.stage_index+1}"
+            self.quest.comfort = self.quest.split = self.quest.pilot = False
+            self.stage_clear_timer = 1.6
+            self.celebrate_timer = 1.2
+            self.sfx.play("boss_defeat")
+            self.projectiles.clear()
+            self.minions.clear()
+            self.hazard_zones.clear()
+            self.add_score(cfg["reward"], self.boss_x, self.boss_y, color=COL_GOLD)
+            self.lives = min(self.max_lives, self.lives + 1)
+            self.bosses_defeated += 1
+            return
+        if self.selected_mode == "CAMPAIGN":
+            self.pending_post = "post7" if self.register else f"post{self.stage_index + 1}"
         self.celebrate_timer = 1.8
         self.bosses_defeated += 1
         if not self.boss_took_damage:
@@ -4602,8 +5030,8 @@ class AtaqueAHortaGame:
                 self.stage_banner_sub = f"Próximo: {nxt['name']} ({nxt['map_name']})"
                 self.stage_banner_timer = 2.0
         else:
-            self.stage_banner_title = "LORDE BERINJELA DERROTADO!"
-            self.stage_banner_sub = "VOCÊ SALVOU TODA A HORTA!"
+            self.stage_banner_title = f"{cfg['name']} DERROTADO!"
+            self.stage_banner_sub = "Quem vendeu o adubo?" if self.pending_post == "post6" else "VOCÊ SALVOU TODA A HORTA!"
             self.stage_banner_timer = 2.2
         self._check_achievements(plague_boss_cleared=heat_now)
 
@@ -4632,6 +5060,21 @@ class AtaqueAHortaGame:
             elif m["x"] > self.WORLD_W + 10:
                 m["x"] = -10.0
         self.ambient_life.update(dt, self.stage_index)
+
+    def _landscape(self, stage, ending=False):
+        world = self.world_surface
+        route = None if ending else self.quest.route
+        if route == "zero":
+            paint_arena(self, world, self.quest)
+            biomes.memory(self, world)
+            return
+        world.blit(self.stage_maps[stage], (0, 0))
+        if stage == self.stage_index:
+            self.draw_stage_ambient(world)
+        if route:
+            paint_arena(self, world, self.quest)
+        else:
+            biomes.weather(self, world, stage)
 
     def draw_stage_ambient(self, surface):
         idx = self.stage_index
@@ -4672,6 +5115,11 @@ class AtaqueAHortaGame:
 
     # --- Loop Principal da Gameplay ---
     def update_playing(self, dt):
+        if self.entrance_time is not None:
+            self.entrance_time += dt
+            if self.entrance_time >= cinema.DURATION or not self.settings.get("animations_enabled",True):
+                self.entrance_time = None
+            return
         self.update_ambient(dt)
 
         if self.hitstop_timer > 0:
@@ -4679,6 +5127,34 @@ class AtaqueAHortaGame:
             if self.shake_timer > 0:
                 self.shake_timer = max(0.0, self.shake_timer - dt * 0.5)
             return
+
+        if self.fury_elapsed is not None:
+            self.fury_elapsed += dt
+            self.dialogue_voice.update(self.fury_elapsed, 36, self.settings)
+            if self.fury_elapsed >= 2 or self.pending_post:
+                self.fury_elapsed = None
+                self.dialogue_voice.stop()
+        if self.pending_post:
+            self.stage_banner_timer = 0
+            self.stage_clear_timer -= dt
+            self.shake_timer = max(0, self.shake_timer - dt)
+            if self.stage_clear_timer <= .8 or not self.settings.get("animations_enabled", True):
+                key = self.pending_post
+                self.pending_post = None
+                self._scene(key)
+            return
+
+        if self.selected_mode == "CAMPAIGN" and not self.transition_active:
+            self.autosave_timer -= dt
+            if self.autosave_timer <= 0:
+                self.autosave_timer = 12
+                self.checkpoint()
+            self.quest.update(self, dt)
+            if self.state != "PLAYING":
+                return
+            if self.quest.split and not self.minions:
+                self._on_boss_defeated()
+                return
 
         # Timers gerais
         if self.invuln_timer > 0:
@@ -4849,28 +5325,64 @@ class AtaqueAHortaGame:
                         return
         elif self.selected_mode == "CAMPAIGN":
             if self.campaign_phase == "WAVES":
+                remaining = self.wave_pending_spawns + len(self.minions)
+                if remaining:
+                    self._update_phase_hazards(dt)
+                # Os filhos de elites não fazem o marcador recuar.
+                self.wave_progress = max(self.wave_progress, 1 - remaining / self.wave_total_spawns)
                 if self.wave_pending_spawns > 0:
                     self.minion_spawn_timer -= dt
                     max_on = 3 if self.campaign_wave == 1 else (4 if self.campaign_wave <= 3 else 5)
                     if self.minion_spawn_timer <= 0 and len(self.minions) < max_on:
                         self._spawn_minion()
                         self.wave_pending_spawns -= 1
-                        self.minion_spawn_timer = max(0.42, 1.25 - self.campaign_wave * 0.11 - self.stage_index * 0.05)
-                elif not self.minions:
+                        # Ritmo por bioma. A última onda da Horta prepara para a Cenoura.
+                        world = 6 if self.quest.route=="zero" else self.stage_index
+                        tempo = (1.32,1.22,1.16,1.10,1.04,.98,.93)[world]
+                        self.minion_spawn_timer = max(.42,tempo - self.campaign_wave*.105)
+                elif not self.minions and not self.quest.blocked:
                     if self.arena_chests:
                         self._open_chest_roulette(self.arena_chests[0])
                         return
+                    if not self.quest.route and self.campaign_wave == MINI_WAVES[self.stage_index]:
+                        self.quest.start(self, KINDS[self.stage_index])
+                        self._scene(f"mini{self.stage_index+1}")
+                        return
                     if self.stage_clear_timer <= 0:
                         self.stage_clear_timer = 1.1
+                        if self.campaign_wave == WAVES[phase_number(self.campaign_wave) - 1][-1]:
+                            self.stage_banner_title = "FASE CONCLUÍDA!"
+                            if self.campaign_wave < self.CAMPAIGN_WAVES_PER_STAGE:
+                                self.stage_banner_sub = phase_label(6 if self.quest.route else self.stage_index, self.campaign_wave + 1)
+                            else:
+                                self.stage_banner_sub = self.current_boss()["name"]
+                            self.stage_banner_timer = 1.1
                     else:
                         self.stage_clear_timer -= dt
                         if self.stage_clear_timer <= 0:
                             if self.campaign_wave < self.CAMPAIGN_WAVES_PER_STAGE:
-                                self._start_campaign_wave(self.campaign_wave + 1)
+                                next_wave = self.campaign_wave + 1
+                                if next_wave in (3,5) and self.attempt:
+                                    self.attempt.finish(self)
+                                fork = not self.quest.route and next_wave in (3,5)
+                                self._start_campaign_wave(next_wave, record=not fork)
+                                if fork:
+                                    self.story_menu.crossroads(self)
+                                    return
+                                hint = "zero_hint" if self.quest.route else f"hint{self.stage_index + 1}"
+                                if self.campaign_wave == WAVES[1][0] and hint in SCENES:
+                                    self._scene(hint)
+                                    return
                             else:
-                                self._load_stage(self.stage_index, announce=True)
+                                if self.quest.route == "zero":
+                                    self.quest.start(self, "zero")
+                                    self._scene("zero_pre")
+                                    return
+                                self._load_stage(self.stage_index, announce=False)
+                                self.stage_banner_timer = 0
                                 self.sfx.play("level_up")
-                                self.voice.say(self.current_boss()["voice"])
+                                self._scene(f"pre{self.stage_index + 1}")
+                                return
             elif self.campaign_phase == "BOSS" and not self.boss_alive:
                 if self.stage_index < len(self.boss_configs) - 1:
                     if not self.arena_chests:
@@ -4955,8 +5467,11 @@ class AtaqueAHortaGame:
         if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x] or gp["dash_edge"]) and self.dash_cooldown <= 0:
             self._trigger_dash(move_dir)
 
-        can_shoot = self.boss_alive or bool(self.minions) or (self.wave_pending_spawns > 0)
-        if can_shoot and (self.auto_fire or keys[pygame.K_z] or keys[pygame.K_j] or mouse_btns[0] or gp["shoot_held"]):
+        can_shoot = not self.quest.comfort and (self.boss_alive or bool(self.minions) or self.wave_pending_spawns > 0 or bool(self.quest.crates))
+        mouse_fire = mouse_btns[0] and not any(
+            rect.collidepoint(self.get_virtual_mouse()) for rect in (match_hud.AIM, match_hud.PAUSE)
+        )
+        if can_shoot and (self.auto_fire or keys[pygame.K_z] or keys[pygame.K_j] or mouse_fire or gp["shoot_held"]):
             self._fire_player_shot()
 
         if can_shoot and (keys[pygame.K_e] or keys[pygame.K_c] or mouse_btns[2]):
@@ -4984,6 +5499,8 @@ class AtaqueAHortaGame:
             air_relic = 1.15 if (self.active_relic_id == "spring_boots" and not self.on_ground) else 1.0
             skin_spd = 1.22 if self.player_skin_id == "debug_stickman" else 1.0
             base_move_speed = (640.0 if self.speed_timer > 0 else 435.0) * get_meta_bonuses(self.meta)["move_speed_mult"] * self.build.move_speed_mult * fever_spd * air_relic * skin_spd
+            if self.selected_mode=="CAMPAIGN" and stars.total(self)>=54:
+                base_move_speed *= 1.05
             target_vx = move_dir * base_move_speed
             accel = (28.0 if self.speed_timer > 0 else 22.0) * dt
             self.player_vx += (target_vx - self.player_vx) * min(1.0, accel)
@@ -5100,10 +5617,16 @@ class AtaqueAHortaGame:
         if self.boss_alive:
             cfg = self.current_boss()
             rage = self._is_boss_enraged()
+            self.rage_time = self.rage_time + dt if rage else 0.
             rage_mult = 1.40 if rage else 1.0
             loop_mult = 1.0 + (self.loop_num - 1) * 0.14
             boss_spd = cfg["speed"] * rage_mult * loop_mult * slow_factor
-            self.boss_x += self.boss_dir * boss_spd * dt
+            if self.register:
+                self.register.update(self, dt * slow_factor)
+                if self.register.buff and self.register.index == 1:
+                    boss_spd *= 1.6
+            if not self.quest.comfort:
+                self.boss_x += self.boss_dir * boss_spd * dt
 
             boss_rect, _ = self._get_boss_rect()
             boss_half = boss_rect.width // 2 + 110
@@ -5126,20 +5649,29 @@ class AtaqueAHortaGame:
                     self.boss_x = random.randint(140, self.WORLD_W - 140)
                     self.spawn_burst(self.boss_x, self.boss_y_base, [COL_PURPLE, COL_GOLD], count=16, size=6)
 
-            if rage:
+            if self.quest.fight:
+                self.quest.move(self, dt if self.quest.comfort else dt * slow_factor)
+                if self.state != "PLAYING" or not self.boss_alive:
+                    return
+                if self.quest.fight == "zero" and rage and not self.boss_phase2_announced:
+                    self.boss_phase2_announced = True
+                    self.quest.say("c4rr3g4nd0 m3m0ri4s… R4IZ3S. F0G0. C0R04.")
+            elif rage:
                 self._update_boss_phase2(dt * slow_factor, cfg)
             else:
                 self.boss_clone_pos = None
 
             self.boss_attack_timer -= dt * slow_factor
-            if self.boss_attack_timer <= 0:
+            if self.boss_attack_timer <= 0 and not (self.duel and self.duel.exposed):
                 self._boss_fire_pattern()
                 interval = cfg["attack_interval"] / (rage_mult * loop_mult)
+                if self.duel:
+                    interval *= (.92,.88,.82)[self.duel.phase]
                 self.boss_attack_timer = max(0.42, interval * random.uniform(0.88, 1.12))
 
             # Reforços de inimigos da fase durante a batalha contra o chefe!
             self.boss_add_timer -= dt * slow_factor
-            if self.boss_add_timer <= 0:
+            if self.boss_add_timer <= 0 and (not self.duel or self.duel.state=="wait"):
                 max_adds = 3 if (rage or self.stage_index >= 3) else 2
                 if len(self.minions) < max_adds:
                     idx_pool = [0, 1] if not rage else [0, 1, 2]
@@ -5170,11 +5702,16 @@ class AtaqueAHortaGame:
             if self.boss_alive
             else ("fever" if (self.combo_fever_active or self.event_mgr.is_active("garden_eclipse")) else None)
         )
-        self.sfx.set_dynamic_layer(dyn_mode)
+        self.sfx.set_dynamic_layer(None if self.selected_mode == "CAMPAIGN" and (self.boss_alive or self.quest.split) else dyn_mode)
         self.sfx.set_biome_ambience(self.stage_index)
 
         p_sprite = self._get_current_player_sprite()
         _player_rect, danger_hitbox, pickup_hitbox = self._get_player_hitboxes(p_sprite)
+
+        if self.duel:
+            self.duel.update(self,dt if self.duel.state in ("warn","strike") else dt*slow_factor,danger_hitbox)
+            if self.state != "PLAYING":
+                return
 
         # Atualiza Zonas de Perigo na Arena (Poça Ácida, Chão em Chamas, Raízes, Pilares Arcanos)
         for hz in self.hazard_zones[:]:
@@ -5190,6 +5727,11 @@ class AtaqueAHortaGame:
         ev_spd_m = self.event_mgr.enemy_speed_mult
         ev_fire_m = self.event_mgr.enemy_fire_mult
         for m in self.minions[:]:
+            if hasattr(m, "piece"):
+                self.quest.update_slice(self, m, dt)
+                if self.state != "PLAYING":
+                    return
+                continue
             m_ground_y = self._find_safe_floor_y(m.x, half_w=20)
             m.update(dt, self.WORLD_W, slow_factor * ev_spd_m, player_x=self.player_x, player_y=self.player_y, ground_y=m_ground_y)
             if m.archetype == "healer_bee":
@@ -5364,6 +5906,14 @@ class AtaqueAHortaGame:
                 else (self.skin_proj_sprites["big"] if shot.scale_bonus > 1.15 else self.skin_proj_sprites["normal"])
             )
             s_rect = shot.get_rect(spr)
+            for crate in self.quest.crates[:]:
+                if crate.colliderect(s_rect):
+                    self.quest.break_crate(self, crate)
+            if self.boss_alive and self.register and self.register.remaining and s_rect.colliderect(self.register.rect):
+                self.register.remaining = 0
+                self.spawn_burst(*self.register.rect.center, [COL_GOLD, COL_WHITE])
+                self.player_shots.remove(shot)
+                continue
 
             # Evolução Lança Solar (ou Perfurante Nv.2+) destrói projéteis inimigos pequenos no caminho!
             if self.build.has_evo("evo_plasma_lance") or self.build.lv("pierce") >= 2:
@@ -5497,6 +6047,8 @@ class AtaqueAHortaGame:
                 if self.dash_timer > 0:
                     if not proj.dash_dodged:
                         proj.dash_dodged = True
+                        if self.attempt:
+                            self.attempt.count("dodge")
                         self.streak += 2
                         self.best_combo = max(self.best_combo, self.get_combo_multiplier())
                         self.add_super_charge(16.0)
@@ -5849,8 +6401,9 @@ class AtaqueAHortaGame:
             oy = random.randint(-self.shake_intensity, self.shake_intensity)
 
         world = self.world_surface
-        world.blit(self.stage_maps[self.stage_index], (0, 0))
-        self.draw_stage_ambient(world)
+        self._landscape(self.stage_index)
+        if self.register:
+            draw_stall(world, self.font_h2)
         draw_arena_platforms(
             world,
             self.platforms,
@@ -5859,7 +6412,15 @@ class AtaqueAHortaGame:
             show_hitboxes=(self.show_hitboxes or self.player_skin_id == "debug_stickman"),
         )
 
+        if self.entrance_time is not None:
+            self._native_world_frame = False
+            pygame.transform.scale(world,(self.WIDTH,self.HEIGHT),target_surface)
+            cinema.entrance(self,target_surface,self.entrance_time)
+            return
         anim_on = self.settings.get("animations_enabled", True)
+        if (anim_on and self.selected_mode=="CAMPAIGN" and not self.quest.comfort
+                and (self.boss_alive or self.quest.split)):
+            cinema.atmosphere(self,world,self.music.beat)
         t_now = (pygame.time.get_ticks() / 1000.0) if anim_on else 0.0
 
         if self.is_roguelike_mode():
@@ -5890,6 +6451,9 @@ class AtaqueAHortaGame:
 
         self.event_mgr.draw_world_overlay(world, self.WORLD_W, self.WORLD_H, t_now, anim_on)
 
+        if self.duel and not self.quest.comfort:
+            self.duel.draw(world,self.font_hud)
+
         # Zonas de Perigo da Arena (Poça Ácida, Chão em Chamas, Espinhos, Pilares Arcanos)
         for hz in self.hazard_zones:
             hz.draw(world, t_now)
@@ -5902,22 +6466,52 @@ class AtaqueAHortaGame:
                     px = wx + w_off
                     pygame.draw.line(world, (220, 246, 255), (px, wy), (px + 75 * self.boss_wind_dir, wy), 2)
 
+        if self.pending_post and anim_on:
+            progress = min(1, max(0, (1.6 - self.stage_clear_timer) / .8))
+            defeat = draw_defeat if self.register else cinema.surrender
+            defeat(world, self.current_boss(), (int(self.boss_x), int(self.boss_y_base)), progress)
+
         # Boss (+ Clone Sombrio do Lorde Berinjela na Fase 2!)
-        if self.boss_alive:
+        if self.selected_mode == "CAMPAIGN":
+            self.quest.draw_world(self, world)
+        if self.boss_alive and not self.quest.comfort:
             cfg = self.current_boss()
             boss_rect, frame_idx = self._get_boss_rect()
             if self.boss_clone_pos is not None:
                 cl_spr = cfg["frames"][frame_idx].copy()
                 cl_spr.set_alpha(150)
                 world.blit(cl_spr, cl_spr.get_rect(center=(int(self.boss_clone_pos[0]), int(self.boss_clone_pos[1]))))
-            if self._is_boss_enraged():
+            if self._is_boss_enraged() and self.selected_mode=="CAMPAIGN" and anim_on:
+                if not self.quest.hidden:
+                    cinema.fury(world,cfg,boss_rect,self.music.beat,self.rage_time)
+            elif self._is_boss_enraged():
                 rad = int(max(boss_rect.width, boss_rect.height) * 0.56 + math.sin(t_now * 10.0) * 5)
                 aura = pygame.Surface((rad * 2 + 8, rad * 2 + 8), pygame.SRCALPHA)
                 pygame.draw.circle(aura, (255, 56, 36, 68), (rad + 4, rad + 4), rad)
                 pygame.draw.circle(aura, (255, 130, 52, 160), (rad + 4, rad + 4), rad, 3)
                 world.blit(aura, (boss_rect.centerx - rad - 4, boss_rect.centery - rad - 4))
             boss_spr = cfg["flash_frames"][frame_idx] if self.boss_hit_flash > 0 else cfg["frames"][frame_idx]
-            world.blit(boss_spr, boss_rect)
+            if anim_on and self.selected_mode=="CAMPAIGN" and self._is_boss_enraged() and self.boss_hit_flash<=0:
+                boss_spr = cinema.charged_sprite(boss_spr,cfg["accent"],self.music.beat)
+            if self.quest.hidden:
+                pygame.draw.ellipse(world, COL_GOLD, (boss_rect.centerx-60, self.GROUND_Y-14, 120, 14))
+            elif self.quest.pilot:
+                world.blit(self.quest.pilot_sprite, boss_rect)
+            elif self.quest.fight == "melon" and self.quest.dash and anim_on:
+                rolled = pygame.transform.rotate(boss_spr, int(self.quest.clock*440))
+                world.blit(rolled, rolled.get_rect(center=boss_rect.center))
+            elif self.settings.get("animations_enabled", True):
+                if self.register and self._is_boss_enraged() and self.boss_attack_timer < .6:
+                    echo = self.boss_configs[self.boss_pattern_step % len(self.boss_configs)]
+                    ghost = crop_and_scale(echo["frames"][0], 80)
+                    ghost.set_alpha(165)
+                    world.blit(ghost, ghost.get_rect(center=(boss_rect.centerx, boss_rect.bottom + 32)))
+                draw_pose(world, boss_spr, boss_rect, cfg["pattern"], self.boss_anim_t,
+                          self.boss_attack_timer, self.boss_recoil, self._is_boss_enraged(), cfg["accent"])
+            else:
+                world.blit(boss_spr, boss_rect)
+            if self.register:
+                self.register.draw(world, self.font_small, boss_rect)
 
         # Minions temáticos (com aura de Elite e efeito visual de gelo!)
         elite_colors = {
@@ -5927,6 +6521,12 @@ class AtaqueAHortaGame:
         }
         for m in self.minions:
             spr = m.flash_sprite if m.hit_flash > 0 else m.sprite
+            if self.quest.route == "zero" and not self.quest.fight:
+                if self.campaign_wave == 5 and self.quest.time % 3 > .85:
+                    spr = pygame.mask.from_surface(spr).to_surface(setcolor=COL_OUTLINE, unsetcolor=(0,0,0,0))
+                    pygame.draw.rect(spr, COL_CYAN, spr.get_rect(), 2)
+                elif self.campaign_wave <= 2 and anim_on and int(t_now*5)%2:
+                    spr = m.flash_sprite
             if m.archetype == "pill_bug" and abs(m.roll_angle) > 1.0:
                 spr = pygame.transform.rotate(spr, m.roll_angle)
             elif m.is_ground_melee() and not m.facing_right:
@@ -6134,6 +6734,8 @@ class AtaqueAHortaGame:
             ft.draw(world)
 
         self._draw_graphics_quality_fx(world, t_now)
+        if self.quest.mission in ("fog","dark"):
+            self.quest.draw_visibility(self,world)
 
         if self.show_hitboxes or self.player_skin_id == "debug_stickman":
             _, d_hb, p_hb = self._get_player_hitboxes(p_sprite)
@@ -6274,16 +6876,24 @@ class AtaqueAHortaGame:
             for ox_t, oy_t in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 banner.blit(sub_out, (sx + ox_t, 27 + oy_t))
             banner.blit(sub_surf, (sx, 27))
-            overlay_target.blit(banner, (self.WIDTH // 2 - bw // 2, 148))
+            banner_y = 222 if self.boss_alive and self.selected_mode == "CAMPAIGN" else 148
+            overlay_target.blit(banner, (self.WIDTH // 2 - bw // 2, banner_y))
 
-        self.draw_hud(overlay_target)
-        self._draw_ach_toasts(overlay_target)
+        if not self.quest.comfort:
+            self.draw_hud(overlay_target)
+            self._draw_ach_toasts(overlay_target)
+        if self.selected_mode == "CAMPAIGN":
+            self.quest.hud(self, overlay_target)
+            if self.attempt and not self.quest.comfort:
+                self.attempt.hud(self,overlay_target)
 
         if self.transition_active and self.transition_alpha > 1.0:
             fade_s = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
             fade_s.fill((0, 0, 0, int(min(255, max(0, self.transition_alpha)))))
             overlay_target.blit(fade_s, (0, 0))
-            if self.transition_alpha >= 120:
+            if self.transition_alpha >= 120 and self.selected_mode=="CAMPAIGN" and anim_on:
+                cinema.passage(self,overlay_target)
+            elif self.transition_alpha >= 120:
                 nxt_name = self.boss_configs[self.transition_target_stage]["map_name"]
                 draw_text_outlined(
                     overlay_target,
@@ -6295,335 +6905,8 @@ class AtaqueAHortaGame:
                 )
 
     def draw_hud(self, surface):
-        bar_h = 52
-        bar = pygame.Surface((self.WIDTH, bar_h), pygame.SRCALPHA)
-        bar.fill((18, 15, 20, 228))
-        pygame.draw.rect(bar, (34, 26, 32, 160), (0, 0, self.WIDTH, 20))
-        surface.blit(bar, (0, 0))
-        pygame.draw.line(surface, (182, 134, 62), (0, bar_h - 2), (self.WIDTH, bar_h - 2), 2)
-        pygame.draw.line(surface, COL_OUTLINE, (0, bar_h), (self.WIDTH, bar_h), 1)
-
-        # Esquerda: Corações + Nome limpo
-        hx = 14
-        spacing = 26 if self.max_lives <= 5 else 23
-        for i in range(self.max_lives):
-            icon = self.hud_heart_full if i < self.lives else self.hud_heart_empty
-            surface.blit(icon, (hx + i * spacing, 15))
-        name_x = hx + self.max_lives * spacing + 10
-        if name_x < 330:
-            draw_text_outlined(surface, (self.player_name or "JOGADOR").upper()[:10], self.font_hud, COL_CREAM, (name_x, 15), offset=1)
-
-        # Centro: Badge de Onda/Fase redesenhado (bevel elegante + contador sutil integrado!)
-        stage_rect = pygame.Rect(self.WIDTH // 2 - 168, 7, 336, 36)
-        st_bg = pygame.Surface((stage_rect.width, stage_rect.height), pygame.SRCALPHA)
-        pygame.draw.rect(st_bg, (28, 22, 30, 240), (0, 0, stage_rect.width, stage_rect.height), border_radius=8)
-        pygame.draw.rect(st_bg, (56, 42, 48, 130), (2, 2, stage_rect.width - 4, 14), border_top_left_radius=6, border_top_right_radius=6)
-        surface.blit(st_bg, stage_rect.topleft)
-        pygame.draw.rect(surface, self.current_boss()["accent"], stage_rect, 2, border_radius=8)
-
-        rem_wave = self.wave_pending_spawns + len(self.minions)
-        if self.selected_mode == "DAILY":
-            if is_infinite_boss_wave(self.infinite_wave):
-                center_lbl = f"DIÁRIO • ONDA {self.infinite_wave} (CHEFE!)"
-            else:
-                center_lbl = f"DIÁRIO • ONDA {self.infinite_wave}  •  {rem_wave} PRAGAS"
-        elif self.selected_mode == "INFINITE":
-            if is_infinite_boss_wave(self.infinite_wave):
-                center_lbl = f"ONDA {self.infinite_wave}  •  CHEFE!"
-            else:
-                center_lbl = f"ONDA {self.infinite_wave}  •  CHEFE NA {next_infinite_boss_wave(self.infinite_wave)}"
-        elif self.selected_mode == "CAMPAIGN":
-            if self.campaign_phase == "WAVES":
-                center_lbl = f"FASE {self.stage_index + 1}/6  •  ONDA {self.campaign_wave}/5"
-            elif self.campaign_phase == "EXIT":
-                center_lbl = f"FASE {self.stage_index + 1}/6  •  AVANCE ->"
-            else:
-                center_lbl = f"FASE {self.stage_index + 1}/6  •  CHEFE!"
-        else:
-            center_lbl = f"FASE {self.stage_index + 1} / 6"
-        draw_text_outlined(surface, center_lbl, self.font_hud, COL_GOLD, stage_rect.center, center=True, offset=1)
-
-        mult = self.get_combo_multiplier()
-        if mult > 1:
-            combo_rect = pygame.Rect(stage_rect.right + 10, 10, 94, 30)
-            pygame.draw.rect(surface, (196, 108, 22) if self.combo_fever_active else (148, 44, 28), combo_rect, border_radius=6)
-            pygame.draw.rect(surface, COL_WHITE if self.combo_fever_active else COL_GOLD, combo_rect, 2, border_radius=6)
-            draw_text_outlined(surface, f"COMBO x{mult}", self.font_small, COL_GOLD, combo_rect.center, center=True, offset=1)
-
-        if self.combo_fever_active:
-            f_pill = pygame.Rect(stage_rect.right + 10, bar_h + 12, 196, 24)
-            pygame.draw.rect(surface, (76, 42, 12), f_pill, border_radius=5)
-            pygame.draw.rect(surface, COL_GOLD, f_pill, 2, border_radius=5)
-            draw_text_outlined(surface, "FEBRE DA HORTA! (+25% PTS)", self.font_small, COL_GOLD, f_pill.center, center=True, offset=1)
-        elif mult >= 5 and self.fever_charge_timer > 0:
-            f_pill = pygame.Rect(stage_rect.right + 10, bar_h + 12, 148, 22)
-            pygame.draw.rect(surface, (36, 24, 14), f_pill, border_radius=5)
-            pct = min(1.0, self.fever_charge_timer / 3.0)
-            pygame.draw.rect(surface, (218, 146, 20), (f_pill.left + 2, f_pill.top + 2, int((f_pill.width - 4) * pct), f_pill.height - 4), border_radius=4)
-            pygame.draw.rect(surface, COL_GOLD, f_pill, 1, border_radius=5)
-            draw_text_outlined(surface, f"FEBRE {int(pct * 100)}%", self.font_small, COL_WHITE, f_pill.center, center=True, offset=1)
-
-        # Direita: Card de Pontuação + Pílulas discretas de Som & Pausa
-        score_pill = pygame.Rect(self.WIDTH - 322, 6, 176, 40)
-        pygame.draw.rect(surface, (24, 18, 26), score_pill, border_radius=6)
-        pygame.draw.rect(surface, (112, 86, 52), score_pill, 1, border_radius=6)
-        score_font = self.font_h2 if self.score_pop > 0 else self.font_hud
-        score_col = COL_GOLD if self.score_pop > 0 else COL_WHITE
-        draw_text_outlined(surface, f"{self.score:,}".replace(",", "."), score_font, score_col, (score_pill.centerx, score_pill.top + 13), center=True, offset=1)
-        draw_text_outlined(surface, f"REC {self.best_score:,}".replace(",", "."), self.font_small, COL_MUTED, (score_pill.centerx, score_pill.top + 31), center=True, offset=1)
-
-        util_x = self.WIDTH - 138
-        audio_lbl = "[M] SOM" if self.audio_enabled else "[M] MUDO"
-        audio_col = COL_GREEN_LIGHT if self.audio_enabled else COL_RED_LIGHT
-        draw_text_outlined(surface, audio_lbl, self.font_small, audio_col, (util_x, 8), offset=1)
-        draw_text_outlined(surface, "[ESC] PAUSA", self.font_small, COL_CREAM, (util_x, 28), offset=1)
-
-        # Barra de XP fina e brilhante logo abaixo da barra superior
-        top_offset = bar_h + 8
-        if self.is_roguelike_mode():
-            xp_h = 6
-            pygame.draw.rect(surface, (14, 18, 22), (0, bar_h, self.WIDTH, xp_h))
-            xp_ratio = min(1.0, self.xp / max(1, self.xp_to_next))
-            xp_w = int(self.WIDTH * xp_ratio)
-            if xp_w > 0:
-                pygame.draw.rect(surface, (46, 196, 162), (0, bar_h, xp_w, xp_h))
-                pygame.draw.rect(surface, (132, 250, 220), (0, bar_h, xp_w, 2))
-            top_offset = bar_h + xp_h + 6
-
-        # Barra de Vida do Boss (apenas durante batalhas de Chefe!)
-        if self.boss_alive:
-            cfg = self.current_boss()
-            hp_box = pygame.Rect(self.WIDTH // 2 - 225, top_offset, 450, 26)
-            pygame.draw.rect(surface, (20, 14, 18), hp_box, border_radius=6)
-            ratio = max(0.0, self.boss_hp / max(1, self.boss_max_hp))
-            rage = self._is_boss_enraged()
-            fill_col = COL_RED if rage else cfg["accent"]
-            fw = int((hp_box.width - 6) * ratio)
-            if fw > 0:
-                pygame.draw.rect(surface, fill_col, (hp_box.left + 3, hp_box.top + 3, fw, hp_box.height - 6), border_radius=4)
-                pygame.draw.rect(surface, tuple(min(255, c + 45) for c in fill_col), (hp_box.left + 3, hp_box.top + 3, fw, 5), border_radius=3)
-            pygame.draw.rect(surface, COL_GOLD if rage else COL_WOOD_LIGHT, hp_box, 2, border_radius=6)
-            rage_txt = " [FÚRIA!]" if rage else ""
-            draw_text_outlined(
-                surface, f"{cfg['name']}{rage_txt}   {self.boss_hp}/{self.boss_max_hp}", self.font_small, COL_WHITE, hp_box.center, center=True, offset=1
-            )
-
-        if self.event_mgr.is_active():
-            self.event_mgr.draw_hud_banner(surface, self.WIDTH, top_offset + (32 if self.boss_alive else 4), self.font_small, pygame.time.get_ticks() / 1000.0)
-
-        # Indicadores de power-ups ativos (esquerda)
-        py_pill = top_offset + 2
-        if self.is_roguelike_mode() and self.build.total_upgrades() > 0:
-            up_pill = pygame.Rect(14, py_pill, 224, 26)
-            pygame.draw.rect(surface, (34, 24, 44), up_pill)
-            pygame.draw.rect(surface, COL_GOLD, up_pill, 2)
-            draw_text_outlined(
-                surface,
-                f"NV.{self.xp_level} • ATQ {self.build.used_attack_slots()}/5 • PAS {self.build.used_passive_slots()}/5",
-                self.font_small,
-                COL_GOLD,
-                up_pill.center,
-                center=True,
-                offset=1,
-            )
-            py_pill += 32
-
-            if self.build.available_evolutions():
-                pulse_on = int(pygame.time.get_ticks() / 280) % 2 == 0
-                evo_pill = pygame.Rect(14, py_pill, 224, 26)
-                pygame.draw.rect(surface, (58, 28, 14) if pulse_on else (38, 18, 12), evo_pill)
-                pygame.draw.rect(surface, COL_GOLD if pulse_on else (255, 138, 66), evo_pill, 2)
-                draw_text_outlined(
-                    surface,
-                    "FUSÃO PRONTA! (BAÚ)",
-                    self.font_small,
-                    COL_GOLD,
-                    evo_pill.center,
-                    center=True,
-                    offset=1,
-                )
-                py_pill += 32
-
-        heat_now = int(self.plague_summary.get("heat_level", 0))
-        if self.is_roguelike_mode() and (self.active_relic_id != "none" or heat_now > 0):
-            rel_name = RELIC_BY_ID.get(self.active_relic_id, {}).get("name", "")
-            parts = []
-            if self.active_relic_id != "none":
-                parts.append(rel_name)
-            if heat_now > 0:
-                parts.append(f"PRAGA {heat_now}")
-            rp_txt = "  •  ".join(parts)
-            rp_w = max(168, self.font_small.size(rp_txt)[0] + 22)
-            rp_pill = pygame.Rect(14, py_pill, rp_w, 26)
-            pygame.draw.rect(surface, (42, 20, 26) if heat_now > 0 else (30, 26, 46), rp_pill)
-            pygame.draw.rect(surface, COL_RED_LIGHT if heat_now > 0 else COL_PURPLE, rp_pill, 2)
-            draw_text_outlined(surface, rp_txt, self.font_small, COL_CREAM, rp_pill.center, center=True, offset=1)
-            py_pill += 32
-
-        if self.has_shield:
-            pill = pygame.Rect(14, py_pill, 166, 28)
-            pygame.draw.rect(surface, (20, 48, 66), pill)
-            pygame.draw.rect(surface, COL_CYAN, pill, 2)
-            surface.blit(self.hud_shield_icon, (pill.left + 6, pill.top + 2))
-            draw_text_outlined(surface, "ESCUDO ATIVO", self.font_small, COL_CYAN, (pill.left + 36, pill.top + 4), offset=1)
-            py_pill += 34
-
-        if self.speed_timer > 0:
-            pill = pygame.Rect(14, py_pill, 166, 28)
-            pygame.draw.rect(surface, (62, 42, 12), pill)
-            ratio = self.speed_timer / self.speed_duration
-            pygame.draw.rect(surface, (218, 146, 20), (pill.left + 2, pill.top + 2, int((pill.width - 4) * ratio), pill.height - 4))
-            pygame.draw.rect(surface, COL_GOLD, pill, 2)
-            surface.blit(self.hud_speed_icon, (pill.left + 6, pill.top + 2))
-            draw_text_outlined(surface, f"TURBO {self.speed_timer:.1f}s", self.font_small, COL_WHITE, (pill.left + 36, pill.top + 4), offset=1)
-            py_pill += 34
-
-        if self.slow_timer > 0:
-            pill = pygame.Rect(14, py_pill, 166, 28)
-            pygame.draw.rect(surface, (42, 24, 66), pill)
-            ratio = self.slow_timer / self.slow_duration
-            pygame.draw.rect(surface, (132, 74, 204), (pill.left + 2, pill.top + 2, int((pill.width - 4) * ratio), pill.height - 4))
-            pygame.draw.rect(surface, COL_PURPLE, pill, 2)
-            surface.blit(self.hud_clock_icon, (pill.left + 6, pill.top + 3))
-            draw_text_outlined(surface, f"LENTO {self.slow_timer:.1f}s", self.font_small, COL_WHITE, (pill.left + 36, pill.top + 4), offset=1)
-
-        # Botão clicável [L] LINHA DE MIRA (design polido em pílula arredondada)
-        aim_on = self.settings.get("show_aim_line", True)
-        ab = self.aim_line_btn_rect
-        ab_bg = pygame.Surface((ab.width, ab.height), pygame.SRCALPHA)
-        pygame.draw.rect(ab_bg, (32, 18, 38, 215) if aim_on else (20, 18, 22, 195), (0, 0, ab.width, ab.height), border_radius=6)
-        surface.blit(ab_bg, ab.topleft)
-        pygame.draw.rect(surface, (255, 96, 178) if aim_on else (96, 86, 102), ab, 2, border_radius=6)
-        draw_text_outlined(
-            surface,
-            "[L] MIRA ON" if aim_on else "[L] MIRA OFF",
-            self.font_small,
-            (255, 204, 232) if aim_on else COL_MUTED,
-            ab.center,
-            center=True,
-            offset=1,
-        )
-
-        # --- Bloco Inferior Esquerdo Flutuante (Planta Selecionada + Barra de Dash polida) ---
-        if self.is_roguelike_mode():
-            sel_pid = PLANT_ORDER[self.selected_plant_idx % len(PLANT_ORDER)]
-            sel_def = PLANT_DEFS[sel_pid]
-            g_pill = pygame.Rect(16, self.HEIGHT - 86, 232, 42)
-            gp_bg = pygame.Surface((g_pill.width, g_pill.height), pygame.SRCALPHA)
-            pygame.draw.rect(gp_bg, (20, 16, 22, 228), (0, 0, g_pill.width, g_pill.height), border_radius=8)
-            surface.blit(gp_bg, g_pill.topleft)
-            pygame.draw.rect(surface, sel_def["accent"], g_pill, 2, border_radius=8)
-            ic_slot = pygame.Rect(g_pill.left + 5, g_pill.top + 5, 32, 32)
-            pygame.draw.rect(surface, (34, 26, 32), ic_slot, border_radius=6)
-            pygame.draw.rect(surface, (78, 62, 54), ic_slot, 1, border_radius=6)
-            surface.blit(self.garden_sprites["hud_icons"][sel_pid], self.garden_sprites["hud_icons"][sel_pid].get_rect(center=ic_slot.center))
-            draw_text_outlined(surface, sel_def["short"].upper(), self.font_small, sel_def["accent"], (ic_slot.right + 10, g_pill.top + 5), offset=1)
-            draw_text_outlined(surface, f"SEM {self.garden_seeds}  •  ÁGUA {self.garden_water}", self.font_small, COL_CREAM, (ic_slot.right + 10, g_pill.top + 22), offset=1)
-
-        dash_box = pygame.Rect(16, self.HEIGHT - 38, 232, 24)
-        db_bg = pygame.Surface((dash_box.width, dash_box.height), pygame.SRCALPHA)
-        pygame.draw.rect(db_bg, (18, 16, 22, 225), (0, 0, dash_box.width, dash_box.height), border_radius=7)
-        surface.blit(db_bg, dash_box.topleft)
-        ready_ratio = 1.0 if self.dash_cooldown <= 0 else max(0.0, 1.0 - self.dash_cooldown / max(0.1, self.dash_max_cooldown))
-        if self.dash_timer > 0:
-            fill_col, dash_txt = COL_CYAN, "ESQUIVANDO!"
-        elif ready_ratio >= 1.0:
-            fill_col, dash_txt = (74, 206, 98), "DASH PRONTO [SHIFT]"
-        else:
-            fill_col = COL_GOLD if self.speed_timer > 0 else (112, 86, 62)
-            dash_txt = f"DASH {self.dash_cooldown:.1f}s"
-        fill_dw = int((dash_box.width - 6) * ready_ratio)
-        if fill_dw > 2:
-            pygame.draw.rect(surface, fill_col, (dash_box.left + 3, dash_box.top + 3, fill_dw, dash_box.height - 6), border_radius=5)
-            hi = tuple(min(255, c + 48) for c in fill_col)
-            pygame.draw.rect(surface, hi, (dash_box.left + 3, dash_box.top + 3, fill_dw, 5), border_radius=3)
-        pygame.draw.rect(surface, COL_GREEN_LIGHT if ready_ratio >= 1.0 else (98, 84, 92), dash_box, 2, border_radius=7)
-        draw_text_outlined(surface, dash_txt, self.font_small, COL_WHITE, dash_box.center, center=True, offset=1)
-
-        # --- Bloco Inferior Direito Flutuante (DPS opcional + Barra de Ultimate polida) ---
-        if self.settings.get("show_dps", False):
-            dps_box = pygame.Rect(self.WIDTH - 248, self.HEIGHT - 74, 232, 28)
-            dps_bg = pygame.Surface((dps_box.width, dps_box.height), pygame.SRCALPHA)
-            pygame.draw.rect(dps_bg, (20, 16, 28, 225), (0, 0, dps_box.width, dps_box.height), border_radius=7)
-            surface.blit(dps_bg, dps_box.topleft)
-            peak_ref = max(10.0, self.peak_dps)
-            dps_ratio = min(1.0, self.current_dps / peak_ref)
-            dw_f = int((dps_box.width - 6) * dps_ratio)
-            if dw_f > 2:
-                pygame.draw.rect(surface, (52, 152, 214), (dps_box.left + 3, dps_box.top + 3, dw_f, dps_box.height - 6), border_radius=5)
-            pygame.draw.rect(surface, COL_CYAN, dps_box, 2, border_radius=7)
-            draw_text_outlined(
-                surface,
-                f"DPS {int(round(self.current_dps))}  •  PICO {int(round(self.peak_dps))}",
-                self.font_small,
-                COL_WHITE,
-                dps_box.center,
-                center=True,
-                offset=1,
-            )
-
-        sup_box = pygame.Rect(self.WIDTH - 248, self.HEIGHT - 38, 232, 24)
-        sb_bg = pygame.Surface((sup_box.width, sup_box.height), pygame.SRCALPHA)
-        pygame.draw.rect(sb_bg, (18, 16, 22, 225), (0, 0, sup_box.width, sup_box.height), border_radius=7)
-        surface.blit(sb_bg, sup_box.topleft)
-        sup_ratio = min(1.0, self.super_charge / self.super_max)
-        sup_ready = sup_ratio >= 1.0
-        ult_col = get_skin_info(self.player_skin_id).get("ultimate", {}).get("color", COL_GOLD)
-        pulse_col = tuple(min(255, c + 35) for c in ult_col) if (sup_ready and (pygame.time.get_ticks() // 220) % 2 == 0) else ult_col
-        sup_fill = pulse_col if sup_ready else (186, 122, 32)
-        fill_sw = int((sup_box.width - 6) * sup_ratio)
-        if fill_sw > 2:
-            pygame.draw.rect(surface, sup_fill, (sup_box.left + 3, sup_box.top + 3, fill_sw, sup_box.height - 6), border_radius=5)
-            hi_s = tuple(min(255, c + 44) for c in sup_fill)
-            pygame.draw.rect(surface, hi_s, (sup_box.left + 3, sup_box.top + 3, fill_sw, 5), border_radius=3)
-        pygame.draw.rect(surface, ult_col if sup_ready else (112, 86, 56), sup_box, 2, border_radius=7)
-        sup_txt = "ULTIMATE PRONTO [E]!" if sup_ready else f"ULTIMATE {int(sup_ratio * 100)}%"
-        draw_text_outlined(surface, sup_txt, self.font_small, COL_WHITE, sup_box.center, center=True, offset=1)
-
-        if self.gamepad.is_connected():
-            gp_box = pygame.Rect(self.WIDTH - 128, self.HEIGHT - (104 if self.settings.get("show_dps", False) else 70), 112, 22)
-            pygame.draw.rect(surface, (20, 32, 24), gp_box, border_radius=5)
-            pygame.draw.rect(surface, COL_GREEN_LIGHT, gp_box, 1, border_radius=5)
-            draw_text_outlined(surface, "CONTROLE OK", self.font_small, COL_GREEN_LIGHT, gp_box.center, center=True, offset=1)
-
-    def _draw_keycap_hints(self, surface, center_x, cy):
-        hints = [
-            ("ESPAÇO", "Pular" if self._max_jumps() <= 1 else f"Pular (+{self._max_jumps() - 1} ar)", False),
-            ("S/↓", "Queda Rápida", False),
-            ("Z / CLIQUE", "Atirar", False),
-            ("T", "Auto ON" if self.auto_fire else "Auto", self.auto_fire),
-        ]
-        if self.is_roguelike_mode():
-            hints.append(("DIR/AUTO", "Horta", False))
-            hints.append(("SCROLL/Q", "Planta", False))
-        hints.append(("F11", "Tela Cheia", False))
-        items = []
-        total_w = 0
-        gap = 16
-        for idx, (key_txt, lbl_txt, active) in enumerate(hints):
-            ks = self.font_key.render(key_txt, True, COL_GOLD if active else COL_CREAM)
-            ls = self.font_small.render(lbl_txt, True, COL_GOLD if active else (218, 210, 194))
-            cap_w = ks.get_width() + 12
-            item_w = cap_w + 6 + ls.get_width()
-            items.append((key_txt, lbl_txt, active, ks, ls, cap_w, item_w))
-            total_w += item_w + (gap if idx < len(hints) - 1 else 0)
-
-        x = center_x - total_w // 2
-        for key_txt, lbl_txt, active, ks, ls, cap_w, item_w in items:
-            cap_rect = pygame.Rect(x, cy - 10, cap_w, 20)
-            pygame.draw.rect(surface, (48, 34, 24), cap_rect)
-            pygame.draw.rect(surface, (82, 60, 42), (cap_rect.left + 1, cap_rect.top + 1, cap_rect.width - 2, 3))
-            pygame.draw.rect(surface, COL_GOLD if active else COL_WOOD_LIGHT, cap_rect, 1)
-            surface.blit(ks, (cap_rect.centerx - ks.get_width() // 2, cap_rect.centery - ks.get_height() // 2))
-            draw_text_outlined(
-                surface,
-                lbl_txt,
-                self.font_small,
-                COL_GOLD if active else (228, 220, 206),
-                (cap_rect.right + 6, cy - ls.get_height() // 2),
-                offset=1,
-            )
-            x += item_w + gap
+        match_hud.header(self,surface)
+        match_hud.footer(self,surface)
 
     # --- Menu Principal (HUB Animado + Seletor de Modos) ---
     def _menu_rects(self):
@@ -6688,7 +6971,13 @@ class AtaqueAHortaGame:
         d_heat = dc["plague_summary"]["heat_level"]
         d_rec = self.meta.get("daily_records", {}).get(dc["date_str"], {})
         d_best = f" • Melhor: {d_rec.get('best_score', 0)}" if d_rec.get("attempts", 0) > 0 else " • +100 Esp."
-        daily_summary = f"Hoje: {d_skin} + {d_rel} + Praga {d_heat}{d_best}"
+        daily_summary = f"{d_skin}   •   {d_rel}   •   Praga {d_heat}{d_best}"
+        last = self.story_menu.data.get("last")
+        if last:
+            phase = phase_number(last["campaign_wave"])
+            summary = f"Fase {last['stage_index']+1}-{phase}   •   {stars.total(self)}/63 estrelas"
+        else:
+            summary = "7 mundos   •   21 fases   •   63 estrelas"
 
         self.menu_scene.draw(
             self.screen,
@@ -6709,65 +6998,78 @@ class AtaqueAHortaGame:
             prep_summary=prep_summary,
             trophy_count=(ach_done, ach_tot),
             daily_summary=daily_summary,
+            campaign_summary=summary,
             infinite_map_label=INFINITE_MAP_LABELS.get(
                 self.settings.get("infinite_map_mode", "rotate5"), "ROTATIVO (5 ONDAS)"
             ),
         )
         self._draw_ach_toasts(self.screen)
 
+    def _draw_diary_shortcut(self):
+        box = pygame.Rect(16, 10, 212, 36)
+        draw_pixel_button(self.screen, box, "DIÁRIO E DESAFIOS [J]", self.font_small,
+                          hovered=box.collidepoint(self.get_virtual_mouse()), style="gold")
+
+    def _diary_shortcut(self, event):
+        return ((event.type == pygame.KEYDOWN and event.key == pygame.K_j)
+                or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                    and pygame.Rect(16, 10, 212, 36).collidepoint(self.to_virtual_pos(event.pos))))
+
     def _story_btn_rect(self):
-        panel = pygame.Rect(self.WIDTH // 2 - 390, self.HEIGHT // 2 - 180, 780, 360)
-        return panel, pygame.Rect(panel.centerx - 155, panel.bottom - 62, 310, 44)
+        panel = pygame.Rect(154, 430, 972, 272)
+        return panel, pygame.Rect(panel.right - 288, panel.bottom - 68, 260, 44)
 
     def draw_story_cutscene(self):
+        key = self.scene_key
+        stage = 0 if key in ("fair","true_end") else self.stage_index
         world = self.world_surface
-        world.blit(self.stage_maps[self.stage_index], (0, 0))
-        self.draw_stage_ambient(world)
-        draw_arena_platforms(world, self.platforms, self.stage_index, self.GROUND_Y)
-        hero_r = self.player_img_right.get_rect(midbottom=(150, int(self._find_safe_floor_y(150))))
-        world.blit(self.player_img_right, hero_r)
-        self.screen.blit(pygame.transform.scale(world, (self.WIDTH, self.HEIGHT)), (0, 0))
-
-        dim = pygame.Surface((self.WIDTH, self.HEIGHT), pygame.SRCALPHA)
-        dim.fill((10, 8, 14, 178))
-        self.screen.blit(dim, (0, 0))
-
+        self._landscape(stage, ending=key=="true_end")
+        if key in ("pre7", "post7"):
+            draw_stall(world, self.font_h2)
+        offset = dialogue_stage.FLOOR - round(self.GROUND_Y * self.HEIGHT / self.WORLD_H)
+        self.screen.fill((26,18,29))
+        self.screen.blit(pygame.transform.scale(world, (self.WIDTH, self.HEIGHT)), (0, offset))
+        dim = pygame.Surface((self.WIDTH, self.HEIGHT + offset), pygame.SRCALPHA)
+        dim.fill((10,8,14,68))
+        self.screen.blit(dim,(0,0))
+        dialogue_stage.draw(self)
         panel, btn = self._story_btn_rect()
+        if key.startswith(("won","post","zero_end","zero_hint")) and key!="post6":
+            stars.result_bar(self,self.screen,38)
         mouse = self.get_virtual_mouse()
-        draw_wooden_panel(self.screen, panel, bg_alpha=246, border_color=self.current_boss()["accent"])
-        draw_text_outlined(self.screen, self.story_title, self.font_title, COL_GOLD, (panel.centerx, panel.top + 38), center=True)
+        accent = COL_GOLD if self.story_speaker.startswith("RÁDIO") else self.current_boss()["accent"]
+        draw_wooden_panel(self.screen, panel, bg_alpha=255, border_color=accent)
+        titles = {"prologue": "Férias na Roça", "fair": "O Tratado da Feira", "signal": "Sinal 0x00",
+                  "pre7": "Tudo na horta tem um preço", "post7": "Os três remendos"}
+        if self.quest.route:
+            titles[key] = "Fim verdadeiro" if key == "true_end" else self.current_boss()["map_name"]
+        title = titles.get(key, f"{stage + 1}  /  {self.current_boss()['map_name']}")
+        x, y = panel.x+40, panel.y+40
+        draw_text_outlined(self.screen, self.story_speaker, self.font_h2, COL_GREEN_LIGHT, (x,panel.y+20))
+        subtitle = f"{title.upper()}    •    {self.scene_line+1} / {len(SCENES[key])}"
+        draw_text_outlined(self.screen, subtitle, self.font_small, COL_GOLD,
+                           (panel.right-40-self.font_small.size(subtitle)[0],panel.y+30))
+        pygame.draw.line(self.screen, accent, (x,panel.y+58), (panel.right-40,panel.y+58), 2)
+        remaining = self._visible_letters()
+        for line in self.story_lines:
+            y += 32
+            if remaining <= 0:
+                break
+            draw_text_outlined(self.screen, line[:remaining], self.font_dialogue, COL_CREAM, (x, y))
+            remaining -= len(line)
+        skip = self._skip_rect(panel)
+        draw_pixel_button(self.screen, skip, "PULAR CENA  [ESC]", self.font_body, hovered=skip.collidepoint(mouse))
+        action = "MOSTRAR" if self._visible_letters() < self.story_length else "AVANÇAR"
+        draw_pixel_button(self.screen, btn, action + "  [ESPAÇO]", self.font_btn, hovered=btn.collidepoint(mouse), style="green")
+        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if panel.collidepoint(mouse) else pygame.SYSTEM_CURSOR_ARROW)
 
-        portrait_box = pygame.Rect(panel.left + 32, panel.top + 86, 152, 168)
-        pygame.draw.rect(self.screen, (24, 16, 14), portrait_box)
-        pygame.draw.rect(self.screen, self.current_boss()["accent"], portrait_box, 3)
-        if self.story_speaker_sprite is not None:
-            spr = self.story_speaker_sprite
-            self.screen.blit(spr, spr.get_rect(center=(portrait_box.centerx, portrait_box.centery - 10)))
-        draw_text_outlined(self.screen, self.story_boss_name, self.font_small, COL_GOLD, (portrait_box.centerx, portrait_box.bottom - 16), center=True, offset=1)
+    def _skip_rect(self, panel):
+        return pygame.Rect(panel.x + 30, panel.bottom - 68, 202, 44)
 
-        tx = portrait_box.right + 26
-        ty = panel.top + 92
-        draw_text_outlined(self.screen, f"CENÁRIO: {self.story_map_name.upper()}", self.font_hud, COL_GREEN_LIGHT, (tx, ty), offset=1)
-        ty += 34
-        for line in self.story_lines[:4]:
-            draw_text_outlined(self.screen, line, self.font_body, COL_CREAM, (tx, ty), offset=1)
-            ty += 28
-
-        obj_box = pygame.Rect(tx, panel.bottom - 118, panel.right - 32 - tx, 36)
-        pygame.draw.rect(self.screen, (28, 20, 14), obj_box)
-        pygame.draw.rect(self.screen, COL_WOOD_LIGHT, obj_box, 2)
-        draw_text_outlined(
-            self.screen,
-            "OBJETIVO: Vença 5 ondas de inimigos e derrote o Chefe!",
-            self.font_small,
-            COL_GOLD,
-            obj_box.center,
-            center=True,
-            offset=1,
-        )
-
-        draw_pixel_button(self.screen, btn, "INICIAR FASE  [ESPAÇO]", self.font_btn, hovered=btn.collidepoint(mouse), style="green")
-        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if btn.collidepoint(mouse) else pygame.SYSTEM_CURSOR_ARROW)
+    def _visible_letters(self):
+        if not self.settings.get("animations_enabled", True):
+            return self.story_length
+        return int(self.story_elapsed * self.story_speed)
 
     def _draw_menu_backdrop_dimmed(self):
         self.screen.blit(self.menu_scene.backdrop, (0, 0))
@@ -6883,7 +7185,7 @@ class AtaqueAHortaGame:
 
     # --- Overlay de Pausa (sem troca de personagem durante a partida!) ---
     def _pause_rects(self):
-        panel = pygame.Rect(self.WIDTH // 2 - 230, self.HEIGHT // 2 - 252, 460, 504)
+        panel = pygame.Rect(210, 108, 410, 504)
         return {
             "panel": panel,
             "resume": pygame.Rect(panel.centerx - 160, panel.top + 82, 320, 40),
@@ -6921,53 +7223,7 @@ class AtaqueAHortaGame:
         draw_pixel_button(self.screen, r["give_up"], gu_txt, self.font_btn, hovered=(not self.pause_confirm_menu and r["give_up"].collidepoint(mouse)), style="red")
         draw_pixel_button(self.screen, r["menu"], "VOLTAR AO MENU", self.font_btn, hovered=(not self.pause_confirm_menu and r["menu"].collidepoint(mouse)), style="wood")
 
-        # Exibe resumo do build + Espaços + Fusões ativas + dica de próxima receita!
-        if self.build.levels or self.build.evolutions:
-            slot_hdr = f"ATQ: {self.build.used_attack_slots()}/5 • PAS: {self.build.used_passive_slots()}/5"
-            if self.build.evolutions:
-                evo_names = "  •  ".join(EVOLUTION_BY_ID[e]["name"].upper() for e in sorted(self.build.evolutions)[:2])
-                draw_text_outlined(self.screen, f"{slot_hdr}  •  UNIÕES: {evo_names}", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
-                base_y = r["panel"].top + 402
-            else:
-                draw_text_outlined(self.screen, f"SEU BUILD ({slot_hdr}):", self.font_small, COL_GOLD, (r["panel"].centerx, r["panel"].top + 378), center=True, offset=1)
-                base_y = r["panel"].top + 402
-            tags = [
-                f"{UPGRADE_BY_ID[u]['name']} {lv}/{UPGRADE_BY_ID[u]['max_level']}"
-                for u, lv in list(self.build.levels.items())[:4]
-            ]
-            line1 = " • ".join(tags[:2])
-            line2 = " • ".join(tags[2:4])
-            if line1:
-                draw_text_outlined(self.screen, line1, self.font_small, COL_CREAM, (r["panel"].centerx, base_y), center=True, offset=1)
-            if line2:
-                draw_text_outlined(self.screen, line2, self.font_small, COL_CREAM, (r["panel"].centerx, base_y + 20), center=True, offset=1)
-            hints = self.build.near_evolution_hints()
-            if hints:
-                top_h = hints[0]
-                h_txt = (
-                    f"FUSÃO PRONTA (BAÚ): {top_h['evo']['name'].upper()}!"
-                    if top_h["ready"]
-                    else f"PRÓX.: {top_h['primary_txt']} + {top_h['partner_txt']}{top_h.get('cat_txt', '')}"
-                )
-                draw_text_outlined(
-                    self.screen,
-                    h_txt,
-                    self.font_small,
-                    COL_GREEN_LIGHT if top_h["ready"] else (238, 198, 122),
-                    (r["panel"].centerx, r["panel"].top + 452),
-                    center=True,
-                    offset=1,
-                )
-        else:
-            draw_text_outlined(
-                self.screen,
-                f"Modo: {self.MODE_LABELS[self.selected_mode]}",
-                self.font_small,
-                COL_MUTED,
-                (r["panel"].centerx, r["panel"].top + 404),
-                center=True,
-                offset=1,
-            )
+        match_hud.pause_details(self, self.screen, r["panel"])
 
         hover_any = any(r[k].collidepoint(mouse) for k in ("resume", "save", "encyclopedia", "settings", "fullscreen", "restart", "give_up", "menu"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
@@ -6981,7 +7237,7 @@ class AtaqueAHortaGame:
             draw_wooden_panel(self.screen, cr["box"], bg_alpha=250)
             draw_text_outlined(self.screen, "VOLTAR AO MENU?", self.font_h2, COL_GOLD, (cr["box"].centerx, cr["box"].top + 36), center=True)
             draw_text_outlined(self.screen, "Tem certeza que deseja sair desta partida?", self.font_hud, COL_WHITE, (cr["box"].centerx, cr["box"].top + 78), center=True, offset=1)
-            draw_text_outlined(self.screen, "Progresso não salvo será perdido.", self.font_small, COL_MUTED, (cr["box"].centerx, cr["box"].top + 104), center=True, offset=1)
+            draw_text_outlined(self.screen, "A campanha será salva automaticamente." if self.selected_mode == "CAMPAIGN" else "Progresso não salvo será perdido.", self.font_small, COL_MUTED, (cr["box"].centerx, cr["box"].top + 104), center=True, offset=1)
             draw_pixel_button(self.screen, cr["yes"], "SIM, VOLTAR", self.font_btn, hovered=cr["yes"].collidepoint(mouse), style="red")
             draw_pixel_button(self.screen, cr["no"], "CANCELAR", self.font_btn, hovered=cr["no"].collidepoint(mouse), style="green")
 
@@ -7093,7 +7349,9 @@ class AtaqueAHortaGame:
         )
         draw_text_outlined(
             self.screen,
-            f"6 Chefes vencidos (Loop {self.loop_num}) • {self.build.total_upgrades()} Evoluções!",
+            ("Fim verdadeiro  •  Jardineiro Cyber e ENTITY_0x00" if self.quest.route == "zero" else
+             "Faixa de Campeão Invicto  •  A Primeira Revolta" if self.quest.route == "melon" else
+             f"{self.bosses_defeated} chefes e mini-chefes  •  {self.build.total_upgrades()} evoluções"),
             self.font_body,
             COL_CREAM,
             (r["panel"].centerx, r["panel"].top + 68),
@@ -7117,9 +7375,12 @@ class AtaqueAHortaGame:
             offset=1,
         )
 
-        for idx, cfg in enumerate(self.boss_configs):
+        defeated = [*self.boss_configs, self.merchant] if self.register else self.boss_configs
+        if self.quest.route:
+            defeated = [self.current_boss()]
+        for idx, cfg in enumerate(defeated):
             mini = crop_and_scale(cfg["frames"][0], 38)
-            mx = r["panel"].left + 76 + idx * 108
+            mx = r["panel"].left + (2 * idx + 1) * r["panel"].width // (2 * len(defeated))
             self.screen.blit(mini, mini.get_rect(center=(mx, r["panel"].top + 150)))
 
         self._draw_top5_table(r["panel"], r["panel"].top + 186)
@@ -7132,6 +7393,7 @@ class AtaqueAHortaGame:
         hover_any = any(r[k].collidepoint(mouse) for k in ("loop", "meta_shop", "restart", "menu"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
         self._draw_ach_toasts(self.screen)
+        self._draw_diary_shortcut()
 
     def _draw_top5_table(self, panel, title_y):
         draw_text_outlined(self.screen, "TOP 5 RECORDES", self.font_hud, COL_GOLD, (panel.centerx, title_y), center=True, offset=1)
@@ -7164,6 +7426,8 @@ class AtaqueAHortaGame:
 
             for evento in pygame.event.get():
                 if evento.type == pygame.QUIT:
+                    if self.state in ("PLAYING","PAUSED","STORY_CUTSCENE","UPGRADE_DRAFT"):
+                        self.checkpoint()
                     pygame.quit()
                     sys.exit()
                 elif evento.type == pygame.VIDEORESIZE:
@@ -7181,6 +7445,10 @@ class AtaqueAHortaGame:
                 elif evento.type == pygame.JOYBUTTONDOWN:
                     if self.state == "PLAYING":
                         act = self.gamepad.map_combat_button(evento.button)
+                        if self.entrance_time is not None and act != "PAUSE":
+                            if act == "JUMP":
+                                self.entrance_time = None
+                            continue
                         if act == "JUMP":
                             self._trigger_jump()
                         elif act == "DASH":
@@ -7199,16 +7467,13 @@ class AtaqueAHortaGame:
                         elif act == "PAUSE":
                             self.pause_confirm_give_up = False
                             self.state = "PAUSED"
-                            if self.music_loaded:
-                                pygame.mixer.music.pause()
+                            self.music.pause()
                             self.sfx.set_dynamic_layer(None)
                             self.sfx.play("click")
                         continue
                     mapped = self.gamepad.map_ui_button(evento.button, self.state)
                     if mapped == "CONFIRM_CLICK" and self.state == "MENU":
-                        self.sfx.play("click")
-                        self.start_new_game()
-                        continue
+                        mapped = pygame.K_RETURN
                     if mapped in ("TAB_PREV", "TAB_NEXT"):
                         if self.state == "MENU":
                             modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
@@ -7230,6 +7495,8 @@ class AtaqueAHortaGame:
                     self._handle_nick_setup_event(evento)
                 elif self.state == "MENU":
                     self._handle_menu_event(evento)
+                elif self.state == "STORY_MAP":
+                    self.story_menu.event(self, evento)
                 elif self.state in ("HOW_TO_PLAY", "RANKING"):
                     self._handle_modal_event(evento)
                 elif self.state == "SETTINGS":
@@ -7263,7 +7530,9 @@ class AtaqueAHortaGame:
             if self.state != "PLAYING" and self.gamepad.is_connected():
                 for nav_k in self.gamepad.poll_ui_navigation(dt):
                     syn_ev = pygame.event.Event(pygame.KEYDOWN, {"key": nav_k, "mod": 0, "unicode": ""})
-                    if self.state == "UPGRADE_DRAFT":
+                    if self.state == "STORY_MAP":
+                        self.story_menu.event(self, syn_ev)
+                    elif self.state == "UPGRADE_DRAFT":
                         self._handle_draft_event(syn_ev)
                     elif self.state == "SKINS":
                         self._handle_skins_event(syn_ev)
@@ -7271,19 +7540,22 @@ class AtaqueAHortaGame:
                         self._handle_encyclopedia_event(syn_ev)
                     elif self.state == "RUN_PREP":
                         self._handle_run_prep_event(syn_ev)
-                    elif self.state == "MENU" and nav_k in (pygame.K_LEFT, pygame.K_RIGHT):
-                        modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
-                        mi = modes.index(self.selected_mode) if self.selected_mode in modes else 0
-                        self.selected_mode = modes[(mi + (1 if nav_k == pygame.K_RIGHT else -1)) % len(modes)]
-                        self.sfx.play("click")
+                    elif self.state == "MENU":
+                        self._handle_menu_event(syn_ev)
+            if self.state == "STORY_MAP":
+                self.story_menu.update(self, dt)
+            self._sync_campaign_music(dt)
             anim_on = self.settings.get("animations_enabled", True)
             has_save = self.save_summary is not None
             if self.state == "NICK_SETUP":
                 self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                 self.draw_nick_setup()
             elif self.state == "MENU":
+                self.menu_scene.mode = self.selected_mode
                 self.menu_scene.update(dt, vmouse, self.sfx, animations_enabled=anim_on, has_save=has_save)
                 self.draw_menu()
+            elif self.state == "STORY_MAP":
+                self.story_menu.draw(self)
             elif self.state == "HOW_TO_PLAY":
                 self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                 self.draw_how_to_play()
@@ -7372,6 +7644,9 @@ class AtaqueAHortaGame:
                 self.shrine_ui.draw(self.screen, self.menu_fonts, mouse_pos=vmouse)
             elif self.state == "STORY_CUTSCENE":
                 self.update_ambient(dt)
+                self.story_elapsed += dt
+                self.reaction_time += dt
+                self.dialogue_voice.update(self.story_elapsed, self.story_speed, self.settings)
                 self.draw_story_cutscene()
             elif self.state == "PLAYING":
                 pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_ARROW)
@@ -7384,6 +7659,10 @@ class AtaqueAHortaGame:
                     d_rects = self.draft_ui.get_card_rects(len(self.draft_choices))
                     idx_f = max(0, min(len(d_rects) - 1, self.draft_focus_idx))
                     eff_mouse = d_rects[idx_f].center
+                if self.draft_wait_release and not pygame.mouse.get_pressed()[0]:
+                    self.draft_wait_release = False
+                if self.draft_wait_release or pygame.time.get_ticks() < self.draft_ready:
+                    eff_mouse = (-100,-100)
                 self.draft_ui.update(dt, self.draft_choices, eff_mouse)
                 self.draw_gameplay(self.screen)
                 self.draft_ui.draw(
@@ -7391,7 +7670,7 @@ class AtaqueAHortaGame:
                     self.draft_choices,
                     self.build,
                     self.draft_title,
-                    self.draft_subtitle,
+                    "Solte o botão de tiro e clique na carta desejada." if self.draft_wait_release else self.draft_subtitle,
                     self.draft_rerolls,
                     self.menu_fonts,
                     mouse_pos=eff_mouse,
@@ -7408,88 +7687,87 @@ class AtaqueAHortaGame:
             self._present_frame()
 
     def _handle_menu_event(self, evento):
-        r = self._menu_rects()
+        menu = self.menu_scene
+        menu.mode = self.selected_mode
+        keys = menu.destinations(self.save_summary is not None)
+        action = None
         if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
-            self.input_active = r["input"].collidepoint(pos)
-            if r["fullscreen"].collidepoint(pos):
-                self.sfx.play("click")
-                self.toggle_fullscreen()
-            elif r["mode_campaign"].collidepoint(pos):
-                self.selected_mode = "CAMPAIGN"
-                self.sfx.play("click")
-            elif r["mode_infinite"].collidepoint(pos):
-                self.selected_mode = "INFINITE"
-                self.sfx.play("click")
-            elif r["mode_daily"].collidepoint(pos):
-                self.selected_mode = "DAILY"
-                self.sfx.play("click")
-            elif r["mode_arcade"].collidepoint(pos):
-                self.selected_mode = "ARCADE"
-                self.sfx.play("click")
-            elif self.selected_mode == "INFINITE" and (
-                r["inf_map_prev"].collidepoint(pos)
-                or r["inf_map_next"].collidepoint(pos)
-                or r["inf_map_pill"].collidepoint(pos)
-            ):
-                cur_m = self.settings.get("infinite_map_mode", "rotate5")
-                idx_m = INFINITE_MAP_MODES.index(cur_m) if cur_m in INFINITE_MAP_MODES else 0
-                step = -1 if r["inf_map_prev"].collidepoint(pos) else 1
-                self.settings["infinite_map_mode"] = INFINITE_MAP_MODES[(idx_m + step) % len(INFINITE_MAP_MODES)]
-                self.settings = save_settings(self.settings)
-                self.sfx.play("click")
-            elif r["run_prep"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_run_prep("MENU")
-            elif r["trophies"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_encyclopedia("MENU", tab="TROPHIES")
-            elif r["voice"].collidepoint(pos) and not self.voice_listening:
-                self.sfx.play("click")
-                self.start_voice_input()
-            elif r["continue_save"].width > 0 and r["continue_save"].collidepoint(pos):
-                self.sfx.play("click")
-                self.continue_saved_game()
-            elif r["play"].collidepoint(pos):
-                self.sfx.play("click")
-                self.start_new_game()
-            elif r["rank"].collidepoint(pos):
-                self.sfx.play("click")
-                self.state = "RANKING"
-            elif r["help"].collidepoint(pos):
-                self.sfx.play("click")
-                self.state = "HOW_TO_PLAY"
-            elif r["settings"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_settings("MENU")
-            elif r["meta_shop"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_meta_shop("MENU")
-            elif r["skins"].collidepoint(pos) or r["hero_skin"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_skins("MENU")
-            elif r["encyclopedia"].collidepoint(pos):
-                self.sfx.play("click")
-                self.open_encyclopedia("MENU")
-            elif r["quit"].collidepoint(pos):
-                pygame.quit()
-                sys.exit()
+            action = next((k for k,box in self._menu_rects().items()
+                           if k!="panel" and box.collidepoint(pos)),None)
+            menu.focus = None
         elif evento.type == pygame.KEYDOWN:
-            if evento.key == pygame.K_RETURN:
-                self.start_new_game()
-            elif evento.key == pygame.K_BACKSPACE:
-                self.input_active = True
-                self.player_name = self.player_name[:-1]
-            elif evento.key == pygame.K_ESCAPE:
-                self.input_active = False
-            elif evento.key == pygame.K_m and not self.input_active:
+            key = evento.key
+            if key in (pygame.K_LEFT,pygame.K_RIGHT,pygame.K_UP,pygame.K_DOWN,pygame.K_TAB):
+                step = -1 if key in (pygame.K_UP,pygame.K_LEFT) else 1
+                if key in (pygame.K_LEFT,pygame.K_RIGHT) and not menu.page:
+                    if menu.focus=="inf_map_pill":
+                        action = "inf_map_next" if step==1 else "inf_map_prev"
+                    else:
+                        mode = menu.MODES[(menu.MODES.index(self.selected_mode)+step)%4]
+                        action = "mode_"+mode.lower()
+                else:
+                    index = keys.index(menu.focus) if menu.focus in keys else (-1 if menu.page and step>0 else 0)
+                    menu.focus = keys[(index+step)%len(keys)]
+                    self.sfx.play("hover")
+                    return
+            elif key in (pygame.K_RETURN,pygame.K_SPACE):
+                action = menu.focus if menu.focus in keys else keys[0]
+            elif key==pygame.K_ESCAPE:
+                action = "back" if menu.page else "extras"
+            elif key==pygame.K_m:
                 self.toggle_audio()
-                self.sfx.play("click")
-            elif evento.unicode and evento.unicode.isprintable():
-                if self.input_active or evento.unicode.isalnum() or evento.unicode in " _-":
-                    self.input_active = True
-                    if len(self.player_name) < 16:
-                        self.player_name += evento.unicode
+                return
+            elif key==pygame.K_j:
+                action = "diary"
+        if not action:
+            return
+        self.sfx.play("click")
+        if action in menu.GROUPS or action=="back":
+            previous = menu.page
+            menu.switch_page(None if action=="back" else action)
+            if evento.type==pygame.KEYDOWN:
+                menu.focus = previous if action=="back" else menu.GROUPS[action][0]
+        elif action.startswith("mode_"):
+            self.selected_mode = menu.mode = action[5:].upper()
+            menu.focus = None
+            if action=="mode_campaign" and evento.type==pygame.MOUSEBUTTONDOWN:
+                self.story_menu.open(self)
+        elif action.startswith("inf_map_"):
+            current = self.settings.get("infinite_map_mode","rotate5")
+            idx = INFINITE_MAP_MODES.index(current) if current in INFINITE_MAP_MODES else 0
+            step = -1 if action=="inf_map_prev" else 1
+            self.settings["infinite_map_mode"] = INFINITE_MAP_MODES[(idx+step)%len(INFINITE_MAP_MODES)]
+            self.settings = save_settings(self.settings)
+        elif action=="fullscreen":
+            self.toggle_fullscreen()
+        elif action=="diary":
+            self.open_encyclopedia("MENU","DIARY")
+        elif action=="run_prep":
+            self.open_run_prep("MENU")
+        elif action=="trophies":
+            self.open_encyclopedia("MENU",tab="TROPHIES")
+        elif action=="continue_save":
+            menu.focus = None
+            self.continue_saved_game()
+        elif action=="play":
+            menu.focus = None
+            self.start_new_game()
+        elif action=="rank":
+            self.state = "RANKING"
+        elif action=="help":
+            self.state = "HOW_TO_PLAY"
+        elif action=="settings":
+            self.open_settings("MENU")
+        elif action=="meta_shop":
+            self.open_meta_shop("MENU")
+        elif action in ("skins","hero_skin"):
+            self.open_skins("MENU")
+        elif action=="encyclopedia":
+            self.open_encyclopedia("MENU")
+        elif action=="quit":
+            pygame.quit()
+            sys.exit()
 
     def _handle_modal_event(self, evento):
         if evento.type == pygame.KEYDOWN and evento.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_SPACE):
@@ -7505,17 +7783,33 @@ class AtaqueAHortaGame:
     def _handle_draft_event(self, evento):
         rects = self.draft_ui.get_card_rects(len(self.draft_choices))
         rr = self.draft_ui.get_reroll_rect()
-        if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+        if evento.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
-            for i, rect in enumerate(rects):
-                if rect.collidepoint(pos):
-                    self._select_upgrade(i)
-                    return
-            if self.draft_rerolls > 0 and rr.collidepoint(pos):
+            target = next((i for i, rect in enumerate(rects) if rect.collidepoint(pos)), None)
+            if rr.collidepoint(pos) and self.draft_rerolls > 0:
+                target = "reroll"
+            if evento.type == pygame.MOUSEBUTTONDOWN:
+                self.draft_pressed = None
+                now = pygame.time.get_ticks()
+                if not self.draft_wait_release and now >= self.draft_ready:
+                    self.draft_pressed = target
+                else:
+                    self.draft_ready = max(self.draft_ready, now + 180)
+                return
+            pressed = self.draft_pressed
+            self.draft_wait_release = False
+            self.draft_pressed = None
+            if pressed is None or pressed != target:
+                return
+            if target == "reroll":
                 self.draft_rerolls -= 1
                 self.draft_choices = self.build.roll_choices(3, rare_luck_mult=get_meta_bonuses(self.meta)["rare_luck_mult"])
                 self.sfx.play("click")
+            else:
+                self._select_upgrade(target)
         elif evento.type == pygame.KEYDOWN:
+            if pygame.time.get_ticks() < self.draft_ready:
+                return
             if evento.key == pygame.K_1 and len(self.draft_choices) >= 1:
                 self._select_upgrade(0)
             elif evento.key == pygame.K_2 and len(self.draft_choices) >= 2:
@@ -7536,6 +7830,15 @@ class AtaqueAHortaGame:
                 self.sfx.play("click")
 
     def _handle_playing_event(self, evento):
+        if self.entrance_time is not None:
+            if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+                self.entrance_time = None
+                return
+            if evento.type == pygame.KEYDOWN and evento.key in (pygame.K_SPACE,pygame.K_RETURN):
+                self.entrance_time = None
+                return
+            if evento.type != pygame.KEYDOWN or evento.key not in (pygame.K_ESCAPE,pygame.K_p,pygame.K_m):
+                return
         if evento.type == pygame.KEYDOWN:
             if evento.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
                 self._trigger_jump()
@@ -7566,14 +7869,16 @@ class AtaqueAHortaGame:
                 self.sfx.set_dynamic_layer(None)
                 self.sfx.set_biome_ambience(None)
                 self.state = "PAUSED"
-                if self.music_loaded:
-                    pygame.mixer.music.pause()
+                self.music.pause()
                 self.sfx.play("click")
             elif evento.key == pygame.K_m:
                 self.toggle_audio()
             elif evento.key == pygame.K_F3:
                 self.show_hitboxes = not self.show_hitboxes
         elif evento.type == pygame.MOUSEBUTTONDOWN:
+            if evento.button == 1 and match_hud.PAUSE.collidepoint(self.to_virtual_pos(evento.pos)):
+                self._handle_playing_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
+                return
             if evento.button == 1 and self.aim_line_btn_rect.collidepoint(self.to_virtual_pos(evento.pos)):
                 self.settings["show_aim_line"] = not self.settings.get("show_aim_line", True)
                 save_settings(self.settings)
@@ -7746,6 +8051,9 @@ class AtaqueAHortaGame:
         self.sfx.play("click")
         if cb:
             cb()
+        if self.campaign_phase == "EXIT" and self.selected_mode == "CAMPAIGN":
+            self.story_menu.unlock_world(self)
+        self.checkpoint()
 
     def _handle_chest_event(self, evento):
         res = self.chest_ui.handle_event(evento, self.to_virtual_pos)
@@ -7758,6 +8066,8 @@ class AtaqueAHortaGame:
         res = self.encyclopedia_ui.handle_event(evento, self.to_virtual_pos, sfx=self.sfx)
         if res == "CLOSE":
             self.state = self.encyclopedia_return_state
+        elif res in ("zero", "melon") and self.encyclopedia_return_state != "PAUSED":
+            self.enter_challenge(res)
 
     def _handle_run_prep_event(self, evento):
         res = self.run_prep_ui.handle_event(evento, self.to_virtual_pos, self.meta, sfx=self.sfx)
@@ -7769,18 +8079,26 @@ class AtaqueAHortaGame:
 
     def _handle_story_event(self, evento):
         if evento.type == pygame.KEYDOWN and evento.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
-            self.sfx.play("level_up")
-            self.state = "PLAYING"
-            cfg = self.current_boss()
-            self.voice.say(f"{cfg['map_name']}! Onda 1 de {self.CAMPAIGN_WAVES_PER_STAGE}!")
+            skip = evento.key == pygame.K_ESCAPE
         elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
-            panel, _btn = self._story_btn_rect()
-            if panel.collidepoint(pos):
-                self.sfx.play("level_up")
-                self.state = "PLAYING"
-                cfg = self.current_boss()
-                self.voice.say(f"{cfg['map_name']}! Onda 1 de {self.CAMPAIGN_WAVES_PER_STAGE}!")
+            panel, _ = self._story_btn_rect()
+            if not panel.collidepoint(pos):
+                return
+            skip = self._skip_rect(panel).collidepoint(pos)
+        else:
+            return
+        if not skip and self._visible_letters() < self.story_length:
+            self.dialogue_voice.stop()
+            self.dialogue_voice.index = self.story_length
+            self.story_elapsed = self.story_length / self.story_speed + .01
+            return
+        self.sfx.play("click")
+        if skip or self.scene_line + 1 == len(SCENES[self.scene_key]):
+            self._finish_scene(skip=skip)
+        else:
+            self.scene_line += 1
+            self._show_line()
 
     def _handle_pause_event(self, evento):
         if self.pause_confirm_menu:
@@ -7810,8 +8128,7 @@ class AtaqueAHortaGame:
                 self.pause_confirm_give_up = False
                 self.pause_confirm_menu = False
                 self.state = "PLAYING"
-                if self._should_play_music():
-                    pygame.mixer.music.unpause()
+                self._sync_campaign_music()
                 self.sfx.play("click")
             elif evento.key == pygame.K_m:
                 self.toggle_audio()
@@ -7830,8 +8147,7 @@ class AtaqueAHortaGame:
             self.pause_confirm_give_up = False
             if r["resume"].collidepoint(pos):
                 self.state = "PLAYING"
-                if self._should_play_music():
-                    pygame.mixer.music.unpause()
+                self._sync_campaign_music()
                 self.sfx.play("click")
             elif r["save"].collidepoint(pos):
                 self.save_current_game()
@@ -7876,6 +8192,9 @@ class AtaqueAHortaGame:
                 sys.exit()
 
     def _handle_victory_event(self, evento):
+        if self._diary_shortcut(evento):
+            self.open_encyclopedia("VICTORY", "DIARY")
+            return
         r = self._victory_rects()
         if evento.type == pygame.KEYDOWN:
             if evento.key == pygame.K_RETURN:
