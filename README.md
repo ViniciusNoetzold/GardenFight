@@ -6,16 +6,20 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com Fúria e forma final, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.4.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
+[![Versão](https://img.shields.io/badge/versão-v4.5.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame--CE-2.5-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.4.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.5.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
+
+## Campanha v4.5.0 — Desafios por mundo
+
+Os sete mundos da História têm objetivos e perigos próprios nas ondas e nas travessias. Os mundos 1, 3 e 6 receberam ajustes no ritmo de combate e nos avisos de perigo. Abra `AtaqueAHorta/jogar.bat` para jogar a partir do código ou baixe o executável acima.
 
 ## Campanha v4.4.0 — A Vila dos Sobreviventes
 
@@ -126,7 +130,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.4.0)
+## ✨ Principais Recursos (v4.5.0)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |

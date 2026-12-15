@@ -6,6 +6,349 @@ import sys
 import tempfile
 
 
+def finish_battle_goal(game):
+    battle = game.quest.battle
+    while battle and battle.blocked:
+        step = battle.step
+        x,y = battle.position(game)
+        game._place_walker(x)
+        if battle.kind=="hold":
+            battle.update(game,battle.hold_time+.05)
+        elif battle.kind=="valve":
+            game._garden_action()
+        elif battle.kind=="shot":
+            assert battle.hit(game,battle.target(game))
+        elif battle.kind=="jump":
+            game.player_y = y+42
+            game.on_ground = False
+            battle.update(game,1/60)
+        elif battle.kind=="dash":
+            battle.dash(game,x-55,x+55)
+        assert battle.step==step+1
+
+
+def finish_walkway(game, action=None):
+    """Avança pelos postos de teste usando o combate e o gatilho normal de saída."""
+    path = game.walkway
+    assert path is not None and game.campaign_phase == "TRAVEL"
+    game.draw_gameplay(game.screen)
+    def clear_patrols():
+        for x in path.posts[:path.gate_first]:
+            game._place_walker(x-225)
+            game.hitstop_timer = 0
+            game.update_playing(1/60)
+            assert game.walkway is path and game.minions
+            for enemy in game.minions[:]:
+                game._damage_minion(enemy,9999,enemy.x,enemy.y,from_proc=True)
+            game.xp_gems.clear()
+
+    if path.sites:
+        while not path.resolved:
+            if path.site==(1,2) and path.remaining(game):
+                clear_patrols()
+            game._place_walker(path.site_x)
+            selected = (action if action is not None and
+                        (not path.ordered or path.site==(2,3)) else
+                        next(i for i, (_, enabled) in enumerate(path.controls(game)[1]) if enabled))
+            assert path.interact(game,selected), (path.site,selected,path.controls(game))
+    elif path.sectors:
+        game.invuln_timer = 40
+        for front, sector in enumerate(path.sectors):
+            if path.annex_front(game)!=front:
+                continue
+            game._place_walker(path.posts[sector[0]]-230)
+            visited = set()
+            for _ in range(210):
+                game.hitstop_timer = 0
+                game.update_playing(.04)
+                if path.annex_front(game)!=front:
+                    break
+                assert game.walkway is path
+                if path.fixture_due(front) and not path.sector_guarded(game,front):
+                    if abs(game.player_x-path.fixture_x(front))>40:
+                        game._place_walker(path.fixture_x(front))
+                    if path.annex_id==2:
+                        assert path.hit_fixture(game,path.counterweight(game,front))
+                    elif path.annex_id in (0,5):
+                        assert path.interact(game)
+                for enemy in game.minions[:]:
+                    visited.add(enemy.patrol)
+                    game._damage_minion(enemy,9999,enemy.x,enemy.y,from_proc=True)
+                game.xp_gems.clear()
+            assert visited==set(sector) and path.annex_front(game)!=front
+    elif path.remaining(game):
+        clear_patrols()
+    if path.gate_enabled:
+        game._place_walker(path.gate_line)
+        game.invuln_timer = 40
+        fronts = set()
+        for _ in range(260):
+            game.hitstop_timer = 0
+            game.update_playing(.04)
+            front = path.gate_front(game)
+            if front==3:
+                break
+            if game.minions:
+                fronts.add(front)
+            for enemy in game.minions[:]:
+                game._damage_minion(enemy,9999,enemy.x,enemy.y,from_proc=True)
+            game.xp_gems.clear()
+        assert fronts=={1,2} and path.ready(game) and path.gate_opened
+        gate = game.story_menu.data["gates"][str(game.stage_index)]["walkway"]
+        assert gate["gate_opened"] and len(gate["patrols"])==8
+    game._place_walker(path.exit_x)
+    game.hitstop_timer = 0
+    old_position = game.player_x-path.arrival
+    _, old_camera, _ = game._get_camera_transform()
+    game.update_playing(1/60)
+    if path.gate_enabled:
+        assert game.walkway.destination == "annex"
+        assert game.story_menu.data["annexes"][str(game.stage_index)]["walkway"]["destination"] == "annex"
+        finish_walkway(game)
+        return
+    assert game.walkway is None and game.platforms is game.arena_platforms
+    assert game.player_x == old_position
+    _, new_camera, _ = game._get_camera_transform()
+    assert old_camera.left-path.arrival == new_camera.left
+
+
+def check_walkway_resume(game, pygame):
+    from collections import defaultdict
+    from unittest.mock import patch
+    from story_menu import StoryMenu
+
+    game.selected_mode = "CAMPAIGN"
+    game.start_new_game()
+    game._start_campaign_stage(0, show_story=False)
+    game.state = "PLAYING"
+    game._enter_walkway("wave")
+    path = game.walkway
+    layout = [p.rect.copy() for p in game.platforms]
+    game._place_walker(path.posts[0] - 220)
+    game.update_playing(1/60)
+    enemy = game.minions[0]
+    enemy.hp -= 3
+    game.save_current_game()
+    saved = StoryMenu(game).data["last"]
+    game.continue_saved_game(saved)
+    assert game.walkway.destination == "wave"
+    assert abs(game.player_x - saved["walkway"]["x"]) < 1
+    assert [p.rect for p in game.platforms] == layout
+    game.update_playing(1/60)
+    assert game.minions[0].hp == enemy.hp
+    game._damage_minion(game.minions[0], 9999, enemy.x, enemy.y, from_proc=True)
+    game.xp_gems.clear()
+    game.update_playing(1/60)
+    game.continue_saved_game(StoryMenu(game).data["last"])
+    assert game.walkway.remaining(game) == len(path.posts) - 1
+    game._place_walker(path.START)
+    game.invuln_timer = 60
+    keys = defaultdict(bool, {pygame.K_d: True})
+    with patch.object(pygame.key, "get_pressed", return_value=keys):
+        for _ in range(1100):
+            if not game.walkway:
+                break
+            if game.on_ground:
+                game._trigger_jump()
+            for patrol in game.minions[:]:
+                game._damage_minion(patrol, 9999, patrol.x, patrol.y, from_proc=True)
+            game.xp_gems.clear()
+            game.update_playing(1/60)
+    assert not game.walkway and game.campaign_wave == 2
+    print("OK: câmera e entrada contínuas, retomada e percurso pelos controles do jogo.")
+
+
+def check_map_and_notices(game, pygame):
+    from unittest.mock import patch
+    from garden_quest import Quest
+    from story_menu import FORKS
+
+    menu = game.story_menu
+    menu.open(game)
+    game.meta["campaign_clear"] = True
+    menu.world = 0
+    with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
+        for choice in range(3):
+            menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=FORKS[0][choice]))
+            assert game.state=="STORY_MAP" and menu.fork is None and menu.preview_route==choice
+    menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_RETURN))
+    assert game.walkway.sites==[(1,0),(1,1),(1,4),(1,2)]
+    for zoom in (85,100,140):
+        game.settings["camera_zoom"] = zoom
+        path=game.walkway
+        game._place_walker(path.site_x)
+        path.camera_x=game.player_x-path.section/2
+        _, camera, viewport = game._get_camera_transform()
+        assert camera.left > path.section//2 and camera.width <= path.section
+        with patch.object(game,"get_virtual_mouse",return_value=viewport.center):
+            x,y=game.get_aim_world_pos()
+            assert abs(x-camera.centerx)<2 and abs(y-camera.centery)<2
+    import match_hud
+    with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
+        game._handle_playing_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=match_hud.MAP.center))
+    assert game.state=="STORY_MAP"
+    saved=game.story_menu.data["last"]
+    assert saved["walkway"]["ordered"] and saved["walkway"]["stop"]==0
+    game.continue_saved_game(saved)
+    game._place_walker(game.walkway.site_x)
+    assert game.walkway.interact(game)
+    assert game.walkway.stop==1
+    game.continue_saved_game(game.story_menu.data["last"])
+    assert game.walkway.stop==1 and game.walkway.site==(1,1)
+    quest = Quest()
+    quest.mission,quest.remaining = "ice",9
+    game.campaign_phase = "WAVES"
+    surface=pygame.Surface((game.WIDTH,game.HEIGHT),pygame.SRCALPHA)
+    quest.hud(game,surface)
+    assert 0 < surface.get_bounding_rect().top < 110
+    assert surface.get_bounding_rect().bottom < 150
+    surface.fill((0,0,0,0))
+    quest.remaining = 0
+    quest.hud(game,surface)
+    assert not surface.get_bounding_rect().width
+    print("OK: prévias clicáveis, mira com três níveis de zoom e fim do aviso da Geada.")
+
+
+def check_battle_resume(game):
+    game.selected_mode = "CAMPAIGN"
+    game._init_run_state(show_story=False)
+    game._start_campaign_stage(3,show_story=False)
+    game._start_campaign_wave(2,record=False)
+    battle = game.quest.battle
+    assert battle.kind=="valve" and battle.blocked
+    game._place_walker(960)
+    game._garden_action()
+    assert battle.step==0
+    game._place_walker(battle.positions[0])
+    game._garden_action()
+    assert battle.step==1
+    save = game._run_data()
+    game.continue_saved_game(save)
+    assert game.quest.battle.step==1 and game.quest.battle.blocked
+    game._place_walker(game.quest.battle.positions[1])
+    game._garden_action()
+    assert not game.quest.battle.blocked
+    game.hazard_zones.clear()
+    game._update_phase_hazards(6)
+    assert not game.hazard_zones
+    game.continue_saved_game({key:value for key,value in save.items() if key!="battle"})
+    assert game.quest.battle.step==0 and game.quest.battle.blocked
+    print("OK: registros da fornalha, perigo desativado, save no meio da onda e save antigo.")
+
+
+def check_gate_replay(game, pygame):
+    from unittest.mock import patch
+    from campaign_path import ANNEX_POSTS
+    from story_menu import ANNEX_NODES, atlas_layout
+
+    menu = game.story_menu
+    menu.open(game)
+    menu.world = 2
+    with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
+        menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=atlas_layout(menu.world)[3]))
+        assert menu.preview_gate and game.state=="STORY_MAP"
+        menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=menu.play_phase.center))
+    assert game.stage_index==2 and game.walkway.gate_opened
+    path = game.walkway
+    assert path.gate_front(game)==1 and path.remaining(game)==8
+    path.gate_delay=0
+    game.update_playing(1/60)
+    enemy=game.minions[0]
+    enemy.hp-=5
+    game.checkpoint()
+    game.continue_saved_game(menu.data["last"])
+    game.walkway.gate_delay=0
+    game.update_playing(1/60)
+    assert game.walkway.gate_front(game)==1
+    assert game.minions[0].hp==enemy.hp and game.walkway.remaining(game)==8
+    assert len({atlas_layout(i) for i in range(6)}) == 6
+    for world, point in ANNEX_NODES.items():
+        menu.open(game)
+        menu.world,menu.focus=world,world*3
+        if world in (3,4):
+            legacy_entry = menu.data["annexes"][str(world)]["walkway"]
+            legacy_entry["patrols"] = dict.fromkeys(range(6 if world==3 else 5))
+        menu.draw(game)
+        with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
+            for pos in (point,menu.play_phase.center):
+                menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=pos))
+        assert game.stage_index==world and game.walkway.destination=="annex"
+        enemy_count=game.walkway.remaining(game)
+        assert enemy_count==len(ANNEX_POSTS[world])
+        game.checkpoint()
+        game.continue_saved_game(menu.data["last"])
+        assert game.walkway.destination=="annex" and game.walkway.remaining(game)==enemy_count
+
+        path = game.walkway
+        edge = path.combat_limit(game)
+        game.entrance_time = None
+        game.hitstop_timer = 0
+        for skin in ("default","debug_stickman"):
+            game.apply_player_skin(skin,persist=False,allow_locked=True)
+            game._place_walker(edge-10)
+            game.dash_cooldown = 0
+            game._trigger_dash(1)
+            assert game.player_x<=edge
+            game.update_playing(1/30)
+            assert game.walkway is path and game.player_x<=edge, (
+                world,skin,game.player_x,edge,path.remaining(game))
+        assert len(game.minions)==2
+        for _ in range(70 if world==5 else 30):
+            game.update_playing(1/60)
+        hazard = {1:"root_spike",3:"fire",5:"arcane_pillar"}.get(world)
+        if hazard:
+            assert any(hz.kind==hazard for hz in game.hazard_zones)
+        if world==2:
+            assert any(p.warning_time>0 and p.vx<0 for p in game.projectiles)
+        if world==0:
+            game._place_walker(path.fixture_x(0))
+            assert path.controls(game)[1][0][1] is False
+        if world==5:
+            game._place_walker(path.fixture_x(0))
+            assert path.interact(game) and path.annex_front(game)==0
+        saved = game._run_data()
+        game.continue_saved_game(saved)
+        assert game.walkway.annex_front(game)==0 and game.walkway.remaining(game)==enemy_count
+        if world==5:
+            assert not game.walkway.fixture_due(0)
+        finish_walkway(game)
+        assert game.scene_key==f"pre{world+1}"
+    print("OK: Portões, seis expedições do mapa, perigos próprios, objetivos e retomada.")
+
+
+def check_hay_collision(game,pygame):
+    import arena_collision as collision
+    from unittest.mock import patch
+    from collections import defaultdict
+    game.selected_mode="ARCADE"
+    game.start_new_game()
+    game._load_stage(2,announce=False)
+    game.state="PLAYING"
+    game.settings["camera_zoom"]=100
+    low,high = game.platforms[-3:-1]
+    blocks = [p.rect for p in game.platforms]
+    join = high.rect.left
+    feet = low.rect.top
+    game.player_x,game.player_y = join+5,feet
+    game.on_ground = True
+    keys = defaultdict(bool,{pygame.K_d:True})
+    with patch.object(pygame.key,"get_pressed",return_value=keys):
+        game.invuln_timer = 20
+        game.update_playing(1/60)
+        assert not collision.inside(game.player_x,game.player_y,blocks)
+        game._place_walker(join-32)
+        game.dash_timer,game.dash_dir = .2,1
+        game.update_playing(.05)
+        assert game.player_x<=join-collision.HALF_WIDTH and not game.dash_timer
+        game.player_x,game.player_y = join+42,high.rect.top-145
+        game.on_ground,game.player_vy = False,2400
+        keys.clear()
+        game.update_playing(.065)
+        assert game.on_ground and game.player_y==high.rect.top
+        assert not collision.inside(game.player_x,game.player_y,blocks)
+    print("OK: fardos empilhados, dash lateral e queda rápida no Arcade.")
+
+
 def check_village(g,pygame,snap=None):
     from meta_progression import load_meta_progress,normalize_meta_progress
     assert normalize_meta_progress({})["village"]==[]
@@ -25,6 +368,16 @@ def check_village(g,pygame,snap=None):
     render("map440")
     key(pygame.K_v)
     render("vila")
+    from unittest.mock import patch
+    from village import COST, X
+    g.settings["animations_enabled"]=True
+    with patch.object(g,"to_virtual_pos",side_effect=lambda pos: pos):
+        for dest in (1,2,3,0):
+            menu.event(g,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=(X[dest],150)))
+            menu.update(g,1/60)
+            menu.draw(g)
+            assert menu.village.index==dest and menu.village.x!=X[dest]
+            menu.update(g,2)
     key(pygame.K_RETURN)
     key(pygame.K_RIGHT)
     key(pygame.K_RETURN)
@@ -36,10 +389,11 @@ def check_village(g,pygame,snap=None):
     for _ in range(2):
         key(pygame.K_RETURN)
     assert g.meta["spoils"]==30
+    g.meta["spoils"]+=COST[1]-25
     key(pygame.K_LEFT)
     key(pygame.K_RETURN)
     assert g.meta["spoils"]==5
-    g.meta["spoils"]+=30
+    g.meta["spoils"]+=COST[3]-5
     for _ in range(2):
         key(pygame.K_RIGHT)
     key(pygame.K_RETURN)
@@ -71,7 +425,35 @@ def check_village(g,pygame,snap=None):
     saved=g._run_data()
     g.continue_saved_game(saved)
     assert g.garden_seeds==saved["garden_seeds"] and g.super_charge==saved["super_charge"]
-    print("OK: Vila, missão, compras, noite, fitas, perfil antigo e retomada.")
+    from village import DISTRICT
+    with patch.object(menu,"limit",return_value=0):
+        menu.open(g)
+        key(pygame.K_v)
+        key(pygame.K_TAB)
+        render("alameda-fechada")
+        assert not any(menu.village.district_open(g,i) for i in range(4))
+        key(pygame.K_RETURN)
+        assert "case" not in g.meta["village"]
+        g._scene("post1")
+        g._finish_scene(skip=True)
+        g.meta=load_meta_progress()
+        menu.open(g)
+        key(pygame.K_v)
+        key(pygame.K_TAB)
+        assert "DETETIVE ALECRIM" in g.meta["village_met"]
+        assert menu.village.district_open(g,0) and not menu.village.district_open(g,1)
+        render("alameda-agencia")
+        g.meta["spoils"]=DISTRICT[0][5]-1
+        key(pygame.K_RETURN)
+        assert "case" not in g.meta["village"]
+        g.meta["spoils"]+=4
+        key(pygame.K_RETURN)
+        key(pygame.K_RETURN)
+        assert g.meta["spoils"]==3 and g.meta["village"].count("case")==1
+        assert load_meta_progress()["village"]==g.meta["village"]
+    g._init_run_state(show_story=False)
+    assert g.super_charge==min(100,base[0]+18)
+    print("OK: Vila, preços, moradores por cena, compra única, bônus e retomada.")
 
 
 def check_revolt(g, pygame):
@@ -366,6 +748,8 @@ def check_orchard(g, pygame):
             if g.state!="PLAYING" or g.campaign_wave!=w:
                 break
             g.update_playing(.02)
+            if g.walkway:
+                finish_walkway(g)
         if w in (2,4):
             scene(orchard.SCENES[n+1])
     assert g.run_chests_opened==3
@@ -791,7 +1175,7 @@ def check(game, pygame, scenes):
                 assert game.campaign_wave == wave
                 assert game.wave_progress == 0
                 game._spawn_minion()
-                game._update_phase_hazards(4.1)
+                game._update_phase_hazards(game.quest.battle.clock+.05)
                 game.draw_hud(game.screen)
                 for kind, number, x in game.quest.items[:]:
                     game.player_x = x
@@ -805,9 +1189,17 @@ def check(game, pygame, scenes):
                         game.quest.break_crate(game,box)
                 game.minions.clear()
                 game.wave_pending_spawns = 0
+                battle = game.quest.battle
+                assert battle and game.hazard_zones[-1].kind==battle.hazard
                 game.stage_clear_timer = .005
+                if battle.blocked:
+                    game.hitstop_timer = 0
+                    game.update_playing(.016)
+                    assert game.walkway is None
+                    finish_battle_goal(game)
                 game.hitstop_timer = 0
                 game.update_playing(.016)
+                finish_walkway(game)
                 if wave == MINI_WAVES[stage]:
                     assert game.scene_key==f"mini{stage+1}", (game.scene_key,stage,wave,game.state)
                     skip()
@@ -827,12 +1219,13 @@ def check(game, pygame, scenes):
                     if game.state=="STORY_MAP":
                         assert game.path_pending
                         game.story_menu.draw(game)
-                        game.story_menu.choose(game,2 if game.story_menu.fork==2 else stage%3)
-                        game.story_menu.confirm(game,0)
-                        game.story_menu.update(game,1)
+                        game.story_menu.visit(game)
+                        finish_walkway(game)
                         assert not game.path_pending
                     else:
                         skip()
+                    if game.walkway:
+                        finish_walkway(game)
         else:
             assert game.scene_key == "pre7"
             skip()
@@ -863,6 +1256,22 @@ def check(game, pygame, scenes):
                 game.draw_gameplay(game.screen)
         assert game.scene_key == f"post{stage + 1}"
         skip()
+        if stage < 5:
+            if game.arena_chests:
+                game._open_chest_roulette(game.arena_chests[0])
+                game._close_chest_roulette()
+            else:
+                game.stage_clear_timer = .005
+                game.update_playing(.016)
+                assert game.state == "UPGRADE_DRAFT"
+                game._select_upgrade(0)
+            assert game.walkway.destination == "world"
+            finish_walkway(game)
+            assert game.scene_key==f"intro{stage+2}" and game.stage_index==stage+1
+            skip()
+        elif stage == 5:
+            assert game.walkway.destination == "trapo"
+            finish_walkway(game)
 
     assert game.scene_key == "fair"
     skip()
@@ -882,11 +1291,14 @@ def check(game, pygame, scenes):
         game.draw_gameplay(game.screen)
         game.minions.clear()
         game.wave_pending_spawns = 0
+        finish_battle_goal(game)
         game.stage_clear_timer = .005
         game.update_playing(.016)
+        finish_walkway(game)
         if game.state=="STORY_CUTSCENE":
             skip()
     assert game.quest.fight=="zero"
+    print("OK: perigos e objetivos nas 35 ondas da História, com saída condicionada ao objetivo.")
     check_theme()
     game._damage_boss(9999, 900,400,from_proc=True)
     assert game.quest.comfort and game.boss_hp==1
@@ -949,6 +1361,14 @@ def check(game, pygame, scenes):
     game._sync_campaign_music()
     assert not pygame.mixer.music.get_busy()
     game.settings["music_enabled"]=True
+    def visit_single_legacy_site(fork,choice):
+        # Retomadas antigas podem já estar dentro de um único ponto da rota.
+        game.path_pending = False
+        game.map_event = None
+        menu.fork = None
+        game._enter_walkway("site",site=(fork,choice))
+        game.continue_saved_game(StoryMenu(game).data["last"])
+
     for idx in (1,2):
         for choice in range(3):
             menu.select(game,idx)
@@ -956,22 +1376,28 @@ def check(game, pygame, scenes):
             game.lives=2
             game.super_charge=0
             game.has_shield=False
-            menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_1+choice))
+            # Retoma a prévia salva por versões anteriores e visita pela tecla.
+            game.map_event=choice
+            game.checkpoint()
             expected = offer(game,menu.fork,choice)
             game.continue_saved_game(StoryMenu(game).data["last"])
             assert game.map_event==choice and expected==offer(game,menu.fork,choice)
             menu.draw(game)
             count = game.wave_elites_pending
-            menu.confirm(game,int(idx==2 and choice==2))
-            menu.update(game,.4)
-            menu.draw(game)
-            menu.update(game,1)
-            menu.update(game,1)
+            visit_single_legacy_site(idx,choice)
+            assert game.walkway.site == (idx,choice)
+            if idx==1 and choice==0:
+                game.continue_saved_game(StoryMenu(game).data["last"])
+                game._place_walker(game.walkway.site_x)
+                assert game.walkway.interact(game)
+                game.continue_saved_game(StoryMenu(game).data["last"])
+                assert game.walkway.resolved and not game.walkway.interact(game)
+            finish_walkway(game, int(idx==2 and choice==2))
             assert not game.path_pending and game.map_event is None
             if idx==1 and choice==0:
                 assert game.has_shield and game.lives==3
             if idx==1 and choice==2:
-                assert game.wave_elites_pending==count+1
+                assert game.trail=="wild" and game.wave_elites_pending==count
             if idx==2:
                 assert game.score==(300 if choice==0 else 800)
                 assert game.lives==(1 if choice==2 else 2)
@@ -981,27 +1407,27 @@ def check(game, pygame, scenes):
             assert game.track=="bom_broto.wav" and pygame.mixer.music.get_busy()
     menu.select(game,2)
     game.score=0
-    menu.choose(game,0)
-    menu.confirm(game,0)
-    assert menu.walk is None
+    visit_single_legacy_site(2,0)
+    game._place_walker(game.walkway.site_x)
+    assert not game.walkway.interact(game,0)
+    finish_walkway(game,1)
+    menu.select(game,2)
     menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
-    assert game.map_event is None
+    assert menu.fork is None and game.path_pending
+    game.continue_saved_game(StoryMenu(game).data["last"])
     game.settings["animations_enabled"]=False
-    menu.choose(game,2)
     game.lives=1
-    menu.confirm(game,1)
-    assert menu.walk is None
-    menu.draw(game)
-    menu.confirm(game,0)
-    menu.update(game,.016)
+    visit_single_legacy_site(2,2)
+    game._place_walker(game.walkway.site_x)
+    assert not game.walkway.interact(game,1)
+    finish_walkway(game)
     assert game.has_shield and not game.path_pending
     game.settings["animations_enabled"]=True
     game.story_menu.select(game, 10)
     assert game.stage_index==3 and game.campaign_wave==3
     assert game.path_pending
-    game.story_menu.choose(game,1)
-    game.story_menu.confirm(game,0)
-    game.story_menu.update(game,1)
+    game.story_menu.visit(game)
+    finish_walkway(game)
     while game.state=="STORY_CUTSCENE":
         skip()
     game.state="PAUSED"
@@ -1051,17 +1477,15 @@ def check(game, pygame, scenes):
     game.attempt.finish(game)
     assert game.meta["spoils"]==balance+36 and stars.total(game)==3
     menu.select(game,2)
-    menu.choose(game,3)
-    assert game.map_event is None
+    assert not menu.secret_open(game) and game.path_pending
     game.meta["phase_stars"]["1"]=5
     assert stars.secret(game,0)
-    menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_4))
-    assert game.map_event==3
-    game.continue_saved_game(StoryMenu(game).data["last"])
-    menu.draw(game)
-    menu.confirm(game,1)
     count=game.wave_elites_pending
-    menu.update(game,1)
+    menu.visit(game,secret=True)
+    assert game.walkway.sites[-1]==(2,3) and len(game.walkway.sites)==5
+    game.continue_saved_game(StoryMenu(game).data["last"])
+    game.draw_gameplay(game.screen)
+    finish_walkway(game,1)
     assert game.trail=="trial" and game.wave_elites_pending==count+2
     game.continue_saved_game(StoryMenu(game).data["last"])
     assert game.trail=="trial" and game.wave_elites_pending==count+2
@@ -1153,6 +1577,11 @@ if __name__ == "__main__":
             check_orchard(game, pygame)
             check_revolt(game, pygame)
             check_village(game, pygame)
+            check_walkway_resume(game, pygame)
+            check_map_and_notices(game, pygame)
+            check_hay_collision(game, pygame)
+            check_gate_replay(game, pygame)
+            check_battle_resume(game)
         finally:
             pygame.quit()
             os.chdir(original)

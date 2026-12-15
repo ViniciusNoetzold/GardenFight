@@ -16,8 +16,27 @@ PEOPLE=("Vô Tonico • fita 01","K-7 • mecânico","Dona Cida • guardiã","N
 X=(170,480,795,1105)
 INK=(32,21,43)
 ACCENTS=((255,171,97),(107,237,222),(255,216,112),(240,151,222))
-COST=(0,25,0,35)
+COST=(0,95,0,140)
 FLAGS=("tape","motor","bell","pouch")
+DISTRICT = (
+    ("Agência do Alecrim","DETETIVE ALECRIM","Pastas da investigação","O adubo roxo deixou um rastro. Leve uma carga extra de 8 na Ultimate em cada nova História.","case",165,"detective",3),
+    ("Estufa do Hortelino","MESTRE HORTELINO","Canteiro de mudas","Quem planta com tino, colhe com destino. Comece cada nova História com uma semente extra.","nursery",190,"wizard",6),
+    ("Posto do Mandacaru","XERIFE MANDACARU","Cantina da fronteira","Leve este cantil. Ele garante uma água extra ao iniciar uma nova História.","canteen",225,"cowboy",9),
+    ("Alpendre do Geada","SARGENTO GEADA","Reserva da câmara fria","Guarde estas sementes no gelo. Comece cada nova História com duas sementes extras.","coldstore",280,"winter_parka",12),
+)
+VILLAGE_FLAGS = FLAGS + tuple(row[4] for row in DISTRICT)
+RESIDENTS = tuple(row[1] for row in DISTRICT)
+PAGE_BACK = pg.Rect(224,29,122,40)
+PAGE_NEXT = pg.Rect(358,29,122,40)
+
+
+def record_scene(game,key):
+    from story_data import SCENES
+    seen = set(game.meta.get("village_met",[]))
+    found = {who for who,_ in SCENES.get(key,()) if who in RESIDENTS}
+    if found-seen:
+        game.meta=save_meta_progress(dict(game.meta,village_met=sorted(seen|found)))
+
 PRAGAS=("lace","coal","dew","coin","abbess","bell")
 
 
@@ -35,6 +54,10 @@ def bonus(g):
         g.garden_seeds=min(9,g.garden_seeds+1)
     if "bell" in marks:
         g.garden_water=min(9,g.garden_water+1)
+    if "case" in marks:
+        g.super_charge=min(g.super_max,g.super_charge+8)
+    g.garden_water=min(9,g.garden_water+int("canteen" in marks))
+    g.garden_seeds=min(9,g.garden_seeds+int("nursery" in marks)+2*int("coldstore" in marks))
 
 
 @lru_cache(None)
@@ -56,7 +79,7 @@ def villager(i):
 
 
 @lru_cache(12)
-def scenery(night,works):
+def scenery(night,works,district=0,occupied=15):
     rng=random.Random(440)
     s=pg.Surface((320,180))
     def box(c,x,y,w,h):
@@ -97,7 +120,7 @@ def scenery(night,works):
         active=bool(works & (1<<i))
         roof=("#bb523c","#327988","#ac6739","#934379")[i]
         trim=ACCENTS[i] if active else "#b38069"
-        if i==2:
+        if i==2 and not district:
             for dx in (-15,12):
                 box(INK,cx+dx,67,5,39)
                 box("#995839",cx+dx+1,68,2,35)
@@ -129,7 +152,33 @@ def scenery(night,works):
             for a in (1,6):
                 for b in (1,7):
                     box("#ffda78" if night or active else "#90c2ba",cx+dx+a,82+b,4,5)
-        if i==3:
+        if district and not occupied & (1<<i):
+            for dx in (-21,11):
+                box("#433440",cx+dx,82,11,13)
+                for a,b in ((0,2),(4,7),(0,10)):
+                    pg.draw.line(s,"#aa7856",(cx+dx+a,82+b),(cx+dx+10,82+b-2),2)
+            pg.draw.line(s,"#795846",(cx-7,92),(cx+7,83),3)
+            for end in ((cx-13,72),(cx-24,83),(cx-15,84)):
+                pg.draw.line(s,"#ddd2c4",(cx-24,72),end,1)
+            pg.draw.lines(s,"#ddd2c4",False,[(cx-20,72),(cx-20,76),(cx-23,77)])
+        if district and occupied & (1<<i):
+            if i==0:
+                box(INK,cx+27,78,9,12)
+                box("#f3e3aa",cx+28,79,7,9)
+                dot("#74a98f",cx+31,83,2)
+            elif i==1:
+                for dx in (-27,20):
+                    box("#634858",cx+dx,100,8,4)
+                    box("#70c577",cx+dx+1,96,6,4)
+                    box("#b2dc86",cx+dx+3,94,2,5)
+            elif i==2:
+                box("#335b59",cx-31,96,7,9)
+                box("#518a56",cx-30,90,4,12)
+                box("#92b66d",cx-34,94,4,3)
+            else:
+                box("#34455a",cx-27,99,8,6)
+                box("#9feaf0",cx-26,100,6,4)
+        if i==3 and (not district or occupied & 8):
             for j in range(10):
                 box("#fff0be" if j%2 else roof,cx-30+j*6,75,6,6+j%2*2)
         if active:
@@ -144,7 +193,13 @@ def scenery(night,works):
 
 
 class Village:
-    def __init__(self):
+    def __init__(self, game):
+        self.hero=crop_and_scale(game.player_img_right,66)
+        self.frames=[crop_and_scale(image,60) for image in game.player_anims["right"]["walk"]]
+        from player_sprites import load_player_animations
+        self.residents=[crop_and_scale(load_player_animations(game.raw_player,scale=3,skin_id=row[6])["right"]["idle"][0],78)
+                        for row in DISTRICT]
+        self.district=0
         self.index=0
         self.x=X[0]
         self.time=0.
@@ -156,21 +211,35 @@ class Village:
         self.left=X[self.index]<self.x
         self.message=""
 
+    def district_open(self,g,i):
+        row = DISTRICT[i]
+        return (row[1] in g.meta.get("village_met",()) or
+                g.story_menu.limit(g)>=row[7] or row[4] in g.meta["village"])
+
+    def change_district(self):
+        self.district=1-self.district
+        self.select(0)
+
     def info(self,g):
         v=g.meta["village"]
         i=self.index
+        if self.district:
+            place,who,title,about,flag,cost,_,_ = DISTRICT[i]
+            if not self.district_open(g,i):
+                return ("Casa fechada","A janela ainda está pregada. Encontre este morador na História.","Morador ausente")
+            return (title,about,"Instalado" if flag in v else f"Reformar • {cost} Espólios")
         if i==0:
             if "bell" in v and "tape" in v:
                 eq=g.meta["equipped_relic"]=="well_echo"
                 return ("Fita 02 • A voz no poço","K-7, rebobina. Assobiei duas notas. A terceira veio do poço. Foi ela que chamou as pragas. O Eco dá +4 de Ultimate por reação a cada 2 s.",("Guardar" if eq else "Equipar")+" Eco do Poço")
             return ("O último assobio","Deixei meu assobio na fita pra abrir o portão. Se o sino tocar sozinho, procure a Cida. Ela sabe o que eu escondi.","Guardar fita 01" if "tape" not in v else "Reouvir a fita")
         if i==1:
-            return ("Dínamo de bolso","Consertei o motor do espremedor. Quer ligar na sua mochila? Comece cada nova História com +10 de carga da Ultimate.","Instalado" if "motor" in v else "Reformar • 25 Espólios")
+            return ("Dínamo de bolso","Consertei o motor do espremedor. Quer ligar na sua mochila? Comece cada nova História com +10 de carga da Ultimate.","Instalado" if "motor" in v else f"Reformar • {COST[1]} Espólios")
         if i==2:
             if "bell" in v:
                 return ("O sino voltou a tocar","Cada badalada enche um regador. Você começa com +1 água. Leve esta gravação à casa do Tonico.","Sino restaurado")
             return (f"O chamado • {min(3,count(g.meta))}/3 espécies","Registre três pragas diferentes da Revolta. Eu refaço o sino e lhe dou 30 Espólios e +1 água inicial na História.","Entregar registros" if count(g.meta)>=3 else "Consultar pistas")
-        return ("Bolsa de luar","Costurei um bolso que guarda uma semente até a manhã seguinte. +1 semente por nova História. Só negocio ao anoitecer.","Equipada" if "pouch" in v else "Comprar • 35 Espólios" if self.night else "Esperar anoitecer")
+        return ("Bolsa de luar","Costurei um bolso que guarda uma semente até a manhã seguinte. +1 semente por nova História. Só negocio ao anoitecer.","Equipada" if "pouch" in v else f"Comprar • {COST[3]} Espólios" if self.night else "Esperar anoitecer")
 
     @property
     def night(self):
@@ -181,6 +250,17 @@ class Village:
         if self.x!=X[i]:
             return
         marks=g.meta["village"]
+        if self.district:
+            flag,cost = DISTRICT[i][4:6]
+            if not self.district_open(g,i) or flag in marks:
+                return
+            if g.meta["spoils"] < cost:
+                self.message=f"Faltam {cost-g.meta['spoils']} Espólios para a reforma."
+                return
+            g.meta=save_meta_progress(dict(g.meta,village=marks+[flag],spoils=g.meta["spoils"]-cost))
+            self.message="Reforma concluída. O benefício vale na próxima partida da História."
+            g.sfx.play("level_up")
+            return
         if i==0 and "bell" in marks and "tape" in marks:
             eq=g.meta["equipped_relic"]=="well_echo"
             g.meta=save_meta_progress(dict(g.meta,equipped_relic="none" if eq else "well_echo"))
@@ -214,6 +294,8 @@ class Village:
         if e.type==pg.KEYDOWN:
             if e.key in (pg.K_ESCAPE,pg.K_v):
                 menu.village=None
+            elif e.key in (pg.K_TAB,pg.K_UP,pg.K_DOWN):
+                self.change_district()
             elif e.key in (pg.K_LEFT,pg.K_a,pg.K_RIGHT,pg.K_d):
                 self.select(self.index+(1 if e.key in (pg.K_RIGHT,pg.K_d) else -1))
             elif e.key in (pg.K_RETURN,pg.K_SPACE,pg.K_f):
@@ -222,6 +304,9 @@ class Village:
             p=g.to_virtual_pos(e.pos)
             if BACK.collidepoint(p):
                 menu.village=None
+            elif PAGE_BACK.collidepoint(p) or PAGE_NEXT.collidepoint(p):
+                if self.district!=int(PAGE_NEXT.collidepoint(p)):
+                    self.change_district()
             elif ACT.collidepoint(p):
                 self.act(g)
             elif 110<p[1]<525:
@@ -231,33 +316,45 @@ class Village:
         if self.night != (int((self.time+dt)//40)%2==1) and self.index==3:
             self.message=""
         self.time+=dt
-        dx=X[self.index]-self.x
-        self.x+=max(-dt*590,min(dt*590,dx)) if g.settings.get("animations_enabled",True) else dx
+        target = X[self.index]
+        dx = target-self.x
+        travel = dt*590
+        if not g.settings.get("animations_enabled",True) or abs(dx)<=travel:
+            self.x=target
+        else:
+            self.x+=math.copysign(travel,dx)
 
     def draw(self,menu,g):
         s=g.screen
         f=g.menu_fonts
         mouse=g.get_virtual_mouse()
         marks=g.meta["village"]
-        mask=sum(1<<i for i,k in enumerate(FLAGS) if k in marks)
-        s.blit(scenery(self.night,mask),(0,0))
+        flags=tuple(row[4] for row in DISTRICT) if self.district else FLAGS
+        mask=sum(1<<i for i,k in enumerate(flags) if k in marks)
+        occupied=sum(1<<i for i in range(4) if self.district_open(g,i)) if self.district else 15
+        s.blit(scenery(self.night,mask,self.district,occupied),(0,0))
         t=self.time if g.settings.get("animations_enabled",True) else 0
         if self.night:
             for j in range(26):
                 pg.draw.circle(s,GOLD,(int(j*51+9*math.sin(t+j)),int(369+60*math.cos(t*.7+j*9))),2)
         frame(s,pg.Rect(28,15,1224,75),(119,95,127))
         button(s,BACK,f["body"],"Mapa [Esc]",BACK.collidepoint(mouse))
-        text(s,f["h2"],"A VILA DOS SOBREVIVENTES",630,44,GOLD)
-        text(s,f["small"],"Setas ou clique para caminhar   •   Enter para interagir",630,69,FADE)
+        button(s,PAGE_BACK,f["small"],"Praça",PAGE_BACK.collidepoint(mouse) or self.district==0)
+        button(s,PAGE_NEXT,f["small"],"Alameda",PAGE_NEXT.collidepoint(mouse) or self.district==1)
+        text(s,f["h2"],"ALAMEDA DOS ALIADOS" if self.district else "VILA DOS SOBREVIVENTES",694,44,GOLD)
+        text(s,f["small"],"Setas ou clique para caminhar  •  Enter interage  •  Tab troca de área",720,70,FADE)
         text(s,f["body"],("Noite" if self.night else "Dia")+f"   •   {g.meta['spoils']} Espólios",1104,51,MINT)
         for i,x in enumerate(X):
             c=ACCENTS[i]
             frame(s,pg.Rect(x-126,127,252,46),c if i==self.index else (102,83,106))
-            text(s,f["body"],PLACES[i]+("  *" if FLAGS[i] in marks else ""),x,150,c if i==self.index else PAPER)
-            npc=villager(i)
-            s.blit(npc,npc.get_rect(midbottom=(x+38,437+int(2*math.sin(t*3+i)))))
+            place = DISTRICT[i][0] if self.district else PLACES[i]
+            title = place if occupied & (1<<i) else "Casa fechada"
+            text(s,f["body"],title+("  *" if flags[i] in marks else ""),x,150,c if i==self.index else PAPER)
+            if occupied & (1<<i):
+                npc=self.residents[i] if self.district else villager(i)
+                s.blit(npc,npc.get_rect(midbottom=(x+38,437+int(2*math.sin(t*3+i)))))
         walking=self.x!=X[self.index]
-        hero=menu.frames[int(t*9)%len(menu.frames)] if walking else menu.hero
+        hero=self.frames[int(t*9)%len(self.frames)] if walking else self.hero
         if self.left:
             hero=pg.transform.flip(hero,True,False)
         pg.draw.ellipse(s,INK,(int(self.x)-60,471,70,12))
@@ -268,8 +365,11 @@ class Village:
         i=self.index
         title,body,action=self.info(g)
         frame(s,pg.Rect(38,531,1204,159),ACCENTS[i])
-        text(s,f["hud"],PEOPLE[i]+"   /   "+title,72,568,ACCENTS[i],716,True)
+        who = (DISTRICT[i][1].title() if occupied & (1<<i) else "Alameda")
+        if not self.district:
+            who = PEOPLE[i]
+        text(s,f["hud"],who+"   /   "+title,72,568,ACCENTS[i],716,True)
         paragraph(s,f["body"],self.message or body,428,610,708,PAPER,23)
         button(s,ACT,f["body"],"A caminho..." if walking else action,not walking and ACT.collidepoint(mouse))
-        text(s,f["small"],f"VILA   •   {len(marks)} / 4",1019,565,FADE)
-        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if BACK.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)
+        text(s,f["small"],f"REFORMAS   •   {len(marks)} / {len(VILLAGE_FLAGS)}",1019,565,FADE)
+        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if BACK.collidepoint(mouse) or PAGE_BACK.collidepoint(mouse) or PAGE_NEXT.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)

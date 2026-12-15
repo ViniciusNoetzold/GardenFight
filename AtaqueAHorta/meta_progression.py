@@ -148,6 +148,7 @@ def default_meta_progress():
     return {
         "phase_stars": {}, "stars_migrated": False,
         "village": [],
+        "village_met": [],
         "orchard_clear": False, "orchard_tapes": 0,
         "pages": [], "proofs": [], "campaign_clear": False,
         "true_end": False, "champion": False,
@@ -183,7 +184,10 @@ def normalize_meta_progress(raw):
                 pass
 
     if isinstance(raw.get("village"),list):
-        data["village"]=[k for k in ("tape","motor","bell","pouch") if k in raw["village"]]
+        data["village"]=[k for k in ("tape","motor","bell","pouch","case","nursery","canteen","coldstore") if k in raw["village"]]
+    if isinstance(raw.get("village_met"),list):
+        data["village_met"]=[name for name in ("DETETIVE ALECRIM","MESTRE HORTELINO","XERIFE MANDACARU","SARGENTO GEADA")
+                             if name in raw["village_met"]]
     for key, count in (("pages", 6), ("proofs", 18)):
         values = raw.get(key)
         if isinstance(values, list):

@@ -1,5 +1,12 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.5.0 — Desafios por mundo
+
+- As 35 ondas da História têm perigos e objetivos por bioma. O progresso do objetivo acompanha o save da onda.
+- As travessias antes dos chefes têm setores de combate e desafios próprios. Os seis mapas principais mostram as expedições e permitem rejogá-las após o desbloqueio.
+- As ondas tardias do Mundo 1 e a formação dos besouros do Mundo 3 receberam ajustes. O Mundo 6 ganhou mais tempo de reação aos primeiros pilares e às emboscadas no Pátio das Lanternas.
+- A Vila ganhou a Alameda dos Aliados. Os moradores chegam conforme o jogador os encontra na História e oferecem reformas com bônus de campanha.
+
 ## Campanha v4.4.0 — A Vila dos Sobreviventes
 
 Abra **História**, clique em **Vila** ou aperte **V** no mapa. Caminhe com as setas, A/D ou clique no destino. Use Enter ou F ao chegar e Esc para voltar. No controle, use Start no mapa, direcional, A e B.

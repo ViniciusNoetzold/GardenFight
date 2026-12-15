@@ -1,6 +1,7 @@
 """HUD em resolução virtual, compartilhado pelos quatro modos."""
 import orchard
 import pygame
+from campaign_path import ANNEX_HINTS
 from garden_beds import PLANT_ORDER, PLANT_DEFS
 from pixel_art import (COL_CREAM, COL_GOLD, COL_MUTED, COL_GREEN_LIGHT, COL_CYAN,
                        COL_RED_LIGHT, draw_wooden_panel)
@@ -14,6 +15,11 @@ MINT = (97,228,171)
 TEXT = (241,234,214)
 AIM = pygame.Rect(1150,11,48,40)
 PAUSE = pygame.Rect(1208,11,56,40)
+MAP = pygame.Rect(1192,72,72,28)
+
+
+def buttons(g):
+    return (AIM,PAUSE,MAP) if g.selected_mode=="CAMPAIGN" else (AIM,PAUSE)
 
 
 def label(s,f,value,x,y,color=TEXT):
@@ -45,7 +51,27 @@ def header(g,s):
         meter(s,83,42,202,7,g.xp/max(1,g.xp_to_next),MINT)
 
     stage = pygame.Rect(334,3,598,55)
-    if g.boss_alive:
+    if g.walkway:
+        path = g.walkway
+        remaining = path.remaining(g)
+        if path.site and not path.resolved:
+            notice = f"PARADA {path.stop+1}/{len(path.sites)}"
+        else:
+            notice = f"PATRULHA {remaining}" if remaining else "SAÍDA ABERTA"
+        title = path.title.upper()
+        if path.sectors:
+            front = path.annex_front(g)
+            if front is not None:
+                notice = f"SETOR {front+1}/{len(path.sectors)}"
+        if path.gate_opened:
+            title = "DEFESA DO PORTÃO"
+            front = path.gate_front(g)
+            notice = f"INVESTIDA {front}/2   •   {remaining}" if front<3 else "PORTÃO ABERTO"
+        label(s,g.font_hud,title,546,20,path.accent)
+        label(s,g.font_small,notice,848,20)
+        travelled = (g.player_x-path.START)/(path.exit_x-path.START)
+        meter(s,380,42,510,8,travelled,path.accent)
+    elif g.boss_alive:
         boss = g.current_boss()
         hp = g.boss_hp/max(1,g.boss_max_hp)
         enraged = g._is_boss_enraged()
@@ -95,8 +121,11 @@ def header(g,s):
         meter(s,988,56,116,3,g.fever_charge_timer/3,COL_GOLD)
     label(s,g.font_small,sub,1046,46,COL_GOLD if mult>1 else COL_MUTED)
     mouse = g.get_virtual_mouse()
-    for rect in (AIM,PAUSE):
+    for rect in buttons(g):
         pygame.draw.rect(s,(74,63,83) if rect.collidepoint(mouse) else (44,37,54),rect,border_radius=6)
+    if g.selected_mode=="CAMPAIGN":
+        pygame.draw.rect(s,LINE,MAP,1,border_radius=6)
+        label(s,g.font_small,"MAPA",*MAP.center,COL_GOLD)
     col = (255,150,197) if g.settings.get("show_aim_line",True) else COL_MUTED
     x,y = AIM.centerx,24
     pygame.draw.circle(s,col,(x,y),7,2)
@@ -146,7 +175,15 @@ def footer(g,s):
         label(s,g.font_small,f"{g.garden_seeds} sem.   {g.garden_water} água",338,704)
     for x in (238,408,872,1036):
         pygame.draw.line(s,LINE,(x,681),(x,708))
-    if g.quest.route=="orchard":
+    if g.walkway:
+        path = g.walkway
+        message = f"A seguir  •  {path.next_label(g)}"
+        if path.gate_opened and not path.ready(g):
+            message = "Elimine as duas investidas para liberar o chefe"
+        elif path.sectors and not path.ready(g):
+            message = ANNEX_HINTS[path.annex_id]
+        label(s,g.font_body,message,640,695,COL_CREAM)
+    elif g.quest.route=="orchard":
         line=g.quest.notice if g.quest.notice_time>0 else orchard.objective(g)
         label(s,g.font_body,line or "O Pomar Esquecido",640,695,COL_GOLD)
     elif not g.attempt or not g.attempt.eligible or g.attempt.finished:

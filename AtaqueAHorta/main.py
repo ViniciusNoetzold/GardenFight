@@ -36,6 +36,8 @@ import dialogue_stage
 import biomes
 import enemy_life
 import hero_motion
+from campaign_path import CampaignPath, DESTINATIONS
+import arena_collision
 from campaign_music import CampaignMusic
 import campaign_cinema as cinema
 from boss_duel import Duel
@@ -1006,10 +1008,14 @@ class AtaqueAHortaGame:
         self.boss_configs = load_all_bosses(raw_enemy, raw_proj)
         self.minion_sprites = load_minion_sprites(raw_enemy)
         self.stage_enemies = load_themed_stage_enemies(raw_enemy)
-        self.world_surface = pygame.Surface((self.WORLD_W, self.WORLD_H))
+        self.arena_surface = pygame.Surface((self.WORLD_W, self.WORLD_H))
+        self.world_surface = self.arena_surface
+        self.corridor_surface = None
         self.stage_maps = build_stage_maps(self.WORLD_W, self.WORLD_H, raw_bg_game)
         biomes.decorate(self.stage_maps)
-        self.platforms = make_arena_platforms(self.WORLD_W, self.GROUND_Y)
+        self.arena_platforms = make_arena_platforms(self.WORLD_W, self.GROUND_Y)
+        self.platforms = self.arena_platforms
+        self.walkway = None
         self.victory_bg = pygame.transform.scale(self.stage_maps[5], (self.WIDTH, self.HEIGHT))
         self.enemy_img = self.boss_configs[0]["frames"][0]
         self.proj_img = self.boss_configs[0]["proj_sprite"]
@@ -1307,37 +1313,28 @@ class AtaqueAHortaGame:
     def _get_camera_transform(self):
         """Retorna (zoom, cam_rect_in_world, dst_rect_in_virtual_screen) conforme o Zoom nas Configurações."""
         z = max(85, min(140, int(self.settings.get("camera_zoom", 100)))) / 100.0
-        if abs(z - 1.0) < 0.001:
-            return 1.0, pygame.Rect(0, 0, self.WORLD_W, self.WORLD_H), pygame.Rect(0, 0, self.WIDTH, self.HEIGHT)
-        if z > 1.0:
-            cw = max(640, int(round(self.WORLD_W / z)))
-            ch = max(360, int(round(self.WORLD_H / z)))
-            cx = int(round(self.player_x - cw * 0.5))
-            cy = int(round((self.player_y - 95.0) - ch * 0.5))
-            cx = max(0, min(self.WORLD_W - cw, cx))
-            cy = max(0, min(self.WORLD_H - ch, cy))
-            return z, pygame.Rect(cx, cy, cw, ch), pygame.Rect(0, 0, self.WIDTH, self.HEIGHT)
-        # Zoom < 1.0 (mais longe da tela)
-        dw = max(640, int(round(self.WIDTH * z)))
-        dh = max(360, int(round(self.HEIGHT * z)))
-        dx = (self.WIDTH - dw) // 2
-        dy = (self.HEIGHT - dh) // 2
-        return z, pygame.Rect(0, 0, self.WORLD_W, self.WORLD_H), pygame.Rect(dx, dy, dw, dh)
+        base_width = self.arena_surface.get_width()
+        cw = round(base_width / max(1.,z))
+        ch = round(self.WORLD_H / max(1.,z))
+        if self.walkway:
+            path = self.walkway
+            center = path.camera_x + base_width/2
+            if self.player_x > path.exit_x - 230:
+                blend = min(1.,max(0.,1-(path.exit_x-self.player_x)/230))
+                center += (self.player_x-center)*blend
+        else:
+            center = self.player_x
+        cx = max(0,min(self.WORLD_W-cw,round(center-cw/2)))
+        cy = max(0,min(self.WORLD_H-ch,round(self.player_y-95-ch/2)))
+        dw = round(self.WIDTH * min(1.,z))
+        dh = round(self.HEIGHT * min(1.,z))
+        return z, pygame.Rect(cx,cy,cw,ch), pygame.Rect((self.WIDTH-dw)//2,(self.HEIGHT-dh)//2,dw,dh)
 
     def get_aim_world_pos(self):
         mx, my = self.get_virtual_mouse()
-        z, cam_r, dst_r = self._get_camera_transform()
-        if z > 1.0:
-            wx = cam_r.left + (mx / float(self.WIDTH)) * cam_r.width
-            wy = cam_r.top + (my / float(self.HEIGHT)) * cam_r.height
-            return (wx, wy)
-        if z < 1.0:
-            rx = (mx - dst_r.left) / max(1.0, float(dst_r.width))
-            ry = (my - dst_r.top) / max(1.0, float(dst_r.height))
-            return (rx * self.WORLD_W, ry * self.WORLD_H)
-        wx = mx * self.WORLD_W / float(self.WIDTH)
-        wy = my * self.WORLD_H / float(self.HEIGHT)
-        return (wx, wy)
+        _, camera, display = self._get_camera_transform()
+        return (camera.left + (mx-display.left)*camera.width/display.width,
+                camera.top + (my-display.top)*camera.height/display.height)
 
     def _draw_hotline_crosshair(self, surface, mx, my):
         """Renderiza o estilo de mira escolhido na tela de Personagens."""
@@ -1423,7 +1420,7 @@ class AtaqueAHortaGame:
         mx, my = self.get_virtual_mouse()
         if mx < 0 or my < 0 or mx > self.WIDTH or my > self.HEIGHT:
             return
-        if self.state == "PLAYING" and not (match_hud.AIM.collidepoint(mx,my) or match_hud.PAUSE.collidepoint(mx,my)):
+        if self.state == "PLAYING" and not any(rect.collidepoint(mx,my) for rect in match_hud.buttons(self)):
             self._draw_hotline_crosshair(surface, mx, my)
         else:
             surface.blit(self.cursor_pointer, (mx - 1, my - 1))
@@ -1457,7 +1454,7 @@ class AtaqueAHortaGame:
             sx_o = int(round(ox * self.vp_w / float(self.WIDTH)))
             sy_o = int(round(oy * self.vp_h / float(self.HEIGHT)))
             z, cam_r, _ = self._get_camera_transform()
-            src_world = self.world_surface.subsurface(cam_r) if z > 1.0 else self.world_surface
+            src_world = self.world_surface.subsurface(cam_r)
             if z < 1.0:
                 dw = max(640, int(round(self.vp_w * z)))
                 dh = max(360, int(round(self.vp_h * z)))
@@ -1643,6 +1640,10 @@ class AtaqueAHortaGame:
         return best_y
 
     def _init_run_state(self, keep_score=False, next_loop=False, show_story=True):
+        self.walkway = None
+        self.world_surface = self.arena_surface
+        self.WORLD_W = self.arena_surface.get_width()
+        self.platforms = self.arena_platforms
         self.hit_stars = []
         self.echo_ready = 0
         self.cold_until = 0
@@ -1926,6 +1927,7 @@ class AtaqueAHortaGame:
     def _finish_scene(self, skip=False):
         self.dialogue_voice.stop()
         key = self.scene_key
+        village.record_scene(self,key)
         if key=="orchard_end" and self.meta["orchard_tapes"]==3:
             self._scene("orchard_song")
             return
@@ -1939,8 +1941,7 @@ class AtaqueAHortaGame:
             if key == "won3":
                 award(self, "pumpkin_knight")
             self.quest.fight = None
-            self._start_campaign_wave(self.campaign_wave + 1, record=False)
-            self.story_menu.crossroads(self)
+            self._enter_walkway("wave")
             return
         if key == "zero_end":
             self._scene("true_end")
@@ -1970,9 +1971,9 @@ class AtaqueAHortaGame:
             # A próxima horta já fica acessível mesmo antes de atravessar a saída.
             self.story_menu.unlock_world(self)
         if key == "post6":
-            self._load_stage(5, announce=False, merchant=True)
-            self.stage_banner_timer = 0
-        following = {"prologue": "intro1", "post6": "pre7", "post7": "fair", "fair": "signal"}
+            self._enter_walkway("trapo")
+            return
+        following = {"prologue": "intro1", "post7": "fair", "fair": "signal"}
         if key in following:
             self._scene(following[key])
         elif key == "signal":
@@ -2037,6 +2038,133 @@ class AtaqueAHortaGame:
         if show_story:
             self._open_story_cutscene(self.stage_index)
 
+    def _place_walker(self, x):
+        self.player_x = x
+        self.player_y = self._find_safe_floor_y(x)
+        self.player_vx = self.player_vy = 0.
+        self.on_ground = True
+        self.jumps_left = self._max_jumps()
+        self.dash_timer = self.drop_through_timer = 0.
+
+    def _enter_walkway(self, destination, saved=None, site=None, ordered=False, secret=False):
+        if destination=="boss" and self.quest.route=="zero" and saved is None:
+            destination = "annex"
+        _, previous_camera, _ = self._get_camera_transform()
+        path = self.walkway = CampaignPath(self,destination,saved,site,ordered,secret)
+        self.WORLD_W = path.width
+        if self.corridor_surface is None:
+            self.corridor_surface = pygame.Surface((path.width,self.WORLD_H))
+        self.world_surface = self.corridor_surface
+        self.platforms = path.platforms
+        self.campaign_phase = "TRAVEL"
+        self.state = "PLAYING"
+        self.stage_exit_open = self.boss_alive = False
+        self.boss_hp = 0
+        self.duel = self.register = None
+        self.final_form = None
+        self.boss_wind_timer = 0.
+        self.quest.fight = self.quest.mission = self.quest.battle = None
+        self.quest.notice_time = 0.
+        self.wave_pending_spawns = self.wave_elites_pending = 0
+        for group in (self.minions, self.moles, self.projectiles, self.player_shots,
+                      self.hazard_zones, self.scythes, self.whip_slashes, self.spore_clouds,
+                      self.collectibles, self.arena_chests, self.fallen):
+            group.clear()
+        self.event_mgr.reset()
+        self.stage_banner_timer = 0.
+        x = saved.get("x", CampaignPath.START) if saved else CampaignPath.START if site else self.player_x
+        if saved or site:
+            if path.sectors:
+                x = min(x,path.combat_limit(self))
+            self._place_walker(max(CampaignPath.START, min(path.exit_x - 25, x)))
+        if not saved:
+            path.camera_x = 0 if site or destination=="annex" else previous_camera.centerx - path.section/2
+        if saved is None:
+            self.checkpoint(entry=destination=="annex")
+
+    def _spawn_path_patrol(self,index,x,species,saved_hp,elite=False,elite_mod="blindado"):
+        spec = GROUND_ENEMY_SPECS[species]
+        depth = 6 if self.quest.route == "zero" else self.stage_index
+        hp = max(12, round((31 + 7 * depth + 3 * self.campaign_wave) * spec["hp_mult"]))
+        if elite:
+            hp = round(hp * (2.6 if elite_mod=="blindado" else 3.0))
+        speed = (122 + depth * 8)*(1.35 if elite and elite_mod=="veloz" else 1)
+        enemy = MinionEnemy(self.stage_index, self.ground_enemy_sprites[species],
+                            self.ground_enemy_sprites[f"{species}_flash"], x,
+                            self._find_safe_floor_y(x) - 23, hp, speed, 999.,
+                            archetype=species, name=spec["name"], score_value=spec["score"], xp_gems=1,
+                            is_elite=elite, elite_mod=elite_mod if elite else None)
+        enemy.species = species
+        enemy.patrol = index
+        if saved_hp is not None:
+            enemy.hp = max(1, min(hp, saved_hp))
+        self.minions.append(enemy)
+
+    def _fire_bridge_bolt(self, x, high):
+        cfg = self.current_boss()
+        y = self.GROUND_Y-(124 if high else 30)
+        self.projectiles.append(BossProjectile(cfg["proj_kind"],cfg["proj_sprite"],x,y,0.,
+                                               vx=-10.4,warning_time=.85,gravity=0.,destructible=False))
+
+    def _finish_walkway(self):
+        path = self.walkway
+        destination = path.destination
+        self.walkway = None
+        self.platforms = self.arena_platforms
+        self.world_surface = self.arena_surface
+        self.WORLD_W = path.section
+        self.player_x -= path.arrival
+        self.xp_gems.clear()
+        self.garden_drops.clear()
+        self.fallen.clear()
+        self.projectiles.clear()
+        self.player_shots.clear()
+        self.hazard_zones.clear()
+        self.sfx.play("level_up")
+        if destination == "site":
+            trail = self.trail
+            self._start_campaign_wave(self.campaign_wave, record=False)
+            self.trail = trail
+            if trail == "trial":
+                self.wave_elites_pending += 2
+            self.star_result = None
+            if self.campaign_wave == 3 and self.stage_index == 0:
+                self._scene("coop")
+            elif self.campaign_wave == 3 and f"hint{self.stage_index+1}" in SCENES:
+                self._scene(f"hint{self.stage_index+1}")
+            else:
+                self.checkpoint()
+        elif destination == "wave":
+            next_wave = self.campaign_wave + 1
+            fork = not self.quest.route and next_wave in (3, 5)
+            self._start_campaign_wave(next_wave, record=not fork)
+            if fork:
+                self.story_menu.crossroads(self)
+            elif self.quest.route == "orchard" and next_wave in (3, 5):
+                self.lives = min(self.max_lives, self.lives + 1)
+                self._scene(orchard.SCENES[orchard.phase(self)])
+            elif self.quest.route == "zero" and next_wave == 3:
+                self._scene("zero_hint")
+        elif destination == "mini":
+            self.quest.start(self, KINDS[self.stage_index])
+            self._scene(f"mini{self.stage_index + 1}")
+        elif destination == "world":
+            self._start_campaign_stage(self.stage_index + 1,keep_player_x=True)
+        elif destination == "trapo":
+            self._load_stage(5, announce=False, merchant=True)
+            self.stage_banner_timer = 0
+            self._scene("pre7")
+        elif path.gate_enabled:
+            self._enter_walkway("annex")
+        elif destination in ("boss", "annex"):
+            if self.quest.route in ("orchard", "zero"):
+                self.quest.start(self, self.quest.route)
+                self._scene(f"{self.quest.route}_pre")
+            else:
+                self._load_stage(self.stage_index, announce=False)
+                self.stage_banner_timer = 0
+                self._scene(f"pre{self.stage_index + 1}")
+
     def _start_campaign_wave(self, wave_num, record=True):
         self.campaign_wave = wave_num
         self.seal_used = False
@@ -2072,7 +2200,6 @@ class AtaqueAHortaGame:
         self.wave_pending_spawns = cnt
         self.wave_total_spawns = max(1, cnt)
         self.wave_progress = 0.0
-        self.phase_timer = 4.0
         self.hazard_zones.clear()
         self.wave_elites_pending = 1 if wave_num >= 4 else 0
         self.minion_spawn_timer = 0.35
@@ -2104,18 +2231,8 @@ class AtaqueAHortaGame:
             self.checkpoint(entry=True)
 
     def _update_phase_hazards(self, dt):
-        phase = phase_number(self.campaign_wave)
-        self.phase_timer -= dt
-        if self.phase_timer > 0:
-            return
-        self.phase_timer = 5.5
-        zone = {(2, 3): "acid", (3, 1): "fire"}.get((self.stage_index, phase))
-        if zone:
-            self.hazard_zones.append(HazardZone(zone, self.player_x, self.GROUND_Y,
-                                                width=158, height=26, duration=3.3, telegraph=1.1))
-        elif self.stage_index == 4 and phase == 3:
-            self.shake_timer = max(self.shake_timer, .3)
-            self.shake_intensity = max(self.shake_intensity, 6)
+        if self.quest.battle:
+            self.quest.battle.update(self,dt)
 
     def _load_stage(self, stage_index, announce=True, merchant=False):
         self.stage_index = stage_index % len(self.boss_configs)
@@ -2127,6 +2244,7 @@ class AtaqueAHortaGame:
             sector = infinite_wave_sector(self.infinite_wave)
             scale_factor = (1.25 + sector * 0.65 + (sector ** 1.5) * 0.25) * (1.0 + (self.loop_num - 1) * 0.65)
         self.campaign_phase = "BOSS"
+        self.quest.battle = None
         self.quest.mission = "fog" if self.quest.fight == "shiitake" else None
         self.quest.crates.clear()
         self.stage_exit_open = False
@@ -2380,6 +2498,22 @@ class AtaqueAHortaGame:
             return 2
         return 1
 
+    def _go_to_campaign_map(self):
+        if self.pending_post:
+            scene = self.pending_post
+            self.pending_post = None
+            self._scene(scene)
+        self.checkpoint()
+        self.dialogue_voice.stop()
+        self.sfx.set_dynamic_layer(None)
+        self.sfx.set_biome_ambience(None)
+        self.pause_confirm_menu = self.pause_confirm_give_up = False
+        self.story_menu.open(self)
+        if self.quest.route=="orchard":
+            self.story_menu.orchard = orchard.phase(self)
+        self._sync_campaign_music()
+        self.sfx.play("click")
+
     def _go_to_menu(self):
         if self.state == "PAUSED":
             self.checkpoint()
@@ -2413,6 +2547,7 @@ class AtaqueAHortaGame:
             "stage_index": self.stage_index,
             "campaign_wave": self.campaign_wave,
             "campaign_phase": self.campaign_phase,
+            "walkway": self.walkway.dump(self) if self.walkway else None,
             "merchant": self.register is not None,
             "attempt": self.attempt.dump() if self.attempt else None,
             "path_pending": self.path_pending,
@@ -2423,6 +2558,7 @@ class AtaqueAHortaGame:
             "seal_hp": next((m.hp for m in self.minions if getattr(m,"rebel",-1)>=4),0),
             "elites_left": self.wave_elites_pending + sum(m.is_elite for m in self.minions),
             "mission_left": self.quest.remaining,
+            "battle": self.quest.battle.dump() if self.quest.battle else None,
             "guide": getattr(self.quest,"guide",0),
             "crates": [box.centerx for box in self.quest.crates],
             "route": self.quest.route,
@@ -2564,7 +2700,11 @@ class AtaqueAHortaGame:
             fight = data.get("fight")
             if available(self.meta, route):
                 self.quest.set_route(self, route)
-            if self.quest.route and fight == self.quest.route:
+            walkway = data.get("walkway")
+            if cph == "TRAVEL" and isinstance(walkway, dict) and walkway.get("destination") in DESTINATIONS:
+                self.trail = data.get("trail")
+                self._enter_walkway(walkway["destination"], walkway)
+            elif self.quest.route and fight == self.quest.route:
                 self.quest.start(self, fight)
                 self.boss_hp = max(1, min(self.boss_max_hp, int(data.get("boss_hp", 1))))
                 if fight == "zero" and data.get("comfort"):
@@ -2606,6 +2746,8 @@ class AtaqueAHortaGame:
                     self.quest.orchard_blocked=bool(cw%2 and self.quest.nodes<total)
                     self.quest.passage=bool(data.get("orchard_passage"))
                     self.quest.chest_claimed=bool(data.get("orchard_chest"))
+                if self.quest.battle:
+                    self.quest.battle.restore(data.get("battle"))
                 self.quest.remaining = data.get("mission_left",self.quest.remaining)
                 self.quest.guide = data.get("guide",self.quest.guide)
                 if "crates" in data:
@@ -3062,7 +3204,7 @@ class AtaqueAHortaGame:
         plague_m = self.plague_summary.get("score_mult", 1.0)
         gained = int(round(base_points * mult * self.build.score_mult * fever_mult * plague_m))
         self.score += gained
-        if self.attempt:
+        if self.attempt and not self.walkway:
             self.attempt.count("score",gained)
         self.score_pop = 0.22
         if self.score > self.best_score:
@@ -3366,12 +3508,15 @@ class AtaqueAHortaGame:
                 flash_spr = self.special_enemy_sprites["healer_bee_flash"]
                 hp = int(round(hp * 1.15))
                 score_val += 25
-            elif r_spec < 0.30:
+            elif r_spec < 0.30 and not (
+                self.quest.battle and stage_idx == 2 and
+                (r_spec >= .24 or any(m.archetype=="armored_beetle" for m in self.minions))
+            ):
                 archetype = "armored_beetle"
                 e_name = "Besouro Blindado"
                 spr = self.special_enemy_sprites["armored_beetle"]
                 flash_spr = self.special_enemy_sprites["armored_beetle_flash"]
-                hp = int(round(hp * 1.45))
+                hp = int(round(hp * (1.25 if self.quest.battle and stage_idx==2 else 1.45)))
                 spd *= 0.88
                 score_val += 30
 
@@ -3462,6 +3607,15 @@ class AtaqueAHortaGame:
         return enemy
 
     def _garden_action(self):
+        if self.walkway:
+            control = self.walkway.controls(self)
+            if control:
+                first = next((i for i, (_, enabled) in enumerate(control[1]) if enabled), None)
+                if first is not None:
+                    self.walkway.interact(self,first)
+            return
+        if self.quest.battle and self.quest.battle.interact(self):
+            return
         if not revolt.summon(self, MinionEnemy):
             self._interact_garden_bed()
 
@@ -3492,8 +3646,8 @@ class AtaqueAHortaGame:
         if self.selected_mode == "CAMPAIGN" and self.stage_index == 4 and phase_number(w) == 2 and not enemy.is_elite:
             enemy.elite_mod = "blindado"
         if self.selected_mode == "CAMPAIGN" and self.stage_index == 2 and phase_number(w) == 1:
-            enemy.vx *= 1.25
-            enemy.base_speed *= 1.25
+            enemy.vx *= 1.12
+            enemy.base_speed *= 1.12
 
     def _spawn_collectible(self):
         greed = self.build.lv("greed")
@@ -3813,7 +3967,7 @@ class AtaqueAHortaGame:
             return False
 
         self.lives -= 1
-        if self.attempt:
+        if self.attempt and not self.walkway:
             self.attempt.clean = False
         if self.campaign_phase == "BOSS":
             self.boss_took_damage = True
@@ -4095,7 +4249,10 @@ class AtaqueAHortaGame:
             # Glitch Teleport Dash (TP instantâneo com rastros RGB!)
             old_x, old_y = self.player_x, self.player_y
             half_w = self.player_img_right.get_width() // 2
-            new_x = max(half_w + 12, min(self.WORLD_W - half_w - 12, old_x + d_dir * 260.0))
+            right = self.WORLD_W-half_w-12
+            if self.walkway and self.walkway.sectors and not self.walkway.ready(self):
+                right = min(right,self.walkway.combat_limit(self))
+            new_x = max(half_w+12,min(right,old_x+d_dir*260.0))
             p_spr = self._get_current_player_sprite()
             if self.settings.get("particles_enabled", True):
                 rgb_cols = [(0, 240, 255), (255, 48, 220), (72, 255, 118)]
@@ -4105,6 +4262,8 @@ class AtaqueAHortaGame:
                     gy = old_y + random.uniform(-6, 6)
                     self.afterimages.append(Afterimage(p_spr, (gx, gy), col_g, life=0.28))
             self.player_x = new_x
+            if self.quest.battle:
+                self.quest.battle.dash(self,old_x,new_x)
             safe_y = self._find_safe_floor_y(self.player_x)
             if self.player_y > safe_y:
                 self.player_y = safe_y
@@ -4270,7 +4429,7 @@ class AtaqueAHortaGame:
     def _fire_super_attack(self):
         if self.super_charge < self.super_max:
             return
-        if self.attempt:
+        if self.attempt and not self.walkway:
             self.attempt.count("super")
         self.super_charge = 0.0
         self.shoot_anim_timer = 0.34
@@ -4809,7 +4968,10 @@ class AtaqueAHortaGame:
         if minion.elite_mod == "blindado" and not is_crit:
             final_dmg = max(1, int(round(final_dmg * 0.68)))
         if minion.archetype == "armored_beetle" and not (armor_pierce or is_crit or is_super or from_proc):
-            final_dmg = max(2, int(round(final_dmg * 0.35)))
+            # Na Horta do Poente, derrubar os alvos expõe a patrulha blindada.
+            battle = self.quest.battle
+            exposed = battle and battle.world==2 and not battle.blocked
+            final_dmg = max(2,round(final_dmg*(.62 if exposed else .35)))
             armored_hit = True
         if self.duel and self.duel.exposed and hasattr(minion,"piece"):
             final_dmg = round(final_dmg*1.3)
@@ -4847,7 +5009,7 @@ class AtaqueAHortaGame:
         if minion.hp <= 0 and minion in self.minions:
             self.minions.remove(minion)
             enemy_life.defeated(self,minion)
-            if self.attempt and not self.on_ground:
+            if self.attempt and not self.walkway and not self.on_ground:
                 self.attempt.count("air")
             self.sfx.play("enemy_kill")
             self.streak += 1
@@ -4886,7 +5048,7 @@ class AtaqueAHortaGame:
                 self.floating_texts.append(
                     FloatingText(minion.x, minion.y - 34, f"+{sp_amt} ESPÓLIOS!", COL_GOLD, self.font_float, life=1.25, pop_scale=1.25)
                 )
-                if self.is_roguelike_mode():
+                if self.is_roguelike_mode() and not self.walkway:
                     has_evo_ready = bool(self.build.available_evolutions())
                     drop_chance = 0.20 + (0.10 if has_evo_ready else 0.0) + self.elites_since_chest * 0.06
                     if self.elites_since_chest >= 5 or random.random() < drop_chance:
@@ -4992,11 +5154,6 @@ class AtaqueAHortaGame:
             self.stage_banner_timer = 2.8
             self.spawn_burst(self.boss_x, self.boss_y_base, [COL_RED_LIGHT, COL_GOLD, cfg["accent"]], count=28, speed_max=7.2, size=6)
 
-        if self.boss_wind_timer > 0:
-            self.boss_wind_timer = max(0.0, self.boss_wind_timer - dt)
-            if self.dash_timer <= 0:
-                self.player_x += self.boss_wind_dir * 210.0 * dt
-                self.player_x = max(36.0, min(self.WORLD_W - 36.0, self.player_x))
 
         revolt.transform(self,pat)
         self.boss_phase2_timer -= dt
@@ -5138,13 +5295,8 @@ class AtaqueAHortaGame:
                 self.stage_banner_timer = 2.4
         elif self.stage_index < len(self.boss_configs) - 1:
             if self.is_roguelike_mode():
-                def _open_exit(cur_i=self.stage_index):
-                    self.campaign_phase = "EXIT"
-                    self.stage_exit_open = True
-                    cfg_done = self.boss_configs[cur_i]
-                    self.stage_banner_title = f"{cfg_done['name']} DERROTADO!"
-                    self.stage_banner_sub = cfg_done["story_outro"]
-                    self.stage_banner_timer = 4.0
+                def _open_exit():
+                    self._enter_walkway("world")
 
                 if drop_boss_chest:
                     self.bosses_since_chest = 0
@@ -5210,8 +5362,9 @@ class AtaqueAHortaGame:
                 m["x"] = -10.0
         self.ambient_life.update(dt, self.stage_index)
 
-    def _landscape(self, stage, ending=False):
-        world = self.world_surface
+    def _landscape(self, stage, ending=False, world=None):
+        if world is None:
+            world = self.world_surface
         route = None if ending else self.quest.route
         if route=="orchard":
             orchard_art.paint(self,world,orchard.phase(self))
@@ -5233,7 +5386,7 @@ class AtaqueAHortaGame:
         particles_on = self.settings.get("particles_enabled", True)
         self.ambient_life.draw(surface, idx)
         if idx == 0:
-            draw_pixel_sun(surface, (self.WORLD_W - 88, 134), 34, self.sun_angle)
+            draw_pixel_sun(surface, (surface.get_width() - 88, 134), 34, self.sun_angle)
             for c in self.clouds:
                 draw_pixel_cloud(surface, c["x"], c["y"], c["scale"])
             if particles_on:
@@ -5305,7 +5458,8 @@ class AtaqueAHortaGame:
             if self.autosave_timer <= 0:
                 self.autosave_timer = 12
                 self.checkpoint()
-            self.quest.update(self, dt)
+            if not self.walkway:
+                self.quest.update(self, dt)
             if self.state != "PLAYING":
                 return
             if self.quest.split and not self.minions:
@@ -5480,32 +5634,38 @@ class AtaqueAHortaGame:
                         )
                         return
         elif self.selected_mode == "CAMPAIGN":
-            if self.campaign_phase == "WAVES":
+            if self.walkway:
+                self.walkway.update(self,dt)
+                if self.player_x >= self.walkway.exit_x and self.walkway.ready(self):
+                    self._finish_walkway()
+                    return
+            elif self.campaign_phase == "WAVES":
                 remaining = self.wave_pending_spawns + len(self.minions)
-                if remaining:
-                    self._update_phase_hazards(dt)
+                self._update_phase_hazards(dt)
                 # Os filhos de elites não fazem o marcador recuar.
                 self.wave_progress = max(self.wave_progress, 1 - remaining / self.wave_total_spawns)
                 if self.wave_pending_spawns > 0:
                     self.minion_spawn_timer -= dt
                     max_on = 3 if self.campaign_wave == 1 else (4 if self.campaign_wave <= 3 else 5)
+                    if not self.quest.route and self.stage_index in (0,2,5):
+                        cap = {0:3, 2:4, 5:4}[self.stage_index]
+                        max_on = min(max_on,cap)
                     if self.minion_spawn_timer <= 0 and len(self.minions) < max_on:
                         self._spawn_minion()
                         self.wave_pending_spawns -= 1
                         # Ritmo por bioma. A última onda da Horta prepara para a Cenoura.
                         world = 2*orchard.phase(self) if self.quest.route=="orchard" else (6 if self.quest.route=="zero" else self.stage_index)
                         tempo = (1.24,1.18,1.12,1.07,1.02,.98,.95)[world]
+                        if not self.quest.route and self.stage_index==0 and self.campaign_wave>=4:
+                            tempo += .18
                         self.minion_spawn_timer = max(.54, tempo - self.campaign_wave * .09)
-                elif not self.minions and not self.quest.blocked:
+                elif (not self.minions and not self.quest.blocked
+                      and not (self.quest.battle and self.quest.battle.blocked)):
                     if self.arena_chests:
                         self._open_chest_roulette(self.arena_chests[0])
                         return
                     if self.quest.route=="orchard" and self.campaign_wave%2 and not self.quest.chest_claimed:
                         self._open_chest_roulette(ArenaChest(self.player_x,self.player_y))
-                        return
-                    if not self.quest.route and self.campaign_wave == MINI_WAVES[self.stage_index]:
-                        self.quest.start(self, KINDS[self.stage_index])
-                        self._scene(f"mini{self.stage_index+1}")
                         return
                     if self.stage_clear_timer <= 0:
                         phase_end = self.campaign_wave == WAVES[phase_number(self.campaign_wave) - 1][-1]
@@ -5520,37 +5680,16 @@ class AtaqueAHortaGame:
                     else:
                         self.stage_clear_timer -= dt
                         if self.stage_clear_timer <= 0:
-                            if self.campaign_wave < self.CAMPAIGN_WAVES_PER_STAGE:
-                                next_wave = self.campaign_wave + 1
-                                if next_wave in (3,5) and self.attempt:
+                            if not self.quest.route and self.campaign_wave == MINI_WAVES[self.stage_index]:
+                                destination = "mini"
+                            elif self.campaign_wave < self.CAMPAIGN_WAVES_PER_STAGE:
+                                destination = "wave"
+                                if self.campaign_wave + 1 in (3, 5) and self.attempt:
                                     self.attempt.finish(self)
-                                fork = not self.quest.route and next_wave in (3,5)
-                                self._start_campaign_wave(next_wave, record=not fork)
-                                if self.quest.route=="orchard" and next_wave in (3,5):
-                                    self.lives=min(self.max_lives,self.lives+1)
-                                    self._scene(orchard.SCENES[orchard.phase(self)])
-                                    return
-                                if fork:
-                                    self.story_menu.crossroads(self)
-                                    return
-                                hint = "zero_hint" if self.quest.route else f"hint{self.stage_index + 1}"
-                                if self.campaign_wave == WAVES[1][0] and hint in SCENES:
-                                    self._scene(hint)
-                                    return
                             else:
-                                if self.quest.route=="orchard":
-                                    self.quest.start(self,"orchard")
-                                    self._scene("orchard_pre")
-                                    return
-                                if self.quest.route == "zero":
-                                    self.quest.start(self, "zero")
-                                    self._scene("zero_pre")
-                                    return
-                                self._load_stage(self.stage_index, announce=False)
-                                self.stage_banner_timer = 0
-                                self.sfx.play("level_up")
-                                self._scene(f"pre{self.stage_index + 1}")
-                                return
+                                destination = "boss"
+                            self._enter_walkway(destination)
+                            return
             elif self.campaign_phase == "BOSS" and not self.boss_alive:
                 if self.stage_index < len(self.boss_configs) - 1:
                     if not self.arena_chests:
@@ -5558,13 +5697,8 @@ class AtaqueAHortaGame:
                         if self.stage_clear_timer <= 0:
                             nxt_idx = self.stage_index + 1
 
-                            def _open_exit(cur_i=self.stage_index):
-                                self.campaign_phase = "EXIT"
-                                self.stage_exit_open = True
-                                cfg_done = self.boss_configs[cur_i]
-                                self.stage_banner_title = f"{cfg_done['name']} DERROTADO!"
-                                self.stage_banner_sub = cfg_done["story_outro"]
-                                self.stage_banner_timer = 4.0
+                            def _open_exit():
+                                self._enter_walkway("world")
 
                             self._open_upgrade_draft(
                                 f"FASE {self.stage_index + 1} VENCIDA! ESCOLHA SUA EVOLUÇÃO",
@@ -5577,14 +5711,8 @@ class AtaqueAHortaGame:
                     if self.stage_clear_timer <= 0:
                         self.trigger_victory()
                         return
-            elif self.stage_exit_open and self.player_x >= self.WORLD_W - 76:
-                walk_fade = max(0.0, min(0.58, (self.player_x - (self.WORLD_W - 340)) / 270.0))
-                self.stage_exit_open = False
-                self.transition_active = True
-                self.transition_phase = "OUT"
-                self.transition_alpha = max(walk_fade * 255.0, 110.0)
-                self.transition_target_stage = self.stage_index + 1
-                self.sfx.play("level_up")
+            elif self.stage_exit_open:
+                self._enter_walkway("world")
                 return
         else:
             # Arcade Puro (Boss Rush clássico)
@@ -5635,9 +5763,11 @@ class AtaqueAHortaGame:
         if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x] or gp["dash_edge"]) and self.dash_cooldown <= 0:
             self._trigger_dash(move_dir)
 
-        can_shoot = not self.quest.comfort and (self.boss_alive or bool(self.minions) or self.wave_pending_spawns > 0 or bool(self.quest.crates))
+        battle_target = self.quest.battle and self.quest.battle.blocked and self.quest.battle.kind=="shot"
+        can_shoot = not self.quest.comfort and (self.walkway is not None or self.boss_alive
+                     or bool(self.minions) or self.wave_pending_spawns > 0 or bool(self.quest.crates) or battle_target)
         mouse_fire = mouse_btns[0] and not any(
-            rect.collidepoint(self.get_virtual_mouse()) for rect in (match_hud.AIM, match_hud.PAUSE)
+            rect.collidepoint(self.get_virtual_mouse()) for rect in match_hud.buttons(self)
         )
         if can_shoot and (self.auto_fire or keys[pygame.K_z] or keys[pygame.K_j] or mouse_fire or gp["shoot_held"]):
             self._fire_player_shot()
@@ -5680,44 +5810,41 @@ class AtaqueAHortaGame:
                     self.afterimages.append(Afterimage(p_sprite_curr, (self.player_x, self.player_y), COL_GOLD, life=0.18))
 
         # --- Colisão Sólida em X e Y contra os blocos apoiados no chão ---
-        body_half_w = 18
-        body_h = 62
-        self.player_x += self.player_vx * dt
+        solid = [p.rect for p in self.platforms if p.solid]
         half_w = self.player_img_right.get_width() // 2
-        self.player_x = max(half_w + 10, min(self.WORLD_W - half_w - 10, self.player_x))
-
-        body_rect = pygame.Rect(int(self.player_x - body_half_w), int(self.player_y - body_h), body_half_w * 2, body_h - 2)
-        for plat in self.platforms:
-            if getattr(plat, "solid", True) and body_rect.colliderect(plat.rect):
-                if 0 <= self.player_y - plat.rect.top <= 10 and self.player_vy >= 0:
-                    self.player_y = float(plat.rect.top)
-                    self.player_vy = 0.0
-                    self.on_ground = True
-                    self.jumps_left = self._max_jumps()
-                    body_rect.bottom = int(self.player_y - 2)
-                elif self.player_vx > 0:
-                    self.player_x = float(plat.rect.left - body_half_w)
-                    self.player_vx = 0.0
-                    self.dash_timer = 0.0
-                    body_rect.centerx = int(self.player_x)
-                elif self.player_vx < 0:
-                    self.player_x = float(plat.rect.right + body_half_w)
-                    self.player_vx = 0.0
-                    self.dash_timer = 0.0
-                    body_rect.centerx = int(self.player_x)
-                else:
-                    if self.player_x < plat.rect.centerx:
-                        self.player_x = float(plat.rect.left - body_half_w)
-                    else:
-                        self.player_x = float(plat.rect.right + body_half_w)
-                    body_rect.centerx = int(self.player_x)
+        limit_x = self.WORLD_W - half_w - 10
+        if self.walkway and not self.walkway.ready(self):
+            path = self.walkway
+            limit_x = path.site_x + 115 if path.site and not path.resolved else path.exit_x - 62
+            if path.sectors:
+                limit_x = path.combat_limit(self)
+        min_x = half_w+10
+        self.player_x,self.player_y = arena_collision.clear_overlap(
+            self.player_x,self.player_y,solid,min_x,limit_x,self.GROUND_Y)
+        wind = 0
+        if self.boss_wind_timer > 0:
+            self.boss_wind_timer = max(0.,self.boss_wind_timer-dt)
+            if self.dash_timer <= 0:
+                wind = self.boss_wind_dir*210
+        target_x = max(min_x,min(limit_x,self.player_x+(self.player_vx+wind)*dt))
+        previous_x = self.player_x
+        self.player_x = arena_collision.horizontal(previous_x,target_x,self.player_y,solid)
+        if self.dash_timer>0 and self.quest.battle:
+            self.quest.battle.dash(self,previous_x,self.player_x)
+        if self.player_x != target_x:
+            self.player_vx = self.dash_timer = 0.
+        if self.walkway:
+            path = self.walkway
+            target = max(0., self.player_x-path.section/2)
+            rate = 20 if self.player_x > path.exit_x-320 else 8
+            path.camera_x += (target-path.camera_x)*min(1.,rate*dt)
 
         # Checa se saiu da borda do bloco onde estava apoiado
         if self.on_ground and self.player_y < self.GROUND_Y:
             still_supported = any(
-                abs(plat.rect.top - self.player_y) <= 2
-                and (plat.rect.left - body_half_w <= self.player_x <= plat.rect.right + body_half_w)
-                for plat in self.platforms
+                abs(block.top-self.player_y)<=2
+                and block.left-arena_collision.HALF_WIDTH < self.player_x < block.right+arena_collision.HALF_WIDTH
+                for block in solid
             )
             if not still_supported:
                 self.on_ground = False
@@ -5732,36 +5859,20 @@ class AtaqueAHortaGame:
                 self.player_y += self.player_vy * dt
 
                 landed_platform = False
-                if self.player_vy >= 0:
-                    best_top = None
-                    for plat in self.platforms:
-                        if (
-                            (plat.rect.left - body_half_w <= self.player_x <= plat.rect.right + body_half_w)
-                            and prev_y <= plat.rect.top + 12
-                            and self.player_y >= plat.rect.top
-                        ):
-                            if best_top is None or plat.rect.top < best_top:
-                                best_top = plat.rect.top
-                    if best_top is not None:
+                contact = arena_collision.vertical(self.player_x,prev_y,self.player_y,solid)
+                if contact is not None:
+                    self.player_y = float(contact)
+                    if self.player_vy >= 0:
                         fall_spd = self.player_vy
-                        if fall_spd > 180:
-                            self._spawn_landing_dust(best_top, fall_spd)
-                        self.player_y = float(best_top)
-                        self.player_vy = 0.0
-                        self.on_ground = True
+                        if fall_spd>180:
+                            self._spawn_landing_dust(contact,fall_spd)
+                        self.on_ground = landed_platform = True
                         self.jumps_left = self._max_jumps()
-                        landed_platform = True
-                        if fall_spd > 320:
-                            self._trigger_meteor_landing(best_top)
+                        if fall_spd>320:
+                            self._trigger_meteor_landing(contact)
                         else:
                             self.used_double_jump_or_fastfall = False
-                elif self.player_vy < 0:
-                    head_rect = pygame.Rect(int(self.player_x - body_half_w), int(self.player_y - body_h), body_half_w * 2, body_h - 4)
-                    for plat in self.platforms:
-                        if getattr(plat, "solid", True) and head_rect.colliderect(plat.rect) and (prev_y - body_h) >= plat.rect.bottom - 10:
-                            self.player_y = float(plat.rect.bottom + body_h)
-                            self.player_vy = 0.0
-                            break
+                    self.player_vy = 0.
 
                 if not landed_platform and self.player_y >= self.GROUND_Y:
                     fall_spd = self.player_vy
@@ -5989,7 +6100,7 @@ class AtaqueAHortaGame:
                         )
 
         # Toupeiras Furtivas (aparecem na terra/blocos com aviso '!' para incentivar mobilidade!)
-        mole_eligible = self.is_roguelike_mode() and can_shoot and (
+        mole_eligible = not self.walkway and self.is_roguelike_mode() and can_shoot and (
             (self.is_infinite_like() and self.infinite_wave >= 3)
             or (self.selected_mode == "CAMPAIGN" and self.stage_index >= 1)
         )
@@ -6020,7 +6131,7 @@ class AtaqueAHortaGame:
         if self.collectible_timer <= 0:
             is_gold_rain = self.event_mgr.is_active("golden_rain")
             cap_c = 7 if is_gold_rain else 3
-            if len(self.collectibles) < cap_c and can_shoot:
+            if not self.walkway and len(self.collectibles) < cap_c and can_shoot:
                 self._spawn_collectible()
             base_c = 0.55 if is_gold_rain else max(1.5, 2.8 - self.build.lv("greed") * 0.45)
             self.collectible_timer = random.uniform(base_c * 0.85, base_c * 1.35)
@@ -6087,6 +6198,12 @@ class AtaqueAHortaGame:
                 else (self.skin_proj_sprites["big"] if shot.scale_bonus > 1.15 else self.skin_proj_sprites["normal"])
             )
             s_rect = shot.get_rect(spr)
+            if self.quest.battle and self.quest.battle.hit(self,s_rect):
+                self.player_shots.remove(shot)
+                continue
+            if self.walkway and self.walkway.hit_fixture(self,s_rect):
+                self.player_shots.remove(shot)
+                continue
             for crate in self.quest.crates[:]:
                 if crate.colliderect(s_rect):
                     self.quest.break_crate(self, crate)
@@ -6228,7 +6345,7 @@ class AtaqueAHortaGame:
                 if self.dash_timer > 0:
                     if not proj.dash_dodged:
                         proj.dash_dodged = True
-                        if self.attempt:
+                        if self.attempt and not self.walkway:
                             self.attempt.count("dodge")
                         self.streak += 2
                         self.best_combo = max(self.best_combo, self.get_combo_multiplier())
@@ -6584,10 +6701,25 @@ class AtaqueAHortaGame:
             oy = random.randint(-self.shake_intensity, self.shake_intensity)
 
         world = self.world_surface
-        self._landscape(self.stage_index)
+        if self.walkway:
+            path = self.walkway
+            self._landscape(self.stage_index,world=self.arena_surface)
+            world.blit(self.arena_surface,(0,0))
+            if not hasattr(path,"passage_backdrop"):
+                background = self.arena_surface if self.quest.route else self.stage_maps[self.stage_index]
+                path.passage_backdrop = pygame.transform.flip(background,True,False)
+            world.blit(path.passage_backdrop,(path.section,0))
+            if path.destination=="world":
+                self._landscape(self.stage_index+1,world=self.arena_surface)
+            world.blit(self.arena_surface,(path.arrival,0))
+        else:
+            self._landscape(self.stage_index)
         if self.register:
             draw_stall(world, self.font_h2)
         debug = self.show_hitboxes or self.player_skin_id == "debug_stickman"
+        if self.walkway:
+            self.walkway.draw_floor(self, world)
+            self.walkway.draw_gate(self, world)
         if self.quest.route=="orchard":
             orchard_art.floor(world,self.platforms,orchard.phase(self),debug)
         else:
@@ -6653,7 +6785,7 @@ class AtaqueAHortaGame:
             defeat(world, self.current_boss(), (int(self.boss_x), int(self.boss_y_base)), progress)
 
         # Boss (+ Clone Sombrio do Lorde Berinjela na Fase 2!)
-        if self.selected_mode == "CAMPAIGN":
+        if self.selected_mode == "CAMPAIGN" and not self.walkway:
             self.quest.draw_world(self, world)
         if self.boss_alive and not self.quest.comfort:
             cfg = self.current_boss()
@@ -7006,7 +7138,7 @@ class AtaqueAHortaGame:
         else:
             self._native_world_frame = False
             z, cam_r, dst_r = self._get_camera_transform()
-            src_world = world.subsurface(cam_r) if z > 1.0 else world
+            src_world = world.subsurface(cam_r)
             if self.settings.get("smooth_scale", False):
                 scaled_world = pygame.transform.smoothscale(src_world, (dst_r.width, dst_r.height))
             else:
@@ -7081,8 +7213,10 @@ class AtaqueAHortaGame:
 
         if not self.quest.comfort:
             self.draw_hud(overlay_target)
+            if self.walkway:
+                self.walkway.draw_controls(self,overlay_target)
             self._draw_ach_toasts(overlay_target)
-        if self.selected_mode == "CAMPAIGN":
+        if self.selected_mode == "CAMPAIGN" and not self.walkway:
             self.quest.hud(self, overlay_target)
             if self.attempt and not self.quest.comfort:
                 self.attempt.hud(self,overlay_target)
@@ -7400,7 +7534,9 @@ class AtaqueAHortaGame:
             "fullscreen": pygame.Rect(panel.centerx - 160, panel.top + 226, 320, 40),
             "restart": pygame.Rect(panel.centerx - 160, panel.top + 274, 156, 40),
             "give_up": pygame.Rect(panel.centerx + 4, panel.top + 274, 156, 40),
-            "menu": pygame.Rect(panel.centerx - 160, panel.top + 322, 320, 40),
+            "menu": pygame.Rect(panel.centerx - 160, panel.top + 322,
+                                156 if self.selected_mode=="CAMPAIGN" else 320,40),
+            "map": pygame.Rect(panel.centerx + 4, panel.top + 322, 156,40),
         }
 
     def draw_pause(self):
@@ -7426,7 +7562,10 @@ class AtaqueAHortaGame:
         draw_pixel_button(self.screen, r["restart"], "REINICIAR", self.font_btn, hovered=r["restart"].collidepoint(mouse), style="wood")
         gu_txt = "CONFIRMAR?" if self.pause_confirm_give_up else "DESISTIR"
         draw_pixel_button(self.screen, r["give_up"], gu_txt, self.font_btn, hovered=(not self.pause_confirm_menu and r["give_up"].collidepoint(mouse)), style="red")
-        draw_pixel_button(self.screen, r["menu"], "VOLTAR AO MENU", self.font_btn, hovered=(not self.pause_confirm_menu and r["menu"].collidepoint(mouse)), style="wood")
+        if self.selected_mode=="CAMPAIGN":
+            draw_pixel_button(self.screen,r["map"],"VOLTAR AO MAPA",self.font_body,
+                              hovered=r["map"].collidepoint(mouse),style="cyan")
+        draw_pixel_button(self.screen, r["menu"], "VOLTAR AO MENU", self.font_body, hovered=(not self.pause_confirm_menu and r["menu"].collidepoint(mouse)), style="wood")
 
         if self.is_roguelike_mode():
             draw_pixel_button(self.screen, r["book"], "INVENTÁRIO [I]", self.font_btn,
@@ -7434,6 +7573,8 @@ class AtaqueAHortaGame:
         match_hud.pause_details(self, self.screen, r["panel"])
 
         hover_any = (self.is_roguelike_mode() and r["book"].collidepoint(mouse)) or any(r[k].collidepoint(mouse) for k in ("resume", "save", "encyclopedia", "settings", "fullscreen", "restart", "give_up", "menu"))
+        if self.selected_mode=="CAMPAIGN":
+            hover_any |= r["map"].collidepoint(mouse)
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
 
     # --- Tela de Game Over ---
@@ -7673,8 +7814,11 @@ class AtaqueAHortaGame:
                         elif act == "GARDEN_ACT":
                             self._garden_action()
                         elif act == "CYCLE_PLANT" and self.is_roguelike_mode():
-                            self.selected_plant_idx = (self.selected_plant_idx + 1) % len(PLANT_ORDER)
-                            self.sfx.play("click")
+                            if self.walkway and self.walkway.controls(self):
+                                self.walkway.interact(self,1)
+                            else:
+                                self.selected_plant_idx = (self.selected_plant_idx + 1) % len(PLANT_ORDER)
+                                self.sfx.play("click")
                         elif act == "TOGGLE_AUTO":
                             self.auto_fire = not self.auto_fire
                             self.sfx.play("click")
@@ -8082,6 +8226,9 @@ class AtaqueAHortaGame:
             if evento.type != pygame.KEYDOWN or evento.key not in (pygame.K_ESCAPE,pygame.K_p,pygame.K_m):
                 return
         if evento.type == pygame.KEYDOWN:
+            if self.walkway and evento.key in (pygame.K_1,pygame.K_2):
+                self.walkway.interact(self,evento.key-pygame.K_1)
+                return
             if evento.key in (pygame.K_i, pygame.K_TAB) and self.is_roguelike_mode():
                 self._open_inventory()
             elif evento.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
@@ -8120,6 +8267,18 @@ class AtaqueAHortaGame:
             elif evento.key == pygame.K_F3:
                 self.show_hitboxes = not self.show_hitboxes
         elif evento.type == pygame.MOUSEBUTTONDOWN:
+            if evento.button == 1 and self.walkway:
+                control = self.walkway.controls(self)
+                if control:
+                    pos = self.to_virtual_pos(evento.pos)
+                    for i, button in enumerate(self.walkway.buttons(len(control[1]))):
+                        if button.collidepoint(pos):
+                            self.walkway.interact(self,i)
+                            return
+            if (evento.button==1 and self.selected_mode=="CAMPAIGN"
+                    and match_hud.MAP.collidepoint(self.to_virtual_pos(evento.pos))):
+                self._go_to_campaign_map()
+                return
             if evento.button == 1 and match_hud.PAUSE.collidepoint(self.to_virtual_pos(evento.pos)):
                 self._handle_playing_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
                 return
@@ -8413,6 +8572,8 @@ class AtaqueAHortaGame:
             elif r["fullscreen"].collidepoint(pos):
                 self.sfx.play("click")
                 self.toggle_fullscreen()
+            elif self.selected_mode=="CAMPAIGN" and r["map"].collidepoint(pos):
+                self._go_to_campaign_map()
             elif r["menu"].collidepoint(pos):
                 self.pause_confirm_menu = True
                 self.sfx.play("click")

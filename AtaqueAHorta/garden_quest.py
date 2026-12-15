@@ -5,6 +5,7 @@ import random
 import pygame
 
 from bosses import _make_white_flash
+from battle_objectives import BattleObjective
 from campaign_map import phase_number
 from ground_enemies import HazardZone
 from meta_progression import save_meta_progress
@@ -43,6 +44,7 @@ class Quest:
         self.comfort = self.split = self.pilot = False
         self.guard = self.hidden = False
         self.mission = None
+        self.battle = None
         self.remaining = 0
         self.items = []
         self.crates = []
@@ -72,7 +74,11 @@ class Quest:
         self.crates.clear()
         self.guard = self.hidden = False
         self.mission = None
+        self.remaining = 0
+        self.battle = None
         if self.route:
+            if self.route == "zero":
+                self.battle = BattleObjective(g,wave,None)
             return
         world = g.stage_index + 1
         phase = phase_number(wave)
@@ -85,6 +91,7 @@ class Quest:
                         (1, 2): "coop", (2, 2): "escort", (2, 3): "survive",
                         (4, 2): "ice", (4, 3): "crates", (6, 2): "ally"}.get((world, phase))
         self.remaining = {"coop": 4, "survive": 90, "escort": 14, "ice": 12}.get(self.mission, 0)
+        self.battle = BattleObjective(g,wave,self.mission)
         self.cooldown = 4
         self.guide = 240 if wave == 3 else 960
         if self.mission == "crates":
@@ -174,6 +181,7 @@ class Quest:
         self.clock = 0
         self.guard = self.hidden = False
         self.mission = None
+        self.battle = None
         self.crates.clear()
         self.cooldown = 0
         self.target = g.player_x
@@ -351,6 +359,8 @@ class Quest:
         if self.route=="orchard":
             orchard.draw(g,world)
             return
+        if g.campaign_phase=="WAVES" and self.battle:
+            self.battle.draw(g,world)
         def label(text, x, y):
             draw_text_outlined(world, text, g.font_hud, COL_GOLD, (int(x), int(y)), center=True)
         if not self.fight and not g.register:
@@ -411,22 +421,49 @@ class Quest:
             draw_text_outlined(surface, f"Fique parado perto da semente   {self.hold:.1f} / 5 s",
                                g.font_hud, COL_CREAM, (640,110), center=True)
             return
-        messages = {"coop":f"Defenda o galinheiro   {self.remaining}/4",
-                    "escort":f"Acompanhe Hortelino   {math.ceil(self.remaining)} s",
-                    "survive":f"Sobreviva   {math.ceil(self.remaining)} s",
-                    "ice":f"Siga Geada no gelo   {math.ceil(self.remaining)} s",
-                    "crates":f"Toque ou acerte as caixas   {3-len(self.crates)}/3",
-                    "ally":"Cavaleiro protege o lado esquerdo"}
-        if self.route=="orchard":
+        if self.route == "orchard":
             return
-        text = messages.get(self.mission)
-        if self.split:
-            text = f"Fatias restantes   {len(g.minions)}/3"
+        active = g.campaign_phase == "WAVES" and (
+            self.mission == "ally" or self.remaining > 0 or bool(self.crates)
+        )
+        hint = {
+            "coop": "Defenda o galinheiro",
+            "escort": "Acompanhe Hortelino",
+            "survive": "Sobreviva até o fim da contagem",
+            "ice": "Siga Geada no gelo",
+            "crates": "Toque ou acerte as caixas",
+            "ally": "O Cavaleiro protege o lado esquerdo",
+        }.get(self.mission) if active else None
+        if g.campaign_phase=="WAVES" and self.battle and self.battle.blocked:
+            battle = self.battle
+            line = f"{battle.hint}   {battle.step}/{len(battle.positions)}"
+            if battle.kind=="hold":
+                line = f"{battle.hint}   {battle.held:.1f}/{battle.hold_time:.1f} s"
+            self._toast(g,surface,line,1.,small=True,pos=(16,134))
+        if hint and self.clock >= 3.6:
+            counter = None
+            if self.mission in ("escort", "ice", "survive"):
+                counter = f"{math.ceil(self.remaining)} s"
+            elif self.mission == "crates":
+                counter = f"Caixas  {3 - len(self.crates)}/3"
+            elif self.mission == "coop":
+                counter = f"Galinheiro  {self.remaining}/4"
+            if counter:
+                self._toast(g, surface, counter, 1., small=True)
         if self.notice_time > 0:
-            text = self.notice
-        if text:
-            width = g.font_body.size(text)[0] + 36
-            box = pygame.Rect(640-width//2, 614, width, 34)
-            pygame.draw.rect(surface, COL_OUTLINE, box, border_radius=6)
-            pygame.draw.rect(surface, COL_GOLD, box, 2, border_radius=6)
-            draw_text_outlined(surface, text, g.font_body, COL_CREAM, box.center, center=True, offset=1)
+            self._toast(g, surface, self.notice, min(1., self.notice_time/.65))
+        elif hint and self.clock < 3.6:
+            self._toast(g, surface, hint, min(1., (3.6-self.clock)/.65))
+
+    @staticmethod
+    def _toast(g, surface, text, opacity, small=False, pos=None):
+        font = g.font_small if small else g.font_body
+        width = font.size(text)[0] + (16 if small else 32)
+        height = 24 if small else 34
+        toast = pygame.Surface((width,height), pygame.SRCALPHA)
+        box = toast.get_rect()
+        pygame.draw.rect(toast, (25,20,30,238), box, border_radius=6)
+        pygame.draw.rect(toast, COL_GOLD, box, 1, border_radius=6)
+        draw_text_outlined(toast, text, font, COL_CREAM, box.center, center=True, offset=1)
+        toast.set_alpha(round(255*opacity))
+        surface.blit(toast,pos or ((16,104) if small else (16,73)))
