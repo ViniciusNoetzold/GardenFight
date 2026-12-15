@@ -11,6 +11,9 @@ from battle_scores import BATTLES
 # BPM, tônica, modo, timbre, ritmo, graus dos acordes e duas frases de oito colcheias.
 # O ponto prolonga a nota anterior e o traço é uma pausa.
 FIELDS = {
+    "varal": (100,43,"major","flute",0,"14625141","1356532-","3.5-321."),
+    "canal": (88,43,"dorian","harp",3,"16452141","2-356531","8.7.5-31"),
+    "vidro": (112,43,"minor","glass",4,"16425151","1356532-","8-752.1."),
     "estufa": (96,43,"dorian","bell",0,"16425145","3.5.8-76","5-32.1.."),
     "poente": (106,41,"major","flute",1,"14516325","5-6.5312","3..-2.51"),
     "vulcao": (136,38,"phrygian","pulse",2,"12164721","11-25-42","1.5-6542"),

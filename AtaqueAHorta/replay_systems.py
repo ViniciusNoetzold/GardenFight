@@ -84,6 +84,10 @@ RELIC_DEFS = [
 ]
 
 RELIC_BY_ID = {r["id"]: r for r in RELIC_DEFS}
+# Liberada no Pomar. Não entra no sorteio diário.
+RELIC_BY_ID["brass_key"] = dict(id="brass_key", name="Chave de Latão", tag="POMAR",
+    bonus="Cada baú concede escudo e 25 de carga da Ultimate.",
+    tradeoff="Equipe ou guarde no mapa do Pomar.", accent=COL_GOLD)
 
 
 # --- 6 Modificadores Empilháveis de Praga / Calor (estilo Hades) ---
@@ -293,10 +297,10 @@ ACHIEVEMENT_DEFS = [
     {
         "id": "ach_encyclopedia_all",
         "name": "Grimório Completo",
-        "desc": "Descubra todas as 8 Fusões na Enciclopédia.",
+        "desc": "Descubra todas as 10 Fusões na Enciclopédia.",
         "reward_spoils": 380,
         "reward_skin": None,
-        "target": 8,
+        "target": 10,
         "progress_fn": lambda m, r: len(m.get("discovered_evolutions", [])),
     },
     {
@@ -463,7 +467,7 @@ class RunPrepUI:
         self.width = width
         self.height = height
 
-    def get_layout(self):
+    def get_layout(self, meta=None):
         pw, ph = 1140, 648
         panel = pygame.Rect((self.width - pw) // 2, (self.height - ph) // 2, pw, ph)
 
@@ -472,8 +476,11 @@ class RunPrepUI:
 
         relic_cards = []
         ry = left_box.top + 38
-        rh = 60
-        for idx, relic in enumerate(RELIC_DEFS):
+        relics = list(RELIC_DEFS)
+        if meta and meta.get("orchard_clear"):
+            relics.append(RELIC_BY_ID["brass_key"])
+        rh = 52 if len(relics)>7 else 60
+        for idx, relic in enumerate(relics):
             r_rect = pygame.Rect(left_box.left + 12, ry + idx * (rh + 4), left_box.width - 24, rh)
             relic_cards.append({"relic": relic, "rect": r_rect})
 
@@ -501,7 +508,7 @@ class RunPrepUI:
         }
 
     def handle_event(self, evento, to_virtual_pos, meta, sfx=None):
-        lay = self.get_layout()
+        lay = self.get_layout(meta)
         if evento.type == pygame.KEYDOWN:
             if evento.key in (pygame.K_ESCAPE, pygame.K_RETURN):
                 if sfx:
@@ -556,7 +563,7 @@ class RunPrepUI:
         return None
 
     def draw(self, surface, fonts, meta, mouse_pos=None):
-        lay = self.get_layout()
+        lay = self.get_layout(meta)
         panel = lay["panel"]
         mouse = mouse_pos if mouse_pos is not None else pygame.mouse.get_pos()
 
@@ -608,7 +615,7 @@ class RunPrepUI:
                 f"{rel['name']}  [{rel['tag']}]",
                 fonts["small"],
                 COL_GOLD if is_sel else rel["accent"],
-                (rr.left + 16, rr.top + 4),
+                (rr.left + 16, rr.top + (1 if rr.h==52 else 4)),
                 offset=1,
             )
             if is_sel:
@@ -617,11 +624,11 @@ class RunPrepUI:
                     "EQUIPADA",
                     fonts["small"],
                     COL_GREEN_LIGHT,
-                    (rr.right - 82, rr.top + 4),
+                    (rr.right - 82, rr.top + (1 if rr.h==52 else 4)),
                     offset=1,
                 )
-            draw_text_outlined(surface, rel["bonus"], fonts["small"], COL_CREAM, (rr.left + 16, rr.top + 22), offset=1)
-            draw_text_outlined(surface, rel["tradeoff"], fonts["small"], COL_MUTED if rel["id"] == "none" else (246, 174, 152), (rr.left + 16, rr.top + 40), offset=1)
+            draw_text_outlined(surface, rel["bonus"], fonts["small"], COL_CREAM, (rr.left + 16, rr.top + (17 if rr.h==52 else 22)), offset=1)
+            draw_text_outlined(surface, rel["tradeoff"], fonts["small"], COL_MUTED if rel["id"] == "none" else (246, 174, 152), (rr.left + 16, rr.top + (33 if rr.h==52 else 40)), offset=1)
 
         # --- Coluna Direita: Níveis de Praga ---
         rb = lay["right_box"]

@@ -1,5 +1,6 @@
 import math
 import random
+import relics
 import pygame
 
 from pixel_art import (
@@ -1714,6 +1715,9 @@ EVOLUTION_DEFS = [
     },
 ]
 
+UPGRADE_DEFS.extend(relics.ITEMS)
+EVOLUTION_DEFS.extend(relics.FUSIONS)
+
 UPGRADE_BY_ID = {u["id"]: u for u in UPGRADE_DEFS}
 EVOLUTION_BY_ID = {e["id"]: e for e in EVOLUTION_DEFS}
 BONUS_BY_ID = {b["id"]: b for b in BONUS_DRAFT_CARDS}
@@ -1870,7 +1874,7 @@ class PlayerBuild:
         """Retorna dicas de fusões em andamento para exibir na tela de Pausa."""
         hints = []
         for evo in EVOLUTION_DEFS:
-            if evo["id"] in self.evolutions:
+            if evo["id"] in self.evolutions or evo.get("secret"):
                 continue
             p_id, s_id = evo["primary"], evo["partner"]
             cat_id = evo.get("catalyst")
@@ -2122,6 +2126,18 @@ class PlayerBuild:
             base *= 0.70
         return base
 
+    @property
+    def dash_charge(self):
+        return 3 * self.lv("firefly")
+
+    @property
+    def cast_guard(self):
+        return .6 * self.lv("thread")
+
+    @property
+    def crystal_refund(self):
+        return .08 * self.lv("chime")
+
     def roll_choices(self, count=3, rare_luck_mult=1.0, guarantee_evo=False):
         """
         Sorteia até 3 cartas base respeitando 5 Ataques + 5 Passivas e banimento pós-fusão.
@@ -2179,57 +2195,25 @@ class UpgradeDraftUI:
             self.icons[e["id"]] = e["icon_fn"]()
         for b in BONUS_DRAFT_CARDS:
             self.icons[b["id"]] = b["icon_fn"]()
+        self.discovered = set()
         self.hover_vals = [0.0, 0.0, 0.0]
 
     def get_card_rects(self, num_cards):
-        card_w, card_h = 284, 390
+        card_w, card_h = 368, 464
         gap = 28
         total_w = num_cards * card_w + max(0, num_cards - 1) * gap
         start_x = (self.width - total_w) // 2
-        y = 136
+        y = 98
         return [pygame.Rect(start_x + i * (card_w + gap), y, card_w, card_h) for i in range(num_cards)]
 
     def get_reroll_rect(self):
-        return pygame.Rect(self.width // 2 - 135, 540, 270, 42)
+        return pygame.Rect(34, 612, 242, 42)
 
     def update(self, dt, choices, mouse_pos):
         rects = self.get_card_rects(len(choices))
         for i in range(len(choices)):
             target = 1.0 if rects[i].collidepoint(mouse_pos) else 0.0
             self.hover_vals[i] += (target - self.hover_vals[i]) * min(1.0, dt * 16.0)
-
-    def _get_synergy_hint(self, upg, build):
-        """Retorna (texto_dica, cor) destacando Uniões (Ataque+Ataque+Passiva) ou Relíquias."""
-        uid = upg["id"]
-        for evo in RECIPE_BY_PART.get(uid, ()):
-            if evo["id"] in build.evolutions:
-                continue
-            cat_id = evo.get("catalyst")
-            if uid == cat_id:
-                p_max = build.is_maxed(evo["primary"])
-                s_max = build.is_maxed(evo["partner"])
-                if p_max and s_max:
-                    return (f"LIBERA BAÚ -> {evo['name'].upper()}!", COL_GOLD)
-                if build.slot_lv(evo["primary"]) > 0 or build.slot_lv(evo["partner"]) > 0:
-                    return (f"CATALISA: {evo['name'].upper()}", COL_CYAN)
-                return ("RELÍQUIA CATALISADORA DE FUSÃO", (180, 224, 245))
-
-            other_id = evo["partner"] if evo["primary"] == uid else evo["primary"]
-            if other_id in build.consumed_upgrades:
-                continue
-            other_cfg = UPGRADE_BY_ID[other_id]
-            next_lv = build.slot_lv(uid) + 1
-            cat_ok = (cat_id is None) or (build.lv(cat_id) >= 1)
-            if build.is_maxed(other_id) and next_lv >= upg["max_level"] and cat_ok:
-                return (f"MÁX! BAÚ -> {evo['name'].upper()}", COL_GOLD)
-            if cat_id:
-                if build.slot_lv(other_id) > 0:
-                    return (f"UNIÃO: {other_cfg['name']} (+PAS)", COL_GREEN_LIGHT)
-                return (f"FUNDE c/ {other_cfg['name']} (+PAS)", (224, 198, 128))
-            if build.slot_lv(other_id) > 0:
-                return (f"FUNDE c/ {other_cfg['name']} (Baú!)", COL_GREEN_LIGHT)
-            return (f"FUNDE c/ {other_cfg['name']} (MÁX)", (224, 198, 128))
-        return None
 
     def _draw_slots_strip(self, surface, build, fonts):
         """Desenha os 5 espaços de Ataque (esq.) e 5 de Passiva (dir.) acima do rodapé."""
@@ -2316,151 +2300,9 @@ class UpgradeDraftUI:
         fonts,
         mouse_pos=None,
         animations_enabled=True,
+        max_lives=5,
     ):
-        dim = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-        dim.fill((10, 8, 14, 200))
-        surface.blit(dim, (0, 0))
-
-        t = pygame.time.get_ticks() / 1000.0
-        draw_text_outlined(surface, title_text, fonts["title"], COL_GOLD, (self.width // 2, 52), center=True)
-        draw_text_outlined(surface, subtitle_text, fonts["body"], COL_CREAM, (self.width // 2, 92), center=True, offset=1)
-
-        rects = self.get_card_rects(len(choices))
-        mouse = mouse_pos if mouse_pos is not None else pygame.mouse.get_pos()
-
-        for i, upg in enumerate(choices):
-            hv = self.hover_vals[i]
-            is_evo = bool(upg.get("is_evolution", False))
-            is_bonus = bool(upg.get("is_bonus", False))
-            rarity = RARITY_STYLES[upg["rarity"]]
-            col = rarity["color"]
-            bg = rarity["bg"]
-
-            bob = math.sin(t * 2.8 + i * 1.4) * (4.0 if is_evo else 2.5) if animations_enabled else 0.0
-            lift = hv * 12.0
-            rect = rects[i].move(0, int(round(bob - lift)))
-
-            if hv > 0.15 or upg["rarity"] in ("LENDÁRIO", "ÉPICO", "EVOLUÇÃO"):
-                pulse = (math.sin(t * 5.0) * 0.5 + 0.5) if (is_evo and animations_enabled) else 0.0
-                glow_pad = int(12 + hv * 8 + pulse * 6)
-                glow = pygame.Surface((rect.width + glow_pad * 2, rect.height + glow_pad * 2), pygame.SRCALPHA)
-                alpha = int((85 if is_evo else 52) + hv * 90 + pulse * 40)
-                glow_col = COL_GOLD if (is_evo and int(t * 4) % 2 == 0) else col
-                pygame.draw.rect(glow, (*glow_col, min(220, alpha)), glow.get_rect(), border_radius=10)
-                surface.blit(glow, (rect.left - glow_pad, rect.top - glow_pad))
-
-            pygame.draw.rect(surface, (8, 6, 8), rect.move(0, 8))
-            pygame.draw.rect(surface, bg, rect)
-            top_bar = pygame.Rect(rect.left + 4, rect.top + 4, rect.width - 8, 34)
-            pygame.draw.rect(surface, (34, 14, 18) if is_evo else (18, 14, 18), top_bar)
-            pygame.draw.line(surface, COL_GOLD if is_evo else col, (top_bar.left, top_bar.bottom), (top_bar.right, top_bar.bottom), 2)
-
-            pygame.draw.rect(surface, COL_OUTLINE, rect, 4)
-            pygame.draw.rect(surface, COL_GOLD if is_evo else col, rect.inflate(-6, -6), 3)
-
-            if is_evo:
-                top_lbl = rarity["label"]
-            elif is_bonus:
-                top_lbl = f"BÔNUS • {rarity['label']}"
-            else:
-                cat_tag = "ATAQUE" if upg.get("category") == "ATTACK" else "PASSIVA"
-                top_lbl = f"{cat_tag} • {rarity['label']}"
-            draw_text_outlined(surface, top_lbl, fonts["small"], COL_GOLD if is_evo else col, (rect.left + 12, top_bar.top + 8), offset=1)
-            draw_text_outlined(surface, f"[{i + 1}]", fonts["hud"], COL_WHITE, (rect.right - 36, top_bar.top + 6), offset=1)
-
-            icon_box = pygame.Rect(rect.centerx - 42, rect.top + 48, 84, 84)
-            pygame.draw.rect(surface, (28, 12, 16) if is_evo else (18, 14, 16), icon_box)
-            pygame.draw.rect(surface, (52, 26, 30) if is_evo else (32, 26, 34), icon_box.inflate(-6, -6), 1)
-            pygame.draw.rect(surface, COL_GOLD if is_evo else col, icon_box, 2)
-            for cx, cy in ((icon_box.left + 3, icon_box.top + 3), (icon_box.right - 6, icon_box.top + 3), (icon_box.left + 3, icon_box.bottom - 6), (icon_box.right - 6, icon_box.bottom - 6)):
-                pygame.draw.rect(surface, COL_GOLD if is_evo else col, (cx, cy, 3, 3))
-            icon_spr = self.icons[upg["id"]]
-            icon_big = icon_spr if icon_spr.get_size() == (64, 64) else pygame.transform.scale(icon_spr, (64, 64))
-            surface.blit(icon_big, icon_big.get_rect(center=icon_box.center))
-
-            draw_text_outlined(surface, upg["name"], fonts["btn"], COL_GOLD if is_evo else COL_WHITE, (rect.centerx, rect.top + 154), center=True, offset=1)
-
-            if is_evo:
-                p_name = UPGRADE_BY_ID[upg["primary"]]["name"]
-                s_name = UPGRADE_BY_ID[upg["partner"]]["name"]
-                draw_text_outlined(
-                    surface,
-                    f"{p_name} + {s_name}",
-                    fonts["small"],
-                    (255, 214, 146),
-                    (rect.centerx, rect.top + 180),
-                    center=True,
-                    offset=1,
-                )
-            elif is_bonus:
-                draw_text_outlined(surface, "BÔNUS TÁTICO", fonts["small"], COL_CYAN, (rect.centerx, rect.top + 180), center=True, offset=1)
-            else:
-                cur_lv = build.slot_lv(upg["id"])
-                lv_txt = f"NOVO! (NV. 1/{upg['max_level']})" if cur_lv == 0 else f"NV. {cur_lv} -> NV. {cur_lv + 1}/{upg['max_level']}"
-                draw_text_outlined(surface, lv_txt, fonts["small"], COL_GOLD, (rect.centerx, rect.top + 180), center=True, offset=1)
-
-            for li, line in enumerate(upg["lines"]):
-                draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (rect.centerx, rect.top + 212 + li * 21), center=True, offset=1)
-
-            syn_box = pygame.Rect(rect.left + 12, rect.bottom - 86, rect.width - 24, 26)
-            if is_evo:
-                pygame.draw.rect(surface, (52, 22, 14), syn_box)
-                pygame.draw.rect(surface, COL_GOLD, syn_box, 1)
-                draw_text_outlined(surface, ">> EVOLUÇÃO DE NÍVEL MÁXIMO <<", fonts["small"], COL_GOLD, syn_box.center, center=True, offset=1)
-            elif not is_bonus:
-                hint = self._get_synergy_hint(upg, build)
-                if hint is not None:
-                    h_txt, h_col = hint
-                    pygame.draw.rect(surface, (20, 16, 22), syn_box)
-                    pygame.draw.rect(surface, h_col, syn_box, 1)
-                    draw_text_outlined(surface, h_txt, fonts["small"], h_col, syn_box.center, center=True, offset=1)
-
-            foot = pygame.Rect(rect.left + 18, rect.bottom - 46, rect.width - 36, 30)
-            foot_accent = COL_GOLD if is_evo else col
-            pygame.draw.rect(surface, foot_accent if (hv > 0.4 or is_evo) else (34, 28, 30), foot)
-            pygame.draw.rect(surface, COL_OUTLINE, foot, 2)
-            ft_col = COL_OUTLINE if (hv > 0.4 or is_evo) else foot_accent
-            foot_lbl = "EVOLUIR BUILD!" if is_evo else "ESCOLHER"
-            draw_text_outlined(surface, foot_lbl, fonts["small"], ft_col, foot.center, center=True, offset=0 if (hv > 0.4 or is_evo) else 1)
-
-        rr = self.get_reroll_rect()
-        rr_lbl = f"TROCAR CARTAS ({rerolls_left}) [R]" if rerolls_left > 0 else "SEM TROCAS RESTANTES"
-        draw_pixel_button(
-            surface,
-            rr,
-            rr_lbl,
-            fonts["hud"],
-            hovered=rr.collidepoint(mouse),
-            style="cyan",
-            disabled=rerolls_left <= 0,
-        )
-
-        # Tira dividida 5 Ataques + 5 Passivas
-        self._draw_slots_strip(surface, build, fonts)
-
-        foot_bar = pygame.Rect(self.width // 2 - 380, self.height - 38, 760, 26)
-        ready_evos = build.available_evolutions()
-        pygame.draw.rect(surface, (38, 24, 14) if ready_evos else (16, 12, 18), foot_bar)
-        pygame.draw.rect(surface, COL_GOLD if ready_evos else COL_WOOD_MID, foot_bar, 2 if ready_evos else 1)
-        if ready_evos:
-            foot_msg = f"FUSÃO PRONTA ({ready_evos[0]['name'].upper()})! PEGUE UM BAÚ PARA FUNDIR!  |  [1/2/3]"
-            foot_col = COL_GOLD
-        else:
-            foot_msg = (
-                f"Ataques: {build.used_attack_slots()}/{build.MAX_ATTACK_SLOTS}  •  "
-                f"Passivas: {build.used_passive_slots()}/{build.MAX_PASSIVE_SLOTS}  •  "
-                f"Fusões: {len(build.evolutions)}  •  Só no BAÚ! | [1/2/3]"
-            )
-            foot_col = COL_CREAM
-        draw_text_outlined(
-            surface,
-            foot_msg,
-            fonts["small"],
-            foot_col,
-            foot_bar.center,
-            center=True,
-            offset=1,
-        )
-
-        hover_any = any(r.collidepoint(mouse) for r in rects) or (rerolls_left > 0 and rr.collidepoint(mouse))
-        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+        from herbarium import draft
+        draft(self, surface, choices, build, title_text, subtitle_text, rerolls_left,
+              fonts, mouse_pos if mouse_pos is not None else pygame.mouse.get_pos(),
+              animations_enabled, max_lives)

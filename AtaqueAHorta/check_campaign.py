@@ -6,6 +6,345 @@ import sys
 import tempfile
 
 
+def check_revolt(g, pygame):
+    import main, revolt, encyclopedia_ui
+    from types import SimpleNamespace
+    g.selected_mode="CAMPAIGN"
+    g._init_run_state(show_story=False)
+    g.state="PLAYING"
+    g.quest.route=g.quest.fight=None
+    g._load_stage(0,announce=False)
+    g.meta["bestiary_kills"]={}
+    for wave,x,i in ((3,146,4),(5,1774,5)):
+        g._start_campaign_wave(wave,False)
+        g.player_x=x
+        g._garden_action()
+        assert g.minions[0].rebel==i and not revolt.summon(g,main.MinionEnemy)
+        g.minions[0].hp=22
+        data=g._run_data()
+        g.continue_saved_game(data)
+        assert g.seal_used and len(g.minions)==1 and g.minions[0].hp==22
+        assert g.wave_pending_spawns==data["remaining"]
+        g._damage_minion(g.minions[0],9999,960,180,from_proc=True)
+        assert g.arena_chests and g.meta["bestiary_kills"][revolt.IDS[i]]==1
+    g._start_campaign_wave(2,False)
+    g._spawn_minion()
+    assert hasattr(g.minions[0],"rebel")
+    g.minions.clear()
+    for i in range(6):
+        m=revolt.spawn(g,main.MinionEnemy,i)
+        for hp in (m.max_hp,1):
+            m.hp=hp
+            g.projectiles.clear()
+            g.hazard_zones.clear()
+            revolt.shoot(g,m,main.BossProjectile)
+            assert g.projectiles or g.hazard_zones
+            assert all(z.telegraph>0 for z in g.hazard_zones)
+            g.draw_gameplay(g.screen)
+        g._damage_minion(m,10000,960,180,from_proc=True)
+    before=g.run_bonus_spoils
+    revolt.record(g,"coin")
+    assert g.run_bonus_spoils==before
+    for key in ("eco","sismico"):
+        m=g._spawn_stage_enemy(0,force_elite=True,elite_mod_override=key)
+        g.hazard_zones.clear()
+        g.projectiles.clear()
+        revolt.elite(g,m,4,main.BossProjectile)
+        assert g.hazard_zones or g.projectiles
+        g._damage_minion(m,99999,m.x,m.y,from_proc=True)
+        assert g.meta["bestiary_kills"][key]==1
+    shot=SimpleNamespace(slow_duration=0,splash_radius=0)
+    for event,kind in (("embers","fire"),("rime","ice")):
+        g.event_mgr.start_event(event)
+        assert revolt.element(g,shot)==kind
+    g.event_mgr.reset()
+    for a,b in (("ice","fire"),("spark","ice"),("fire","spark")):
+        assert revolt.impact(g,g,10,10,10,False,a)==10
+        assert revolt.impact(g,g,10,10,10,False,b)==15
+    for i in range(6):
+        g._load_stage(i,announce=False)
+        g.entrance_time=None
+        g.boss_hp=g.boss_max_hp*.4
+        g._update_boss_phase2(.1,g.current_boss())
+        assert not g.final_form
+        g.boss_hp=int(g.boss_max_hp*.24)
+        g._update_boss_phase2(.1,g.current_boss())
+        assert g.final_form==g.current_boss()["pattern"]
+        g.duel=None
+        g.boss_phase2_timer=0
+        g._update_boss_phase2(.1,g.current_boss())
+        assert g.hazard_zones or g.projectiles
+        g.draw_gameplay(g.screen)
+    ui=g.encyclopedia_ui
+    ui.active_tab="BESTIARY"
+    ui.bestiary_idx=0
+    ui.handle_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_PAGEDOWN),lambda p:p)
+    assert ui.bestiary_idx==12
+    for i,b in enumerate(encyclopedia_ui.BESTIARY_DEFS):
+        assert b["id"] in ui.bestiary_icons_lg
+        ui.bestiary_idx=i
+        ui.draw(g.screen,g.menu_fonts,g.meta,mouse_pos=(0,0))
+    print("OK: 24 fichas, 6 formas, selos e retomada, baús, 6 pragas, 2 elites, 2 eventos e 3 reações.")
+
+
+def check_ultimate(game, pygame):
+    from events_hazards import StealthMole
+    from unittest.mock import patch
+    from collections import defaultdict
+    game.selected_mode = "CAMPAIGN"
+    game.start_new_game()
+    for dash in (False, True):
+        game._load_stage(3, announce=False)
+        game._start_campaign_wave(5, record=False)
+        game.state = "PLAYING"
+        game.stage_banner_timer = 0
+        game.apply_player_skin("debug_stickman", persist=False, allow_locked=True)
+        game.dash_cooldown = 0
+        game.super_charge = game.super_max
+        game.moles = [StealthMole(x, game.GROUND_Y) for x in (250, 620, 810)]
+        game.moles[1].update(1)
+        game.moles[2].update(1)
+        game.moles[2].update(2.4)
+        keys = defaultdict(bool, {pygame.K_e: True, pygame.K_LSHIFT: dash})
+        with patch.object(pygame.key, "get_pressed", return_value=keys):
+            game.update_playing(1/60)
+        assert not game.moles and game.super_charge < game.super_max
+        assert (game.dash_cooldown > 0) == dash
+        game.update_playing(1/60)
+    print("OK: Ultimate com e sem dash na fase 4-3, nos três estados da toupeira.")
+
+
+def check_balance(game):
+    for mode in ("INFINITE", "DAILY", "CAMPAIGN"):
+        game.selected_mode = mode
+        game._init_run_state(show_story=False)
+        game.state = "PLAYING"
+        assert game.xp_to_next == (160 if mode == "CAMPAIGN" else 180)
+        game.add_xp(game.xp_to_next)
+        assert game.xp_level == 2
+        assert game.xp_to_next == (293 if mode == "CAMPAIGN" else 343)
+    for world, count in enumerate((11, 12, 14, 15, 17, 18)):
+        game._start_campaign_stage(world, show_story=False)
+        game._start_campaign_wave(5, record=False)
+        assert game.wave_total_spawns == count
+    game.quest.set_route(game, "zero")
+    game._start_campaign_wave(5, record=False)
+    assert game.wave_total_spawns == 13
+
+
+def check_relics(g, pygame):
+    from unittest.mock import patch
+    from main import BossProjectile
+    from upgrades import PlayerBuild, UPGRADE_DEFS, EVOLUTION_DEFS
+    import herbarium as h
+    import relics
+
+    assert set(h.NOTES) == set(h.CARDS) | set(h.RELIC_BY_ID)
+    for c in UPGRADE_DEFS:
+        b = PlayerBuild()
+        for lv in range(c["max_level"]):
+            assert "→" in h.preview(c,b,5) and b.lv(c["id"]) == lv
+            b.add(c["id"])
+    for k,c in h.CARDS.items():
+        assert len(h.wrap(g.font_body, " ".join(c["lines"]), 324)) <= 3
+        assert len(h.wrap(g.font_small, h.NOTES[k][0], 315)) <= 3
+        assert len(h.wrap(g.font_body, " ".join(h.NOTES[k]), 548)) <= 5
+    g.selected_mode = "CAMPAIGN"
+    g._init_run_state(show_story=False)
+    g._start_campaign_stage(3,show_story=False)
+    g.state = "PLAYING"
+    g.entrance_time = None
+    g.build.reset()
+    def key(k):
+        return pygame.event.Event(pygame.KEYDOWN,key=k)
+    g._handle_playing_event(key(pygame.K_i))
+    assert g.state == "INVENTORY"
+    g.inventory.event(g,key(pygame.K_TAB))
+    g.inventory.event(g,key(pygame.K_PAGEDOWN))
+    assert g.inventory.index == 8
+    g.inventory.draw(g)
+    g.inventory.event(g,key(pygame.K_ESCAPE))
+    assert g.state == "PLAYING"
+    g._handle_playing_event(key(pygame.K_ESCAPE))
+    g._handle_pause_event(key(pygame.K_i))
+    g.inventory.event(g,key(pygame.K_i))
+    assert g.state == "PAUSED"
+    g._handle_pause_event(key(pygame.K_ESCAPE))
+    g._open_upgrade_draft("Teste", "Relíquias")
+    g.draft_choices = [h.CARDS[k] for k in ("firefly","bonus_heal","chime")]
+    g._handle_draft_event(key(pygame.K_i))
+    with patch.object(g.story_menu,"write") as write:
+        g.checkpoint()
+        saved = write.call_args.args[1]
+    g.inventory.event(g,key(pygame.K_i))
+    assert g.state == "UPGRADE_DRAFT" and g.draft_pressed is None
+    g.continue_saved_game(saved)
+    assert [c["id"] for c in g.draft_choices] == ["firefly","bonus_heal","chime"]
+    g._select_upgrade(0)
+    assert g.build.lv("firefly") == 1
+    for e in relics.FUSIONS:
+        for k in (e["primary"],e["partner"]):
+            while g.build.lv(k)<2:
+                assert not g.build.available_evolutions()
+                assert g.build.add(k)
+        assert g.build.available_evolutions()==[e]
+        with patch("chest_ui.random.choices",return_value=[1]):
+            rewards, sp = g.chest_ui.roll_rewards(g.build,g.meta)
+        assert rewards[0]["id"] == e["id"]
+        g.chest_ui.open(rewards,sp)
+        g._apply_chest_rewards()
+        assert g.build.has_evo(e["id"]) and e["id"] in g.meta["discovered_evolutions"]
+        assert not g.build.can_pick_base(e["primary"])
+    assert g.build.used_passive_slots() == 2
+    g.continue_saved_game(g._run_data())
+    b = g.build
+    assert b.dash_charge==6 and b.cast_guard==1.2 and b.crystal_refund==.16
+    assert b.has_evo("evo_beacon") and b.has_evo("evo_rain")
+    g.apply_player_skin("debug_stickman", persist=False, allow_locked=True)
+    g.dash_cooldown = g.super_charge = 0
+    g._trigger_dash(1)
+    assert g.super_charge >= 6 and g.dash_cooldown > 0
+    g.super_charge = g.super_max
+    g.player_shots.clear()
+    g.invuln_timer = 0
+    g._fire_super_attack()
+    assert len(g.player_shots)==8 and g.dash_cooldown==0 and g.invuln_timer>=1.2
+    x,y = g.player_x,g.player_y-45
+    g.projectiles = [BossProjectile("seed",None,x+d,y,0,destructible=can,warning_time=warn)
+                     for d,can,warn in [(115,True,0),(116,True,0),(30,False,0),(40,True,1)]]
+    kept = g.projectiles[1:]
+    g.dash_cooldown = 1
+    g.super_charge = 0
+    g._crystal_relics()
+    assert g.projectiles == kept and g.dash_cooldown == .84 and g.super_charge>=2
+    g.inventory = h.Inventory(g)
+    g.inventory.tab = 1
+    for i in range(len(g.inventory.items)):
+        g.inventory.index = i
+        g.inventory.draw(g)
+    g.inventory = None
+    ui = g.encyclopedia_ui
+    ui.open()
+    for i in range(len(EVOLUTION_DEFS)):
+        ui.selected_idx = i
+        ui.draw(g.screen,g.menu_fonts,g.meta,build=b,mouse_pos=(0,0))
+    print("OK: 44 cartas, 10 receitas, inventário, baús, retomada e efeitos das duas fusões.")
+
+
+
+def check_orchard(g, pygame):
+    import orchard
+    from meta_progression import load_meta_progress
+    from story_menu import StoryMenu
+    from chest_ui import ArenaChest
+
+    def key(k):
+        return pygame.event.Event(pygame.KEYDOWN,key=k)
+    def scene(k):
+        assert g.state=="STORY_CUTSCENE" and g.scene_key==k,(g.state,g.scene_key,k)
+        for i in range(len(orchard_scenes[k])):
+            g.scene_line=i
+            g._show_line()
+            g.story_elapsed=6
+            g.draw_story_cutscene()
+        g._finish_scene(True)
+    def touch(x):
+        g.player_x=x
+        g.player_y=g._find_safe_floor_y(x)
+        g.player_vx=g.player_vy=0
+        g.invuln_timer=10
+        g.update_playing(1/60)
+    from orchard_story import SCENES as orchard_scenes
+    menu=g.story_menu
+    menu.open(g)
+    last=menu.data.get("last")
+    stars=dict(g.meta["phase_stars"])
+    menu.event(g,key(pygame.K_9))
+    menu.draw(g)
+    menu.event(g,key(pygame.K_1))
+    scene("orchard_intro")
+    for w in range(1,6):
+        assert g.campaign_wave==w and g.state=="PLAYING" and g.attempt is None
+        n=orchard.phase(g)
+        g.settings.update(audio_master=True,music_enabled=True)
+        g._sync_campaign_music()
+        assert g.track==("varal.ogg","canal.ogg","vidro.ogg")[n]
+        g.auto_fire=False
+        g.invuln_timer=30
+        for _ in range(210):
+            g.update_playing(1/60)
+        g.draw_gameplay(g.screen)
+        assert g.minions and all(hasattr(m,"orchard_kind") for m in g.minions)
+        if w%2:
+            assert g.quest.blocked
+            touch(orchard.GATES[n][0])
+            g.checkpoint()
+            g.continue_saved_game(StoryMenu(g).data["orchard"])
+            assert g.quest.nodes==1 and g.quest.blocked
+            for x in orchard.GATES[n][1:]:
+                touch(x)
+            assert not g.quest.blocked
+        else:
+            touch((125,1795)[n])
+            g.continue_saved_game(StoryMenu(g).data["orchard"])
+            scene(orchard.SIDE[n])
+            assert g.quest.passage
+        g.minions.clear()
+        g.projectiles.clear()
+        g.wave_pending_spawns=0
+        for _ in range(100):
+            if g.state=="CHEST_ROULETTE":
+                g._close_chest_roulette()
+            if g.state!="PLAYING" or g.campaign_wave!=w:
+                break
+            g.update_playing(.02)
+        if w in (2,4):
+            scene(orchard.SCENES[n+1])
+    assert g.run_chests_opened==3
+    scene("orchard_pre")
+    assert g.duel.kind=="orchard"
+    g._sync_campaign_music()
+    assert g.track=="orchard.ogg" and not g.music.failed
+    for ratio in (1,.4,.2):
+        g.boss_hp=round(g.boss_max_hp*ratio)
+        g.invuln_timer=20
+        for _ in range(3):
+            g._boss_fire_pattern()
+        for _ in range(100):
+            g.update_playing(1/60)
+        g.draw_gameplay(g.screen)
+    g.checkpoint()
+    hp=g.boss_hp
+    g.continue_saved_game(StoryMenu(g).data["orchard"])
+    assert g.boss_alive and g.boss_hp==hp
+    g._damage_boss(9999,g.boss_x,g.boss_y,from_proc=True)
+    for _ in range(80):
+        if g.state!="PLAYING":
+            break
+        g.update_playing(.02)
+    scene("orchard_end")
+    scene("orchard_song")
+    assert g.state=="VICTORY" and load_meta_progress()["orchard_clear"]
+    assert len(g.run_prep_ui.get_layout(g.meta)["relic_cards"])==8
+    g.run_prep_ui.draw(g.screen,g.menu_fonts,g.meta,mouse_pos=(0,0))
+    g.draw_victory()
+    assert g.meta["orchard_tapes"]==3 and g.meta["phase_stars"]==stars
+    assert menu.data.get("last")==last and menu.data["orchard"]["complete"]
+    g._handle_victory_event(key(pygame.K_RETURN))
+    assert g.state=="STORY_MAP" and menu.orchard==2
+    menu.event(g,key(pygame.K_e))
+    assert load_meta_progress()["equipped_relic"]=="brass_key"
+    menu.event(g,key(pygame.K_1))
+    assert g.active_relic_id=="brass_key"
+    g.has_shield=False
+    g.super_charge=0
+    g._open_chest_roulette(ArenaChest(450,450))
+    g._close_chest_roulette()
+    assert g.super_charge>=25 and g.has_shield
+    print("OK: Pomar, três fases, passagens, fitas, baús, Sentinela, epílogo, Chave e progresso separado.")
+
+
+
 def check(game, pygame, scenes):
     def skip():
         game._handle_story_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
@@ -634,15 +973,15 @@ def check(game, pygame, scenes):
     game.attempt.count("air")
     balance=game.meta["spoils"]
     game.attempt.finish(game)
-    assert stars.mask(game,0)==3 and game.meta["spoils"]==balance+10
+    assert stars.mask(game,0)==3 and game.meta["spoils"]==balance+16
     menu.select(game,0)
     assert game.attempt.clean and not game.attempt.value
     game.attempt.finish(game)
-    assert stars.mask(game,0)==7 and game.meta["spoils"]==balance+30
+    assert stars.mask(game,0)==7 and game.meta["spoils"]==balance+36
     menu.select(game,0)
     game.attempt.count("air",2)
     game.attempt.finish(game)
-    assert game.meta["spoils"]==balance+30 and stars.total(game)==3
+    assert game.meta["spoils"]==balance+36 and stars.total(game)==3
     menu.select(game,2)
     menu.choose(game,3)
     assert game.map_event is None
@@ -738,7 +1077,13 @@ if __name__ == "__main__":
         try:
             import main
             pygame.mouse.set_cursor = lambda *args: None
-            check(main.AtaqueAHortaGame(), pygame, main.SCENES)
+            game = main.AtaqueAHortaGame()
+            check(game, pygame, main.SCENES)
+            check_ultimate(game, pygame)
+            check_balance(game)
+            check_relics(game, pygame)
+            check_orchard(game, pygame)
+            check_revolt(game, pygame)
         finally:
             pygame.quit()
             os.chdir(original)

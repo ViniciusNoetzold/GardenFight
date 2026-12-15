@@ -6,6 +6,7 @@ from pixel_art import COL_CREAM, COL_GOLD, COL_GREEN_LIGHT, draw_text_outlined
 # M marca o jogador, J cobre o chão, G fecha uma grade, E espelha o deslocamento,
 # P antecipa o deslocamento, L atinge uma faixa local do chão.
 PROFILES = {
+    "orchard": (1.52,"Pêndulo das seis", ("EM","LGE","EPJ")),
     "radish":   (1.55,"Apito do cabo",        ("L","LM","LM")),
     "carrot":   (1.70,"Marcha das raízes",    ("M","ML","MJM")),
     "shiitake": (1.50,"Nuvem de esporos",     ("M","MJ","MJ")),

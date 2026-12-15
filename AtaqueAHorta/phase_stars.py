@@ -30,6 +30,10 @@ def index(g):
     return world*3 + phase_number(g.campaign_wave)-1
 
 
+def clear_reward(world):
+    return 6 + 2 * world
+
+
 def mask(g,i):
     return g.meta["phase_stars"].get(str(i),0)
 
@@ -100,10 +104,13 @@ class Attempt:
         before = mask(g,self.idx)
         new = result & ~before
         bonus = (10 if new & GOAL else 0)+(20 if new & CLEAN else 0)
+        if new & CLEAR:
+            bonus += clear_reward(self.idx // 3)
         old_total = total(g)
         g.meta["phase_stars"][str(self.idx)] = before | result
         if bonus:
             grant_instant_spoils(g.meta,bonus)
+            g.run_bonus_spoils += bonus
         if new:
             g.meta = save_meta_progress(g.meta)
         for count,label in PERKS:
@@ -170,7 +177,7 @@ def ledger(menu,g):
     draw_wooden_panel(s,pygame.Rect(60,62,1160,612),bg_alpha=252,border_color=COL_GOLD)
     name = "CANTEIRO ZERO" if world==6 else g.boss_configs[world]["map_name"].upper()
     txt(f"MUNDO {world+1}   /   {name}",640,124,COL_GOLD,g.font_title)
-    txt("1   Concluir      •      2   Objetivo (+10 espólios)      •      3   Sem perder vida em combate (+20)",640,186)
+    txt(f"1   Concluir (+{clear_reward(world)})    •    2   Objetivo (+10)    •    3   Sem perder vida (+20)    •    Espólios por estrela nova",640,186)
     pointer = False
     back = "B" if g.gamepad.using_gamepad else "ESC"
     for box,caption in ((PREV,"<"),(NEXT,">"),(CLOSE,f"VOLTAR [{back}]")):

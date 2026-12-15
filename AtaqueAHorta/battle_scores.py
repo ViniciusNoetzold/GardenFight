@@ -1,5 +1,6 @@
 """Partituras de batalha. O primeiro valor define o pulso visual em BPM."""
 BATTLES = {
+    "orchard": (132,43,"harmonic","bell",1,"16425151","1356532-","8.75-231"),
     "radish":   (144,43,"major","reed",2,"14516251","135-5-31","2456-543"),
     "carrot":   (158,48,"dorian","pulse",1,"14716541","1-1358-7","565-3212"),
     "shiitake": (112,40,"dorian","glass",0,"16471254","3.1-6.5-","823-54.3"),

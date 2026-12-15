@@ -147,6 +147,7 @@ META_STAT_KEYS = (
 def default_meta_progress():
     return {
         "phase_stars": {}, "stars_migrated": False,
+        "orchard_clear": False, "orchard_tapes": 0,
         "pages": [], "proofs": [], "campaign_clear": False,
         "true_end": False, "champion": False,
         "spoils": 0,
@@ -188,7 +189,9 @@ def normalize_meta_progress(raw):
     if isinstance(stars,dict):
         data["phase_stars"] = {str(i): stars[str(i)] for i in range(21)
                                if type(stars.get(str(i))) is int and stars[str(i)] in (1,3,5,7)}
-    for key in ("campaign_clear", "champion", "true_end", "stars_migrated"):
+    if isinstance(raw.get("orchard_tapes"), int):
+        data["orchard_tapes"] = raw["orchard_tapes"] & 3
+    for key in ("orchard_clear", "campaign_clear", "champion", "true_end", "stars_migrated"):
         data[key] = raw.get(key) is True
 
     if isinstance(raw.get("achievements"), list) and "ach_campaign_victory" in raw["achievements"]:

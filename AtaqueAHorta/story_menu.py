@@ -3,6 +3,7 @@ import math
 import random
 import json
 import os
+import orchard
 import pygame
 
 from story_data import SCENES
@@ -168,6 +169,7 @@ class StoryMenu:
         legacy = game.save_summary
         if not self.data.get("last") and legacy and legacy.get("selected_mode") == "CAMPAIGN" and not legacy.get("route"):
             self.data["last"] = dict(legacy, campaign_wave=legacy.get("campaign_wave",1), xp_level=legacy.get("xp_level",1), campaign_phase=legacy.get("campaign_phase","WAVES"))
+        self.orchard = None
         self.maps = {}
         self.book = False
         self.four = [pygame.Rect(278+i*237,624,226,52) for i in range(4)]
@@ -181,13 +183,16 @@ class StoryMenu:
         self.bosses = [crop_and_scale(cfg["frames"][0], 92) for cfg in game.boss_configs]
 
         self.tabs = [pygame.Rect(325+i*151,21,141,58) for i in range(6)]
-        self.buttons = {"back":pygame.Rect(65,624,196,52),"diary":pygame.Rect(292,624,339,52),
+        self.buttons = {"back":pygame.Rect(65,624,196,52),"diary":pygame.Rect(270,624,200,52),
                         "resume":pygame.Rect(665,624,550,52)}
         self.options = [pygame.Rect(286+i*315,624,299,52) for i in range(3)]
         self.actions = [pygame.Rect(286+i*471,624,456,52) for i in range(2)]
 
     def write(self, game, data, entry=False):
         if data.get("route"):
+            if data["route"]=="orchard" and data.get("scene") in orchard.SCENES and not data.get("line"):
+                idx = orchard.SCENES.index(data["scene"])
+                self.data.setdefault("orchard_starts",{})[str(idx)] = dict(data,lives=data["max_lives"])
             if data["route"]=="zero" and entry and data["campaign_wave"] in (1,3,5):
                 phase = phase_number(data["campaign_wave"])-1
                 self.data.setdefault("zero_starts",{})[str(phase)] = dict(data,lives=data["max_lives"])
@@ -232,6 +237,7 @@ class StoryMenu:
         return 17 if game.meta["campaign_clear"] else max(self.data.get("furthest", 0), slot(last) if last else 0)
 
     def open(self, game):
+        self.orchard = None
         self.elapsed = 0
         self.book = False
         self.walk = None
@@ -348,6 +354,15 @@ class StoryMenu:
         self.book = False
 
     def event(self, g, event):
+        if self.orchard is not None:
+            orchard.menu_event(self,g,event)
+            return
+        if not self.book and not self.fork and (
+                (event.type==pygame.KEYDOWN and event.key in (pygame.K_9,pygame.K_o)) or
+                (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and orchard.BUTTON.collidepoint(g.to_virtual_pos(event.pos)))):
+            self.orchard=0
+            g.sfx.play("click")
+            return
         if self.book:
             if event.type==pygame.KEYDOWN:
                 k = event.key
@@ -472,6 +487,9 @@ class StoryMenu:
             g._scene(f"pre{self.world+1}")
 
     def draw(self,g):
+        if self.orchard is not None:
+            orchard.page(self,g)
+            return
         s = g.screen
         if self.world not in self.maps:
             self.maps[self.world] = parchment(g,self.world)
@@ -502,7 +520,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.0.8",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.3.0",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse) and not self.fork
@@ -638,7 +656,9 @@ class StoryMenu:
                 else:
                     target = f"ONDA {last['campaign_wave']}"
                 resume = f"CONTINUAR  {idx//3+1}-{idx%3+1}   •   {target}   •   NV. {last['xp_level']}  [C]"
-            for k,txt in (("diary","DIÁRIO E DESAFIOS [J]"),("resume",resume)):
+            hand |= orchard.BUTTON.collidepoint(mouse)
+            draw_pixel_button(s,orchard.BUTTON,"POMAR [9]",g.font_body,hovered=orchard.BUTTON.collidepoint(mouse),style="gold")
+            for k,txt in (("diary","DIÁRIO [J]"),("resume",resume)):
                 box = self.buttons[k]
                 hand |= box.collidepoint(mouse)
                 draw_pixel_button(s,box,txt,g.font_body,hovered=box.collidepoint(mouse),

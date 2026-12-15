@@ -7,6 +7,7 @@ from pixel_art import COL_CREAM, COL_GOLD, COL_OUTLINE, crop_and_scale, draw_tex
 DURATION = 2.15
 # Título, deslocamento inicial, salto, giro de entrada e giro na derrota.
 ROLES = {
+    "orchard": ("O último turno", 0, -430, 80, 92, -120),
     "carrot": ("Sargento Karola", 0, 400, 60, -35, -105),
     "broccoli": ("Soberano da Salada", 0, -420, 0, 15, 48),
     "onion": ("Poeta das Mil Camadas", -420, -80, 120, 40, 220),
@@ -116,7 +117,7 @@ def entrance(game,s,t):
     pygame.draw.polygon(s,(22,16,27),points)
     pygame.draw.lines(s,bright,False,points,4)
     pygame.draw.line(s,bright,points[0],points[-1],8)
-    role = {"zero":"CANTEIRO ZERO","melon":"SUPERCHEFE","trapo":"CONFRONTO FINAL"}.get(
+    role = {"orchard":"GUARDIÃ DO POMAR","zero":"CANTEIRO ZERO","melon":"SUPERCHEFE","trapo":"CONFRONTO FINAL"}.get(
         k, "MINICHEFE" if game.quest.fight else "CHEFE")
     caption(s,game.font_hud,role,bright,mid,287)
     name = game.font_title.render(cfg["name"],True,COL_CREAM)

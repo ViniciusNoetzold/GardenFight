@@ -30,6 +30,12 @@ def _make_white_flash(surf):
 
 
 EVENT_DEFS = {
+    "rime": dict(id="rime",name="GEADA AZUL",short_bonus="GELO • HORDA LENTA",
+                 banner_sub="Tiros de gelo e pragas lentas. Detone as marcas com raios!",
+                 duration=16.,accent=(117,225,255),enemy_speed_mult=.72,enemy_fire_mult=1.12,xp_mult=1.15,spoils_mult=1.),
+    "embers": dict(id="embers",name="FULIGEM RUBRA",short_bonus="FOGO • DASH GELA",
+                   banner_sub="Tiros de fogo! Use o dash e atire para provocar choque térmico.",
+                   duration=18.,accent=(255,144,85),enemy_speed_mult=1.1,enemy_fire_mult=1.,xp_mult=1.,spoils_mult=1.3),
     "golden_rain": {
         "id": "golden_rain",
         "name": "CHUVA DE TOMATES DOURADOS",

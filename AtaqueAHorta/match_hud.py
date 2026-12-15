@@ -1,4 +1,5 @@
 """HUD em resolução virtual, compartilhado pelos quatro modos."""
+import orchard
 import pygame
 from garden_beds import PLANT_ORDER, PLANT_DEFS
 from pixel_art import (COL_CREAM, COL_GOLD, COL_MUTED, COL_GREEN_LIGHT, COL_CYAN,
@@ -51,13 +52,17 @@ def header(g,s):
         color = COL_RED_LIGHT if enraged else boss["accent"]
         status = "LIMITE" if g.duel and hp<=.25 else "FÚRIA" if enraged else ""
         title = boss["name"] + ("   •   "+status if status else "")
+        if g.final_form:
+            from revolt import FORMS
+            title = FORMS[g.final_form][0].upper() + "   •   FORMA FINAL"
+            color = FORMS[g.final_form][2]
         portrait = g.campaign_map.icon(boss["frames"][0],40)
         s.blit(portrait,portrait.get_rect(center=(361,31)))
         label(s,g.font_hud,title,587,20,COL_GOLD if not enraged else COL_RED_LIGHT)
         label(s,g.font_body,f"{g.boss_hp} / {g.boss_max_hp}",866,20)
         meter(s,400,38,521,12,hp,color)
         marks = [g.plague_summary.get("boss_rage_hp_ratio",.5)]
-        if g.duel:
+        if g.duel or (not g.register and not g.quest.fight):
             marks.append(.25)
         for value in marks:
             x = 400+round(521*value)
@@ -66,7 +71,12 @@ def header(g,s):
     elif g.quest.split:
         label(s,g.font_btn,"MELANCIÃO   •   FATIAS RESTANTES   "+str(len(g.minions))+"/3",633,31,COL_GOLD)
     elif g.selected_mode=="CAMPAIGN":
-        g.campaign_map.draw(s,stage,g)
+        if g.quest.route=="orchard":
+            n=orchard.phase(g)
+            label(s,g.font_hud,f"POMAR  {n+1}/3    •    {orchard.TITLES[n]}    •    {len(g.minions)+g.wave_pending_spawns} pragas",633,21,COL_GOLD)
+            meter(s,375,42,520,8,g.wave_progress,MINT)
+        else:
+            g.campaign_map.draw(s,stage,g)
     else:
         if g.selected_mode=="DAILY":
             msg = f"DIÁRIO    •    ONDA {g.infinite_wave}    •    {g.wave_pending_spawns+len(g.minions)} PRAGAS"
@@ -136,7 +146,10 @@ def footer(g,s):
         label(s,g.font_small,f"{g.garden_seeds} sem.   {g.garden_water} água",338,704)
     for x in (238,408,872,1036):
         pygame.draw.line(s,LINE,(x,681),(x,708))
-    if not g.attempt or not g.attempt.eligible or g.attempt.finished:
+    if g.quest.route=="orchard":
+        line=g.quest.notice if g.quest.notice_time>0 else orchard.objective(g)
+        label(s,g.font_body,line or "O Pomar Esquecido",640,695,COL_GOLD)
+    elif not g.attempt or not g.attempt.eligible or g.attempt.finished:
         label(s,g.font_body,"Tiro automático" if g.auto_fire else g.MODE_LABELS[g.selected_mode],640,695,COL_CREAM)
     stats = []
     if g.settings.get("show_dps",False):

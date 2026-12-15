@@ -24,7 +24,10 @@ COMIC_BREAKS = {
 }
 
 
+from orchard_story import SCENES as ORCHARD_SCENES
+
 SCENES = {
+    **ORCHARD_SCENES,
     "prologue": [
         ('NARRAÇÃO', 'Ônibus para. O Defensor desce com uma mala de rodinha que trava na terra.'),
         ('VÓ ZU', '{NOME}! Meu neto da cidade! Olha só, branco que nem leite de caixinha!'),

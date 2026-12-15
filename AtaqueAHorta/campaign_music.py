@@ -111,6 +111,8 @@ class CampaignMusic:
         elif (game.boss_alive or game.quest.split) and not game.quest.comfort:
             name = game.current_boss()["id"] + ".ogg"
             battle = True
+        elif game.quest.route=="orchard":
+            name = ("varal.ogg","canal.ogg","vidro.ogg")[(game.campaign_wave-1)//2]
         else:
             name = WORLDS[6 if game.quest.route=="zero" else game.stage_index]
         if name in self.failed:

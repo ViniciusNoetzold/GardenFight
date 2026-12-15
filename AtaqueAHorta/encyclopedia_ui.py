@@ -1,4 +1,5 @@
 import pygame
+import revolt_book
 from garden_quest import available, CLUES
 from story_data import DIARY
 
@@ -127,6 +128,9 @@ BESTIARY_DEFS = [
 ]
 
 
+BESTIARY_DEFS.extend(revolt_book.EXTRA)
+
+
 def _make_trophy_icon(unlocked=True):
     grid = [
         "..OOOOOO..",
@@ -244,9 +248,9 @@ class EncyclopediaUI:
 
         grid_top = panel.top + 132
         col_w = 342
-        card_h = 104
+        card_h = 86
         gap_x = 12
-        gap_y = 12
+        gap_y = 5
         start_x = panel.left + 26
         cards = []
         for idx in range(len(EVOLUTION_DEFS)):
@@ -259,7 +263,7 @@ class EncyclopediaUI:
         b_cards = []
         b_cw, b_ch = 224, 104
         b_gx, b_gy = 12, 12
-        for idx in range(len(BESTIARY_DEFS)):
+        for idx in range(12):
             col_i = idx % 3
             row_i = idx // 3
             cx = start_x + col_i * (b_cw + b_gx)
@@ -329,7 +333,9 @@ class EncyclopediaUI:
             if self.active_tab == "BESTIARY":
                 cols = 3
                 total = len(BESTIARY_DEFS)
-                if evento.key == pygame.K_RIGHT:
+                if evento.key in (pygame.K_PAGEUP,pygame.K_PAGEDOWN):
+                    self.bestiary_idx = (self.bestiary_idx+12)%total
+                elif evento.key == pygame.K_RIGHT:
                     self.bestiary_idx = (self.bestiary_idx + 1) % total
                 elif evento.key == pygame.K_LEFT:
                     self.bestiary_idx = (self.bestiary_idx - 1) % total
@@ -427,7 +433,13 @@ class EncyclopediaUI:
                                 sfx.play("click")
                         return None
             if self.active_tab == "BESTIARY":
-                for idx, rect in enumerate(lay["b_cards"]):
+                for page,key in enumerate(("trophy_prev","trophy_next")):
+                    if lay[key].collidepoint(pos):
+                        self.bestiary_idx=page*12
+                        if sfx:
+                            sfx.play("click")
+                        return None
+                for idx, rect in enumerate(lay["b_cards"],self.bestiary_idx//12*12):
                     if rect.collidepoint(pos):
                         if self.bestiary_idx != idx:
                             self.bestiary_idx = idx
@@ -507,12 +519,8 @@ class EncyclopediaUI:
         elif self.active_tab == "TROPHIES":
             self._draw_trophies_tab(surface, fonts, lay, meta, mouse)
         elif self.active_tab == "BESTIARY":
-            for idx, rect in enumerate(lay["b_cards"]):
-                if rect.collidepoint(mouse):
-                    self.bestiary_idx = idx
-                    hover_card = True
-                    break
-            self._draw_bestiary_tab(surface, fonts, lay, meta)
+            hover_card = any(r.collidepoint(mouse) for r in lay["b_cards"])
+            revolt_book.draw(self,surface,fonts,lay,meta,mouse,BESTIARY_DEFS)
         else:
             if self.active_tab == "DIARY":
                 self._draw_diary(surface, fonts, lay, meta, mouse, run_info)
@@ -531,7 +539,7 @@ class EncyclopediaUI:
         hover_any = hover_card or any(
             lay[k].collidepoint(mouse) for k in ("tab_fusions", "tab_trophies", "tab_bestiary", "tab_stats", "close")
         )
-        if self.active_tab == "TROPHIES":
+        if self.active_tab in ("TROPHIES","BESTIARY"):
             hover_any = hover_any or lay["trophy_prev"].collidepoint(mouse) or lay["trophy_next"].collidepoint(mouse)
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
 
@@ -619,7 +627,7 @@ class EncyclopediaUI:
             pygame.draw.rect(surface, border_c, card.inflate(-4, -4), 3 if is_sel else 2)
 
             # Caixa do ícone à esquerda
-            ibox = pygame.Rect(card.left + 10, card.top + 24, 54, 54)
+            ibox = pygame.Rect(card.left + 10, card.top + 16, 54, 54)
             pygame.draw.rect(surface, (20, 16, 30), ibox)
             pygame.draw.rect(surface, border_c, ibox, 2)
             if is_disc:
@@ -656,7 +664,11 @@ class EncyclopediaUI:
             draw_text_outlined(surface, title_txt, fonts["small"], title_col, (rx, card.top + 13), offset=1)
 
             # Linha do meio: ícones da receita + progresso compacto
-            ry = card.top + 42
+            ry = card.top + 33
+            if evo.get("secret") and not is_disc:
+                clue = "Luz na varanda e um fio de Zu" if evo["id"] == "evo_beacon" else "Uma gota e um som no pomar"
+                draw_text_outlined(surface, clue, fonts["small"], COL_CYAN, (rx, ry + 5), offset=1)
+                continue
             surface.blit(self.upg_icons_sm[evo["primary"]], (rx, ry))
             p_maxed = p_lv >= p_cfg["max_level"]
             p_col = COL_GREEN_LIGHT if (in_run and p_maxed) else (COL_GOLD if (in_run and p_lv > 0) else COL_CREAM)
@@ -686,7 +698,7 @@ class EncyclopediaUI:
             # Linha inferior: tipo de fusão
             kind_lbl = "União de Ataque (libera +1 ATQ)" if cat_id else "Relíquia Suprema (libera +1 PAS)"
             kind_col = (196, 224, 245) if cat_id else (188, 236, 178)
-            draw_text_outlined(surface, kind_lbl, fonts["small"], kind_col, (rx, card.top + 74), offset=1)
+            draw_text_outlined(surface, kind_lbl, fonts["small"], kind_col, (rx, card.top + 61), offset=1)
 
         # Painel de Detalhes à direita
         self._draw_fusion_detail(surface, fonts, lay["detail"], discovered, build, in_run)
@@ -734,6 +746,12 @@ class EncyclopediaUI:
         pygame.draw.rect(surface, status_col, st_pill, 1)
         draw_text_outlined(surface, status_txt, fonts["small"], status_col, st_pill.center, center=True, offset=1)
 
+        if evo.get("secret") and not is_disc:
+            clue = ("Quem acende o caminho?", "Quem segura a outra ponta?") if evo["id"] == "evo_beacon" else ("O que toca quando não há vento?", "O que molha a noite sem chover?")
+            for i, line in enumerate((*clue, "Eleve as duas passivas ao máximo", "e abra um baú para revelar a página.")):
+                draw_text_outlined(surface, line, fonts["body"], COL_GOLD if i < 2 else COL_CREAM,
+                                   (detail.centerx, detail.top + 200 + i * 40), center=True, offset=1)
+            return
         p_id, s_id = evo["primary"], evo["partner"]
         cat_id = evo.get("catalyst")
         rec_hdr = "2 ATAQUES (MÁX) + PASSIVA + BAÚ:" if cat_id else "2 PASSIVAS (MÁX) + BAÚ:"
@@ -960,102 +978,6 @@ class EncyclopediaUI:
         if cur:
             lines.append(cur)
         return lines
-
-    def _draw_bestiary_tab(self, surface, fonts, lay, meta):
-        panel = lay["panel"]
-        bk = meta.get("bestiary_kills", {})
-        draw_text_outlined(
-            surface,
-            "Derrote cada criatura para revelar sua ficha!",
-            fonts["small"],
-            COL_CREAM,
-            (lay["tab_stats"].right + 14, panel.top + 90),
-            offset=1,
-        )
-
-        for idx, b in enumerate(BESTIARY_DEFS):
-            card = lay["b_cards"][idx]
-            kills = int(bk.get(b["id"], 0))
-            seen = kills > 0
-            is_sel = idx == self.bestiary_idx
-
-            bg = (36, 28, 42) if seen else (24, 20, 32)
-            bc = COL_GOLD if is_sel else (b["accent"] if seen else (88, 80, 114))
-            pygame.draw.rect(surface, bg, card)
-            pygame.draw.rect(surface, COL_OUTLINE, card, 2)
-            pygame.draw.rect(surface, bc, card.inflate(-4, -4), 3 if is_sel else 1)
-
-            ibox = pygame.Rect(card.left + 8, card.top + 24, 54, 54)
-            pygame.draw.rect(surface, (18, 14, 24), ibox)
-            pygame.draw.rect(surface, bc, ibox, 1)
-            spr = (self.bestiary_icons_sm if seen else self.bestiary_sil_sm).get(b["id"])
-            if spr is not None:
-                surface.blit(spr, spr.get_rect(center=ibox.center))
-            if not seen:
-                draw_text_outlined(surface, "?", fonts["hud"], COL_GOLD, ibox.center, center=True, offset=1)
-
-            tx = ibox.right + 8
-            short_n = b["name"] if seen else f"Praga #{idx + 1}"
-            draw_text_outlined(surface, short_n[:17], fonts["small"], COL_GOLD if is_sel else (COL_WHITE if seen else COL_MUTED), (tx, card.top + 14), offset=1)
-            k_tag = f"Abates: {kills}" if seen else "Não enfrentada"
-            draw_text_outlined(surface, k_tag, fonts["small"], COL_GREEN_LIGHT if seen else COL_MUTED, (tx, card.top + 42), offset=1)
-            cat_s = b["kind"].split("•")[0].strip()
-            draw_text_outlined(surface, cat_s, fonts["small"], b["accent"] if seen else (118, 110, 142), (tx, card.top + 68), offset=1)
-
-        # Painel de detalhes à direita
-        detail = lay["detail"]
-        sel = BESTIARY_DEFS[max(0, min(len(BESTIARY_DEFS) - 1, self.bestiary_idx))]
-        kills = int(bk.get(sel["id"], 0))
-        seen = kills > 0
-        bc = sel["accent"] if seen else (120, 110, 152)
-
-        pygame.draw.rect(surface, (30, 24, 40), detail)
-        pygame.draw.rect(surface, COL_OUTLINE, detail, 4)
-        pygame.draw.rect(surface, bc, detail.inflate(-6, -6), 2)
-
-        ibox = pygame.Rect(detail.centerx - 46, detail.top + 14, 92, 92)
-        pygame.draw.rect(surface, (18, 14, 26), ibox)
-        pygame.draw.rect(surface, bc, ibox, 2)
-        spr_lg = (self.bestiary_icons_lg if seen else self.bestiary_sil_lg).get(sel["id"])
-        if spr_lg is not None:
-            surface.blit(spr_lg, spr_lg.get_rect(center=ibox.center))
-        if not seen:
-            draw_text_outlined(surface, "?", fonts["title"], COL_GOLD, ibox.center, center=True, offset=1)
-
-        title = sel["name"].upper() if seen else "CRIATURA DESCONHECIDA"
-        draw_text_outlined(surface, title, fonts["btn"], COL_GOLD if seen else (216, 206, 242), (detail.centerx, detail.top + 124), center=True, offset=1)
-        draw_text_outlined(surface, sel["kind"], fonts["small"], bc, (detail.centerx, detail.top + 148), center=True, offset=1)
-
-        kill_pill = pygame.Rect(detail.centerx - 110, detail.top + 170, 220, 28)
-        pygame.draw.rect(surface, (20, 44, 28) if seen else (36, 30, 50), kill_pill)
-        pygame.draw.rect(surface, COL_GREEN_LIGHT if seen else bc, kill_pill, 1)
-        draw_text_outlined(
-            surface,
-            f"TOTAL DE ABATES: {kills}" if seen else "ENFRENTE NA ARENA!",
-            fonts["small"],
-            COL_GREEN_LIGHT if seen else COL_CREAM,
-            kill_pill.center,
-            center=True,
-            offset=1,
-        )
-
-        # Comportamento
-        b_box = pygame.Rect(detail.left + 16, detail.top + 214, detail.width - 32, 102)
-        pygame.draw.rect(surface, (20, 16, 28), b_box)
-        pygame.draw.rect(surface, bc, b_box, 1)
-        draw_text_outlined(surface, "COMPORTAMENTO:", fonts["small"], COL_GOLD, (b_box.left + 10, b_box.top + 8), offset=1)
-        b_text = sel["behavior"] if seen else "Derrote esta praga pelo menos uma vez para catalogar seus ataques."
-        for li, line in enumerate(self._wrap_text(b_text, fonts["small"], b_box.width - 20)[:3]):
-            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (b_box.left + 10, b_box.top + 30 + li * 21), offset=1)
-
-        # Dica tática
-        t_box = pygame.Rect(detail.left + 16, detail.top + 328, detail.width - 32, 108)
-        pygame.draw.rect(surface, (20, 28, 22), t_box)
-        pygame.draw.rect(surface, COL_GREEN_LIGHT, t_box, 1)
-        draw_text_outlined(surface, "ESTRATÉGIA DA HORTA:", fonts["small"], COL_GREEN_LIGHT, (t_box.left + 10, t_box.top + 8), offset=1)
-        t_text = sel["tip"] if seen else "Dica tática liberada assim que você derrotar este inimigo."
-        for li, line in enumerate(self._wrap_text(t_text, fonts["small"], t_box.width - 20)[:3]):
-            draw_text_outlined(surface, line, fonts["small"], COL_CREAM, (t_box.left + 10, t_box.top + 30 + li * 21), offset=1)
 
     def _draw_stats_tab(self, surface, fonts, panel, meta, run_info):
         stats = meta.get("stats", {})

@@ -9,7 +9,7 @@ DANGER = (255, 97, 70)
 COLORS = ((233,159,54),(117,211,94),(255,166,85),(255,91,48),(98,221,195),(193,143,246))
 RADIUS = 238
 GROW_TIME = 1.6
-MODS = ("veloz","blindado","divisor","guardião","florido")
+MODS = ("veloz","blindado","divisor","guardião","florido","eco","sismico")
 
 # Centro dos olhos, distância entre eles e tamanho na arte original.
 EYES = {

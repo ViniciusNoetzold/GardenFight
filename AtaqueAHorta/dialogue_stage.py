@@ -2,7 +2,7 @@
 from functools import lru_cache
 import math
 import pygame
-from pixel_art import _render_pixel_grid, COL_GOLD
+from pixel_art import _render_pixel_grid, COL_GOLD, draw_text_outlined
 from campaign_fx import draw_emblem
 from campaign_cinema import expression
 from story_data import SCENES
@@ -179,6 +179,14 @@ def draw(g):
     t = g.reaction_time if g.settings.get("animations_enabled",True) else 0.
     if g.scene_key=="zero_hint" and g.scene_line<4:
         g.screen.fill((255,202,141),(0,0,1280,430),special_flags=pygame.BLEND_RGB_MULT)
+    if g.scene_key in ("orchard_loft","orchard_tunnel","orchard_glass") and g.stage_partner in ("VÔ TONICO","K-7"):
+        draw_text_outlined(g.screen,"FITA  •  JUL 1983",g.font_hud,COL_GOLD,(640,47),center=True)
+        actor(g,"VÔ TONICO",tonico(),442,g.story_speaker=="VÔ TONICO",t)
+        actor(g,"K-7",g._portrait("K-7"),838,g.story_speaker=="K-7",t)
+        if g.story_speaker in ("VÔ TONICO","K-7"):
+            x=442 if g.story_speaker=="VÔ TONICO" else 838
+            pygame.draw.polygon(g.screen,COL_GOLD,[(x-13,432),(x,417),(x+13,432)])
+        return
     actor(g,HERO,g.stage_hero,442,g.story_speaker==HERO,t)
     if g.stage_partner:
         actor(g,g.stage_partner,g.stage_guest,838,g.story_speaker==g.stage_partner,t)

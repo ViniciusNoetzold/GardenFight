@@ -7,6 +7,7 @@ import pygame
 
 # Fundamental, harmônico, deslizamento de tom e intervalo entre bipes.
 VOICES = {
+    "SENTINELA DO POMAR": (153, 5, .12, .12),
     "NARRAÇÃO": (298, 2, -.055, .098),
     "DEFENSOR": (468, 3, .20, .15),
     "TODOS OS HUMANOS": (214, 4, -.24, .16),

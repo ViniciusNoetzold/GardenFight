@@ -1,5 +1,6 @@
 """Missões, encontros de campanha e desafios independentes do pós-jogo."""
 import math
+import orchard
 import random
 import pygame
 
@@ -17,6 +18,8 @@ CLUES = ("A palha no lacre veio do santuário.", "Esporos roxos até no recibo!"
 
 
 def available(meta, route):
+    if route=="orchard":
+        return True
     return meta["campaign_clear"] and (
         (route == "zero" and len(meta["pages"]) == 6)
         or (route == "melon" and len(meta["proofs"]) == 18))
@@ -32,6 +35,9 @@ def award(g, *skins):
 class Quest:
     def __init__(self):
         self.route = self.fight = None
+        self.orchard_blocked = self.passage = False
+        self.nodes = 0
+        self.chest_claimed = False
         self.time = self.clock = self.hold = 0
         self.dash = 0
         self.comfort = self.split = self.pilot = False
@@ -111,6 +117,9 @@ class Quest:
         self.time += dt
         self.clock += dt
         self.notice_time = max(0, self.notice_time - dt)
+        if self.route=="orchard":
+            orchard.update(g,dt)
+            return
         if not self.route and not self.fight and not g.register:
             self.collect(g)
         if self.route == "zero" and not self.fight:
@@ -153,7 +162,7 @@ class Quest:
 
     @property
     def blocked(self):
-        return bool(self.crates) or (self.mission in ("escort", "ice", "survive") and self.remaining > 0)
+        return self.orchard_blocked or bool(self.crates) or (self.mission in ("escort", "ice", "survive") and self.remaining > 0)
 
     def break_crate(self, g, crate):
         self.crates.remove(crate)
@@ -240,6 +249,12 @@ class Quest:
         t = self.clock
         x = g.boss_x
         self.cooldown -= dt
+        if k == "orchard":
+            g.boss_y_base = 305 + math.sin(t*1.8)*95
+            if g._is_boss_enraged() and not g.boss_phase2_announced:
+                g.boss_phase2_announced = True
+                self.say("Seis badaladas  •  O pêndulo acelerou!", 2.5)
+            return
         if k == "zero":
             g.boss_y_base = 300 + math.sin(t*3)*80
             if self.cooldown <= 0:
@@ -333,6 +348,9 @@ class Quest:
         world.blit(self.veil,(0,0))
 
     def draw_world(self, g, world):
+        if self.route=="orchard":
+            orchard.draw(g,world)
+            return
         def label(text, x, y):
             draw_text_outlined(world, text, g.font_hud, COL_GOLD, (int(x), int(y)), center=True)
         if not self.fight and not g.register:
@@ -399,6 +417,8 @@ class Quest:
                     "ice":f"Siga Geada no gelo   {math.ceil(self.remaining)} s",
                     "crates":f"Toque ou acerte as caixas   {3-len(self.crates)}/3",
                     "ally":"Cavaleiro protege o lado esquerdo"}
+        if self.route=="orchard":
+            return
         text = messages.get(self.mission)
         if self.split:
             text = f"Fatias restantes   {len(g.minions)}/3"

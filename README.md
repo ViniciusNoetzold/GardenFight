@@ -4,18 +4,67 @@
 
 # 🥕 Ataque à Horta — Edição Roguelike
 
-**Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com 2ª fase de Fúria, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
+**Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com Fúria e forma final, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.0.8-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
-[![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)
+[![Versão](https://img.shields.io/badge/versão-v4.3.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
+[![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame-2.6-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.0.8)](https://github.com/ViniciusNoetzold/GardenFight/releases/latest) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.3.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
+
+## Campanha v4.3.0 — A Revolta das Pragas
+
+Abra **AtaqueAHorta/jogar.bat** e escolha **História**. As novas pragas entram a partir da segunda onda da campanha principal. Também aparecem no Infinito e no Diário. O Pomar conserva suas espécies próprias.
+
+### Caderno do Vô Tonico
+
+Na Enciclopédia, abra **Bestiário**. Use as setas ou clique nas fichas. PgUp e PgDn alternam entre A Horta e A Revolta. Os dois botões do rodapé também trocam a página. As pistas ficam disponíveis desde o início. Cada uma das 12 novas fichas paga 6, 15 ou 30 Espólios na primeira vitória.
+
+- A Rendeira Ácida marca o chão, o Caruncho de Brasa dispara ricochetes e o Pirilampo Polar cruza dois cristais. A rara Joaninha de Ouro rende 12 Espólios extras a cada derrota.
+- O Elite Eco dispara um par de projéteis ondulantes. O Sísmico ergue raízes onde você estava.
+- Na campanha principal, use **F** ou a ação de plantio do controle perto do selo enquanto a onda ainda estiver ativa. Na terceira onda, procure a Madre das Traças à esquerda. Na quinta, o Sineiro Oco à direita. Cada um muda o ataque na metade da vida e deixa um baú. Salvar durante o encontro preserva a vida restante.
+
+### Formas finais e elementos
+
+Os seis chefes principais ganham outra forma a 25% de vida. Repare nas marcas no solo e na dica que acompanha a transformação. A fase de fúria continua existindo.
+
+O dash dá 1,2 segundo de disparos de gelo. Explosivos marcam com fogo e raios aplicam eletricidade. Alterne dois elementos no mesmo alvo em até 2,5 segundos para ganhar 50% de dano na segunda pancada e consumir a marca. Experimente Choque Térmico, Sobrecarga e Geada Elétrica. Os eventos Geada Azul e Fuligem Rubra mudam temporariamente os tiros e o ritmo das hordas.
+
+No Windows, feche o jogo e substitua somente o [executável](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) na pasta em que você já joga. Preserve os arquivos de progresso.
+
+## Campanha v4.2.0 — O Pomar Esquecido
+
+Abra **AtaqueAHorta/jogar.bat**, entre em **História** e clique em **Pomar [9]** no mapa. O capítulo opcional está disponível desde o início. O progresso do Pomar fica separado da campanha principal.
+
+- Escolha a primeira fase com **1** ou use **C** para retomar o capítulo. As fases seguintes ficam disponíveis ao avançar. Escolher uma fase reinicia o trecho a partir da entrada salva.
+- Em **O Varal de Luzes**, acenda os lampiões. Em **Água ao Contrário**, abra as comportas. Em **A Estufa das Seis**, solte as travas da Sentinela. Toque nos mecanismos indicados pela seta e derrote as pragas. Cada circuito dá um escudo e um baú ao fim da onda.
+- Há duas passagens secretas. Siga o fio dourado antes de derrotar a última praga. Recuperar as duas fitas libera um epílogo especial.
+- A Maçã Saltadora mergulha, a Mariposa do Canal lança sementes ondulantes e o Vigia de Corda usa ricochetes. O Pêndulo das Seis muda de sequência conforme a Sentinela perde vida.
+- Há oito cenas novas e quatro temas musicais. A música da Sentinela ganha uma segunda camada durante a fúria.
+- Ao vencer, equipe a **Chave de Latão** com **E** no mapa do Pomar ou na preparação da partida. Cada baú concede escudo e 25 de carga base da Ultimate. O equipamento vale para novas partidas de História e Infinito.
+- No controle, use o botão de índice 6 (Back/Share) no mapa da História. No Pomar, navegue com o direcional, confirme com A, continue com Y e equipe a chave com X.
+
+A versão local usa Python. Não há executável novo. Mantenha seus arquivos de progresso na pasta do jogo.
+
+## Campanha v4.1.0 — Relíquias da Horta
+
+**Abra AtaqueAHorta/jogar.bat** nesta pasta. Para manter o progresso, use a mesma pasta da versão 4.0.9. Esta atualização usa Python e não inclui um executável novo.
+
+- Aperte **I** no combate, na pausa ou ao escolher uma carta. O Caderno de Tonico guarda sua mochila, a relíquia equipada, as histórias e as pistas de fusão. O combate fica pausado durante a leitura.
+- Use **Tab** para alternar entre mochila e coleção, as setas ou a roda do mouse para navegar e **Esc** para voltar. No controle, abra a pausa e use Y. Na escolha de cartas, LB ou RB abre o caderno.
+- Os cards comparam os atributos base antes e depois da escolha. O cenário, o brilho e a moldura indicam a raridade. Selecione com 1, 2 ou 3, com as setas e Enter ou com um clique. R troca a oferta quando houver trocas disponíveis.
+- O Lampião de Vaga-lumes carrega a Ultimate a cada dash. O Carretel da Zu protege o Defensor ao usar a Ultimate. O Sino do Pomar e o Orvalho Lunar dão novos efeitos aos cristais de XP.
+- Duas receitas secretas completam as dez fusões. Cada uma exige duas passivas no nível máximo e um baú. A fusão mantém os efeitos dos ingredientes e libera uma vaga. Consulte a coleção depois de descobrir a receita para ler o desfecho.
+- As escolhas pendentes da campanha preservam as cartas de bônus e a quantidade de trocas ao retomar a partida.
+
+## Campanha v4.0.9
+
+Execute **AtaqueAHorta/jogar.bat** para jogar esta versão. Veja os ajustes de XP, Espólios e ondas e a correção da Ultimate no [histórico](CHANGELOG.md).
 
 ## Campanha v4.0.8
 
@@ -60,7 +109,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.0.8)
+## ✨ Principais Recursos (v4.3.0)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |
@@ -109,7 +158,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 ## 🚀 Como Jogar
 
 ### ⬇️ Opção 1 — Jogar direto no Windows (sem instalar nada)
-1. Baixe o executável **`AtaqueAHorta.exe`** (ou o `.zip`) na página de **[Releases](https://github.com/ViniciusNoetzold/GardenFight/releases/latest)**.
+1. Baixe o executável **`AtaqueAHorta.exe`** pelo **[link direto](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)**.
 2. Dê um duplo clique em `AtaqueAHorta.exe` e bom jogo!
 
 ### 💻 Opção 2 — Rodar pelo Código-Fonte (Python)

@@ -1,5 +1,58 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.3.0 — A Revolta das Pragas
+
+Abra **AtaqueAHorta/jogar.bat** e escolha **História**. As novas pragas entram a partir da segunda onda da campanha principal. Também aparecem no Infinito e no Diário. O Pomar conserva suas espécies próprias.
+
+### Caderno do Vô Tonico
+
+Na Enciclopédia, abra **Bestiário**. Use as setas ou clique nas fichas. PgUp e PgDn alternam entre A Horta e A Revolta. Os dois botões do rodapé também trocam a página. As pistas ficam disponíveis desde o início. Cada uma das 12 novas fichas paga 6, 15 ou 30 Espólios na primeira vitória.
+
+- A Rendeira Ácida marca o chão, o Caruncho de Brasa dispara ricochetes e o Pirilampo Polar cruza dois cristais. A rara Joaninha de Ouro rende 12 Espólios extras a cada derrota.
+- O Elite Eco dispara um par de projéteis ondulantes. O Sísmico ergue raízes onde você estava.
+- Na campanha principal, use **F** ou a ação de plantio do controle perto do selo enquanto a onda ainda estiver ativa. Na terceira onda, procure a Madre das Traças à esquerda. Na quinta, o Sineiro Oco à direita. Cada um muda o ataque na metade da vida e deixa um baú. Salvar durante o encontro preserva a vida restante.
+
+### Formas finais e elementos
+
+Os seis chefes principais ganham outra forma a 25% de vida. Repare nas marcas no solo e na dica que acompanha a transformação. A fase de fúria continua existindo.
+
+O dash dá 1,2 segundo de disparos de gelo. Explosivos marcam com fogo e raios aplicam eletricidade. Alterne dois elementos no mesmo alvo em até 2,5 segundos para ganhar 50% de dano na segunda pancada e consumir a marca. Experimente Choque Térmico, Sobrecarga e Geada Elétrica. Os eventos Geada Azul e Fuligem Rubra mudam temporariamente os tiros e o ritmo das hordas.
+
+No Windows, feche o jogo e substitua somente o [executável](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) na pasta em que você já joga. Preserve os arquivos de progresso.
+
+## Campanha v4.2.0 — O Pomar Esquecido
+
+Abra **AtaqueAHorta/jogar.bat**, entre em **História** e clique em **Pomar [9]** no mapa. O capítulo opcional está disponível desde o início. O progresso do Pomar fica separado da campanha principal.
+
+- Escolha a primeira fase com **1** ou use **C** para retomar o capítulo. As fases seguintes ficam disponíveis ao avançar. Escolher uma fase reinicia o trecho a partir da entrada salva.
+- Em **O Varal de Luzes**, acenda os lampiões. Em **Água ao Contrário**, abra as comportas. Em **A Estufa das Seis**, solte as travas da Sentinela. Toque nos mecanismos indicados pela seta e derrote as pragas. Cada circuito dá um escudo e um baú ao fim da onda.
+- Há duas passagens secretas. Siga o fio dourado antes de derrotar a última praga. Recuperar as duas fitas libera um epílogo especial.
+- A Maçã Saltadora mergulha, a Mariposa do Canal lança sementes ondulantes e o Vigia de Corda usa ricochetes. O Pêndulo das Seis muda de sequência conforme a Sentinela perde vida.
+- Há oito cenas novas e quatro temas musicais. A música da Sentinela ganha uma segunda camada durante a fúria.
+- Ao vencer, equipe a **Chave de Latão** com **E** no mapa do Pomar ou na preparação da partida. Cada baú concede escudo e 25 de carga base da Ultimate. O equipamento vale para novas partidas de História e Infinito.
+- No controle, use o botão de índice 6 (Back/Share) no mapa da História. No Pomar, navegue com o direcional, confirme com A, continue com Y e equipe a chave com X.
+
+A versão local usa Python. Não há executável novo. Mantenha seus arquivos de progresso na pasta do jogo.
+
+## Campanha v4.1.0 — Relíquias da Horta
+
+**Abra AtaqueAHorta/jogar.bat** nesta pasta. Para manter o progresso, use a mesma pasta da versão 4.0.9. Esta atualização usa Python e não inclui um executável novo.
+
+- Aperte **I** no combate, na pausa ou ao escolher uma carta. O Caderno de Tonico guarda sua mochila, a relíquia equipada, as histórias e as pistas de fusão. O combate fica pausado durante a leitura.
+- Use **Tab** para alternar entre mochila e coleção, as setas ou a roda do mouse para navegar e **Esc** para voltar. No controle, abra a pausa e use Y. Na escolha de cartas, LB ou RB abre o caderno.
+- Os cards comparam os atributos base antes e depois da escolha. O cenário, o brilho e a moldura indicam a raridade. Selecione com 1, 2 ou 3, com as setas e Enter ou com um clique. R troca a oferta quando houver trocas disponíveis.
+- O Lampião de Vaga-lumes carrega a Ultimate a cada dash. O Carretel da Zu protege o Defensor ao usar a Ultimate. O Sino do Pomar e o Orvalho Lunar dão novos efeitos aos cristais de XP.
+- Duas receitas secretas completam as dez fusões. Cada uma exige duas passivas no nível máximo e um baú. A fusão mantém os efeitos dos ingredientes e libera uma vaga. Consulte a coleção depois de descobrir a receita para ler o desfecho.
+- As escolhas pendentes da campanha preservam as cartas de bônus e a quantidade de trocas ao retomar a partida.
+
+## Campanha v4.0.9 — Ritmo da colheita
+
+- A Ultimate de ENTITY_0x00 funciona com Toupeiras Furtivas em campo, inclusive ao usar o dash no mesmo instante.
+- Na campanha, os dois primeiros avanços pedem 160 e 293 XP, antes 180 e 343. A nova curva vale para os próximos níveis sem apagar o XP salvo.
+- A quinta onda tem 11, 12, 14, 15, 17 e 18 inimigos nos mundos principais. O Canteiro Zero mantém 13. A pausa entre ondas da mesma fase cai de 1,1 para 0,65 segundo.
+- A primeira conclusão de cada fase rende de 6 a 18 Espólios conforme o mundo. Objetivo e vitória sem perder vida em combate continuam valendo 10 e 20. Cada estrela paga uma única vez e entra no resumo da partida.
+- Abra jogar.bat nesta pasta. Esta versão em Python usa o progresso da pasta onde está instalada. Para continuar outra partida, com o jogo fechado, copie os arquivos de progresso da pasta anterior para esta, mantendo uma cópia de segurança.
+
 ## Campanha v4.0.8 — O Defensor em movimento
 
 - A corrida acompanha a distância percorrida, inclusive enquanto o Defensor atira.
