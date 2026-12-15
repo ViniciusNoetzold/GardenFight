@@ -124,6 +124,16 @@ class Attempt:
             return
         complete = self.value>=self.target
         potential = (CLEAN if self.clean else 0) | (GOAL if complete else 0)
+        if g.campaign_phase=="WAVES":
+            prefix = f"Estrela • {LABELS[self.metric]}   {self.value}/{self.target}"
+            width = g.font_small.size(prefix)[0]
+            pygame.draw.rect(s,(29,24,36),(16,106,width+87,40),border_radius=5)
+            stars(s,48,125,potential,8)
+            draw_text_outlined(s,prefix,g.font_small,COL_GREEN_LIGHT if complete else COL_CREAM,
+                               (width//2+85,117),center=True,offset=1)
+            draw_text_outlined(s,"Sem dano" if self.clean else "Com dano",g.font_small,
+                               COL_GOLD if self.clean else (227,184,169),(122,134),center=True,offset=1)
+            return
         stars(s,459,695,potential,10)
         draw_text_outlined(s,LABELS[self.metric],g.font_body,COL_GREEN_LIGHT if complete else COL_CREAM,
                            (677,684),center=True,offset=1)

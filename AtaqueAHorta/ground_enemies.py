@@ -1,8 +1,9 @@
 import math
 import random
 import pygame
+import danger_cues
 
-from pixel_art import COL_CYAN, COL_GOLD, COL_GREEN_LIGHT, COL_OUTLINE, COL_PURPLE, COL_RED, COL_RED_LIGHT, COL_WHITE, _render_pixel_grid
+from pixel_art import COL_CYAN, COL_GOLD, COL_GREEN_LIGHT, COL_OUTLINE, COL_WHITE, _render_pixel_grid
 
 
 def _make_flash(surf):
@@ -162,9 +163,14 @@ class HazardZone:
         self.height = int(height)
         self.duration = float(duration)
         self.telegraph = float(telegraph)
+        self.lead = self.telegraph
+        self.warned = False
         self.t = 0.0
 
-    def update(self, dt):
+    def update(self, dt, sfx=None):
+        if sfx is not None and self.telegraph>0 and not self.warned:
+            self.warned = True
+            sfx.play(danger_cues.SOUNDS[self.kind])
         self.t += dt
         if self.telegraph > 0:
             self.telegraph = max(0.0, self.telegraph - dt)
@@ -182,24 +188,13 @@ class HazardZone:
     def get_rect(self):
         if self.kind == "arcane_pillar":
             return pygame.Rect(int(self.x - self.width // 2), 56, self.width, int(self.y - 56))
-        if self.kind == "root_spike":
-            return pygame.Rect(int(self.x - self.width // 2), int(self.y - self.height), self.width, self.height)
         return pygame.Rect(int(self.x - self.width // 2), int(self.y - self.height), self.width, self.height)
 
     def draw(self, surface, t_now):
         if self.telegraph > 0:
-            # Aviso telegrafado piscante antes de ativar!
-            blink = int(t_now * 16) % 2 == 0
-            col = COL_PURPLE if self.kind == "arcane_pillar" else (COL_RED_LIGHT if blink else COL_GOLD)
-            if self.kind == "arcane_pillar":
-                s = pygame.Surface((self.width, int(self.y - 56)), pygame.SRCALPHA)
-                s.fill((176, 92, 248, 52 if blink else 26))
-                surface.blit(s, (int(self.x - self.width // 2), 56))
-                pygame.draw.rect(surface, col, (int(self.x - self.width // 2), 56, self.width, int(self.y - 56)), 2)
-            else:
-                r = pygame.Rect(int(self.x - self.width // 2), int(self.y - 16), self.width, 16)
-                pygame.draw.rect(surface, col, r, 2, border_radius=4)
-                pygame.draw.circle(surface, COL_RED, (int(self.x), int(self.y - 30)), 10)
+            rect = self.get_rect()
+            y = rect.bottom-166 if self.kind=="arcane_pillar" else rect.top-27
+            danger_cues.area(surface,rect,self.kind,self.telegraph/self.lead,(rect.centerx,y))
             return
 
         alpha = int(min(220, max(50, (self.duration / 0.6) * 220))) if self.duration < 0.6 else 220

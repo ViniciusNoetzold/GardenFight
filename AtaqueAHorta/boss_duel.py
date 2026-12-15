@@ -1,5 +1,6 @@
 """Sequências de combate da campanha. Os retângulos anunciados também resolvem o dano."""
 import pygame
+import danger_cues
 from pixel_art import COL_CREAM, COL_GOLD, COL_GREEN_LIGHT, draw_text_outlined
 
 # Vida, nome do especial e sequência por fase.
@@ -78,7 +79,7 @@ class Duel:
                 zone = pygame.Rect(center-width//2,108,width,g.GROUND_Y-108)
                 if zone.right>0 and zone.left<g.WORLD_W:
                     self.zones.append(zone)
-        g.sfx.play("mole_warn")
+        g.sfx.play(danger_cues.SOUNDS["sweep" if self.jump else "arcane_pillar"])
 
     def update(self,g,dt,hitbox):
         if g.quest.comfort or not (g.boss_alive or g.quest.split):
@@ -127,23 +128,21 @@ class Duel:
             self.hit = True
             g._apply_player_hit()
 
-    def draw(self,s,font):
+    def draw(self,s):
         if self.state not in ("warn","strike"):
             return
         warning = self.state=="warn"
-        color = COL_GOLD if warning else (255,79,57)
         for rect in self.zones:
-            shade = pygame.Surface(rect.size,pygame.SRCALPHA)
-            shade.fill((255,133,30,44) if warning else (245,44,29,160))
-            s.blit(shade,rect)
-            pygame.draw.rect(s,color,rect,3)
             if warning:
-                remaining = round((rect.w-6)*self.timer/self.lead)
-                pygame.draw.rect(s,color,(rect.x+3,rect.bottom-10,remaining,6))
-                if rect.w>56:
-                    draw_text_outlined(s,"!" if not self.jump else "↑",font,color,
-                                       (rect.centerx,rect.bottom-36),center=True)
-            elif self.jump:
+                kind = "sweep" if self.jump else "arcane_pillar"
+                marker = (rect.centerx,rect.bottom-34) if rect.width>56 else None
+                danger_cues.area(s,rect,kind,self.timer/self.lead,marker)
+                continue
+            shade = pygame.Surface(rect.size,pygame.SRCALPHA)
+            shade.fill((245,44,29,160))
+            s.blit(shade,rect)
+            pygame.draw.rect(s,(255,79,57),rect,3)
+            if self.jump:
                 for x in range(rect.left,rect.right-19,20):
                     pygame.draw.polygon(s,(255,180,69),[(x,rect.bottom),(x+10,rect.top),(x+20,rect.bottom)])
             else:

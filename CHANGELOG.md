@@ -1,5 +1,11 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.5.1 — Avisos de combate
+
+- Ácido, fogo, raízes, pilares, disparos anunciados e varreduras têm formas e sons próprios. A barra do aviso mostra quanto tempo falta até o ataque.
+- As poças das lesmas avisam antes de causar dano.
+- O rodapé da História mostra as pragas em campo, os reforços a caminho e a condição que falta para avançar. As metas opcionais de estrela aparecem em um painel separado.
+
 ## Campanha v4.5.0 — Desafios por mundo
 
 - As 35 ondas da História têm perigos e objetivos por bioma. O progresso do objetivo acompanha o save da onda.

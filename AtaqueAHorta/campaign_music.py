@@ -19,8 +19,9 @@ class CampaignMusic:
         self.failed = set()
         self.dialogue_gain = 1.
         if pygame.mixer.get_init():
-            pygame.mixer.set_num_channels(max(10, pygame.mixer.get_num_channels()))
-            pygame.mixer.set_reserved(2)
+            pygame.mixer.set_num_channels(max(12, pygame.mixer.get_num_channels()))
+            # 0 e 1 são da trilha. 2 e 3 ficam disponíveis para os avisos de perigo.
+            pygame.mixer.set_reserved(4)
 
     def stop(self):
         if self.track:

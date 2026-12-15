@@ -428,28 +428,10 @@ class Quest:
         )
         hint = {
             "coop": "Defenda o galinheiro",
-            "escort": "Acompanhe Hortelino",
-            "survive": "Sobreviva até o fim da contagem",
-            "ice": "Siga Geada no gelo",
-            "crates": "Toque ou acerte as caixas",
             "ally": "O Cavaleiro protege o lado esquerdo",
         }.get(self.mission) if active else None
-        if g.campaign_phase=="WAVES" and self.battle and self.battle.blocked:
-            battle = self.battle
-            line = f"{battle.hint}   {battle.step}/{len(battle.positions)}"
-            if battle.kind=="hold":
-                line = f"{battle.hint}   {battle.held:.1f}/{battle.hold_time:.1f} s"
-            self._toast(g,surface,line,1.,small=True,pos=(16,134))
-        if hint and self.clock >= 3.6:
-            counter = None
-            if self.mission in ("escort", "ice", "survive"):
-                counter = f"{math.ceil(self.remaining)} s"
-            elif self.mission == "crates":
-                counter = f"Caixas  {3 - len(self.crates)}/3"
-            elif self.mission == "coop":
-                counter = f"Galinheiro  {self.remaining}/4"
-            if counter:
-                self._toast(g, surface, counter, 1., small=True)
+        if hint and self.clock>=3.6 and self.mission=="coop":
+            self._toast(g,surface,f"Galinheiro   {self.remaining}/4",1.,small=True,pos=(16,150))
         if self.notice_time > 0:
             self._toast(g, surface, self.notice, min(1., self.notice_time/.65))
         elif hint and self.clock < 3.6:

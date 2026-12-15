@@ -1,4 +1,5 @@
 """HUD em resolução virtual, compartilhado pelos quatro modos."""
+import math
 import orchard
 import pygame
 from campaign_path import ANNEX_HINTS
@@ -152,6 +153,33 @@ def header(g,s):
         label(s,g.font_small,"FUSÃO PRONTA",x+68,86,COL_GOLD)
 
 
+def wave_status(g):
+    """Mantém à vista somente as condições que liberam a próxima onda."""
+    waiting = g.wave_pending_spawns
+    active = len(g.minions)
+    enemies = (f"Pragas em campo {active}   •   A chegar {waiting}"
+               if waiting or active else "Pragas eliminadas")
+    quest = g.quest
+    battle = quest.battle
+    if battle and battle.blocked:
+        progress = (f"{battle.held:.1f}/{battle.hold_time:.1f} s" if battle.kind=="hold"
+                    else f"{battle.step}/{len(battle.positions)}")
+        return enemies, f"{battle.hint}   {progress}", COL_GOLD
+    if quest.crates:
+        return enemies, f"Toque ou acerte as caixas   •   {len(quest.crates)} restantes", COL_GOLD
+    if quest.blocked:
+        if quest.route=="orchard":
+            return enemies, orchard.objective(g), COL_GOLD
+        task = {"escort":"Acompanhe Hortelino","ice":"Siga Geada no gelo",
+                "survive":"Sobreviva à invasão"}[quest.mission]
+        return enemies, f"{task}   •   {math.ceil(quest.remaining)} s restantes", COL_GOLD
+    if waiting or active:
+        return enemies, "Conclua o combate", COL_CREAM
+    if g.arena_chests or (quest.route=="orchard" and g.campaign_wave%2 and not quest.chest_claimed):
+        return enemies, "Abra o baú para avançar", COL_GOLD
+    return enemies, "Onda concluída   •   Próximo trecho", MINT
+
+
 def footer(g,s):
     pygame.draw.rect(s,BASE,(0,669,1280,51))
     pygame.draw.line(s,(133,98,59),(0,669),(1280,669),2)
@@ -183,6 +211,11 @@ def footer(g,s):
         elif path.sectors and not path.ready(g):
             message = ANNEX_HINTS[path.annex_id]
         label(s,g.font_body,message,640,695,COL_CREAM)
+    elif g.selected_mode=="CAMPAIGN" and g.campaign_phase=="WAVES":
+        enemies,task,color = wave_status(g)
+        label(s,g.font_body,enemies,640,684,COL_CREAM)
+        font = g.font_body if g.font_body.size(task)[0]<=442 else g.font_small
+        label(s,font,task,640,705,color)
     elif g.quest.route=="orchard":
         line=g.quest.notice if g.quest.notice_time>0 else orchard.objective(g)
         label(s,g.font_body,line or "O Pomar Esquecido",640,695,COL_GOLD)

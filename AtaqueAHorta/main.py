@@ -19,6 +19,7 @@ if sys.platform == "win32":
             pass
 
 import pygame
+import danger_cues
 try:
     import pyttsx3
 except Exception:
@@ -841,6 +842,8 @@ class BossProjectile:
         self.vy = float(vy)
         self.vx = float(vx)
         self.warning_time = warning_time
+        self.warning_lead = warning_time
+        self.warned = False
         self.sway_amp = sway_amp
         self.sway_speed = sway_speed
         self.spin_speed = spin_speed
@@ -5994,7 +5997,7 @@ class AtaqueAHortaGame:
 
         # Atualiza Zonas de Perigo na Arena (Poça Ácida, Chão em Chamas, Raízes, Pilares Arcanos)
         for hz in self.hazard_zones[:]:
-            hz.update(dt)
+            hz.update(dt,self.sfx)
             if hz.expired:
                 self.hazard_zones.remove(hz)
                 continue
@@ -6038,7 +6041,7 @@ class AtaqueAHortaGame:
             if m.archetype == "acid_slug" and m.acid_timer <= 0:
                 m.acid_timer = random.uniform(2.2, 3.2)
                 if len(self.hazard_zones) < 10:
-                    self.hazard_zones.append(HazardZone("acid", m.x, m_ground_y, width=105, height=20, duration=4.2, telegraph=0.0))
+                    self.hazard_zones.append(HazardZone("acid", m.x, m_ground_y, width=105, height=20, duration=4.2, telegraph=.48))
             elif m.archetype == "boom_ant" and m.detonate_ready:
                 self.minions.remove(m)
                 self.sfx.play("bomb")
@@ -6283,6 +6286,9 @@ class AtaqueAHortaGame:
 
         # Atualiza projéteis inimigos
         for proj in self.projectiles[:]:
+            if proj.warning_time>0 and not proj.warned:
+                proj.warned = True
+                self.sfx.play(danger_cues.SOUNDS["projectile"])
             proj.update(dt, slow_factor)
             if proj.warning_time > 0:
                 continue
@@ -6764,12 +6770,13 @@ class AtaqueAHortaGame:
 
         self.event_mgr.draw_world_overlay(world, self.WORLD_W, self.WORLD_H, t_now, anim_on)
 
-        if self.duel and not self.quest.comfort:
-            self.duel.draw(world,self.font_hud)
+        if self.duel and not self.quest.comfort and self.duel.state!="warn":
+            self.duel.draw(world)
 
         # Zonas de Perigo da Arena (Poça Ácida, Chão em Chamas, Espinhos, Pilares Arcanos)
         for hz in self.hazard_zones:
-            hz.draw(world, t_now)
+            if hz.is_damaging:
+                hz.draw(world,t_now)
 
         # Vento lateral visível da Fase 2 do Barão Cebola
         if self.boss_wind_timer > 0 and self.boss_wind_dir != 0:
@@ -6968,20 +6975,15 @@ class AtaqueAHortaGame:
         # Projéteis inimigos
         for proj in self.projectiles:
             if proj.warning_time > 0:
-                if int(t_now * 18) % 2 == 0:
-                    wx = int(proj.x)
-                    pygame.draw.circle(world, COL_OUTLINE, (wx, 108), 16)
-                    pygame.draw.circle(world, (255, 168, 24) if colorblind else COL_RED, (wx, 108), 13)
-                    draw_text_outlined(world, "!", self.font_btn, COL_WHITE, (wx, 108), center=True, offset=1)
-            else:
-                spr = proj.sprite
-                if abs(proj.angle) > 1.5:
-                    spr = pygame.transform.rotate(proj.sprite, proj.angle)
-                if colorblind:
-                    r_cb = max(12, max(spr.get_width(), spr.get_height()) // 2 + 3)
-                    pygame.draw.circle(world, COL_OUTLINE, (int(proj.x), int(proj.y)), r_cb + 2, 3)
-                    pygame.draw.circle(world, (255, 168, 24), (int(proj.x), int(proj.y)), r_cb, 3)
-                world.blit(spr, spr.get_rect(center=(int(proj.x), int(proj.y))))
+                continue
+            spr = proj.sprite
+            if abs(proj.angle) > 1.5:
+                spr = pygame.transform.rotate(proj.sprite, proj.angle)
+            if colorblind:
+                r_cb = max(12, max(spr.get_width(), spr.get_height()) // 2 + 3)
+                pygame.draw.circle(world, COL_OUTLINE, (int(proj.x), int(proj.y)), r_cb + 2, 3)
+                pygame.draw.circle(world, (255, 168, 24), (int(proj.x), int(proj.y)), r_cb, 3)
+            world.blit(spr, spr.get_rect(center=(int(proj.x), int(proj.y))))
 
         # Sombra projetada na superfície logo abaixo do jogador (plataforma ou chão)
         shadow_y = float(self.GROUND_Y)
@@ -7068,6 +7070,19 @@ class AtaqueAHortaGame:
         self._draw_graphics_quality_fx(world, t_now)
         if self.quest.mission in ("fog","dark"):
             self.quest.draw_visibility(self,world)
+
+        if self.duel and not self.quest.comfort and self.duel.state=="warn":
+            self.duel.draw(world)
+        for hz in self.hazard_zones:
+            if hz.telegraph>0:
+                hz.draw(world,t_now)
+        for proj in self.projectiles:
+            if proj.warning_time>0:
+                center = (round(proj.x),max(150,round(proj.y)-20))
+                vertical = abs(proj.vy)>abs(proj.vx)
+                velocity = proj.vy if vertical else proj.vx
+                danger_cues.badge(world,"projectile",center,proj.warning_time/proj.warning_lead,
+                                  -1 if velocity<0 else 1,vertical)
 
         if self.show_hitboxes or self.player_skin_id == "debug_stickman":
             _, d_hb, p_hb = self._get_player_hitboxes(p_sprite)

@@ -56,6 +56,7 @@ def finish_walkway(game, action=None):
         for front, sector in enumerate(path.sectors):
             if path.annex_front(game)!=front:
                 continue
+            available = set(path.dump(game)["patrols"]).intersection(sector)
             game._place_walker(path.posts[sector[0]]-230)
             visited = set()
             for _ in range(210):
@@ -75,7 +76,8 @@ def finish_walkway(game, action=None):
                     visited.add(enemy.patrol)
                     game._damage_minion(enemy,9999,enemy.x,enemy.y,from_proc=True)
                 game.xp_gems.clear()
-            assert visited==set(sector) and path.annex_front(game)!=front
+            assert visited.issubset(available) and path.annex_front(game)!=front
+            assert not set(path.dump(game)["patrols"]).intersection(sector)
     elif path.remaining(game):
         clear_patrols()
     if path.gate_enabled:
@@ -200,13 +202,63 @@ def check_map_and_notices(game, pygame):
     game.campaign_phase = "WAVES"
     surface=pygame.Surface((game.WIDTH,game.HEIGHT),pygame.SRCALPHA)
     quest.hud(game,surface)
-    assert 0 < surface.get_bounding_rect().top < 110
-    assert surface.get_bounding_rect().bottom < 150
-    surface.fill((0,0,0,0))
-    quest.remaining = 0
-    quest.hud(game,surface)
     assert not surface.get_bounding_rect().width
+    with patch.object(game,"quest",quest):
+        assert match_hud.wave_status(game)[1]=="Siga Geada no gelo   •   9 s restantes"
+        quest.remaining = 0
+        assert "Geada" not in match_hud.wave_status(game)[1]
     print("OK: prévias clicáveis, mira com três níveis de zoom e fim do aviso da Geada.")
+
+
+def check_combat_warnings(game, pygame):
+    from unittest.mock import Mock, patch
+    from danger_cues import GLYPHS, SOUNDS, badge
+    from ground_enemies import HazardZone
+    from main import BossProjectile
+    from match_hud import wave_status
+
+    shapes = set()
+    audio = set()
+    for kind,key in SOUNDS.items():
+        surface = pygame.Surface((40,40),pygame.SRCALPHA)
+        badge(surface,kind,(20,18),.7)
+        shapes.add(bytes(pixel>=100 for pixel in pygame.image.tostring(surface,"RGBA")[::4]))
+        audio.add(game.sfx.sounds[key].get_raw())
+        if kind not in ("projectile","sweep"):
+            sound = Mock()
+            zone = HazardZone(kind,300,600,telegraph=.8)
+            zone.update(.2,sound)
+            zone.update(.2,sound)
+            sound.play.assert_called_once_with(key)
+            assert not zone.is_damaging
+            zone.update(.5,sound)
+            assert zone.is_damaging
+    assert len(shapes)==len(GLYPHS)==len(audio)==len(SOUNDS)
+    assert len(set(GLYPHS.values()))==len(SOUNDS)
+    game.selected_mode = "CAMPAIGN"
+    game._init_run_state(show_story=False)
+    game._start_campaign_stage(3,show_story=False)
+    game._start_campaign_wave(2,record=False)
+    game.state = "PLAYING"
+    game.entrance_time = None
+    assert "A chegar" in wave_status(game)[0] and "registros" in wave_status(game)[1]
+    cfg = game.current_boss()
+    bolt = BossProjectile(cfg["proj_kind"],cfg["proj_sprite"],300,220,9,warning_time=.6)
+    game.projectiles.append(bolt)
+    with patch.object(game.sfx,"play") as play:
+        game.update_playing(1/60)
+        game.update_playing(1/60)
+        assert sum(call.args==("warn_projectile",) for call in play.call_args_list)==1
+    game.wave_pending_spawns = 0
+    game.minions.clear()
+    assert wave_status(game)[0]=="Pragas eliminadas" and "registros" in wave_status(game)[1]
+    finish_battle_goal(game)
+    assert "concluída" in wave_status(game)[1]
+    game._start_campaign_wave(3,record=False)
+    assert "Geada" in wave_status(game)[1]
+    game.quest.remaining = 0
+    assert wave_status(game)[1]=="Conclua o combate"
+    print("OK: avisos visuais/sonoros, contagem de pragas e objetivos obrigatórios no HUD.")
 
 
 def check_battle_resume(game):
@@ -307,8 +359,11 @@ def check_gate_replay(game, pygame):
             game._place_walker(path.fixture_x(0))
             assert path.interact(game) and path.annex_front(game)==0
         saved = game._run_data()
+        remaining = path.remaining(game)
+        front = path.annex_front(game)
         game.continue_saved_game(saved)
-        assert game.walkway.annex_front(game)==0 and game.walkway.remaining(game)==enemy_count
+        assert game.walkway.annex_front(game)==front and game.walkway.remaining(game)==remaining
+        assert game.walkway.dump(game)["patrols"]==saved["walkway"]["patrols"]
         if world==5:
             assert not game.walkway.fixture_due(0)
         finish_walkway(game)
@@ -1083,12 +1138,12 @@ def check(game, pygame, scenes):
                 for step in range(len(duel.pattern)):
                     assert duel.state=="warn" and duel.lead>=.85
                     assert duel.zones and duel.step==step
-                    duel.draw(game.world_surface,game.font_hud)
+                    duel.draw(game.world_surface)
                     duel.hud(game.screen,game.font_hud,640,120)
                     rects = [r.copy() for r in duel.zones]
                     duel.update(game,duel.timer+.001,safe)
                     assert duel.state=="strike" and duel.zones==rects
-                    duel.draw(game.world_surface,game.font_hud)
+                    duel.draw(game.world_surface)
                     duel.update(game,duel.timer+.001,safe)
                 assert duel.exposed and not duel.zones
                 duel.update(game,2,safe)
@@ -1582,6 +1637,7 @@ if __name__ == "__main__":
             check_hay_collision(game, pygame)
             check_gate_replay(game, pygame)
             check_battle_resume(game)
+            check_combat_warnings(game, pygame)
         finally:
             pygame.quit()
             os.chdir(original)
