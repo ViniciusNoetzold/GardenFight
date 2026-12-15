@@ -135,7 +135,9 @@ class CampaignPath:
         self.sectors = ANNEX_SECTORS[self.annex_id] if destination=="annex" else ()
         self.fixtures = ANNEX_OBJECTIVES.get(self.annex_id)
         self.fixture_mask = int(saved.get("fixture_mask",0)) if saved else 0
-        self.sync_time = 0.
+        self.sync_time = max(0.,min(2.3,float(saved.get("sync_time",0.)))) if saved else 0.
+        self.patrol_positions = {int(i):float(x) for i,x in saved.get("patrol_positions",{}).items()
+                                 if str(i).isdigit()} if saved else {}
         if self.annex_id==1:
             for i in range(len(self.sectors)):
                 self.platforms.append(ArenaPlatform(pygame.Rect(self.fixture_x(i)-55,
@@ -157,8 +159,8 @@ class CampaignPath:
         self.bonus_x = self.section + 465
         self.pending = dict.fromkeys(range(len(self.posts)), None)
         self.last_count = len(self.pending)
-        if saved is not None:
-            self.pending = {int(i): hp for i, hp in saved.get("patrols", {}).items()
+        if saved is not None and "patrols" in saved:
+            self.pending = {int(i): hp for i, hp in saved["patrols"].items()
                             if str(i).isdigit() and int(i) in self.pending}
             self.last_count = len(self.pending)
 
@@ -195,7 +197,11 @@ class CampaignPath:
         patrols = dict(self.pending)
         patrols.update((enemy.patrol, enemy.hp) for enemy in game.minions
                        if hasattr(enemy, "patrol"))
+        positions = dict(self.patrol_positions)
+        positions.update((enemy.patrol,round(enemy.x,1)) for enemy in game.minions if hasattr(enemy,"patrol"))
         return {"destination": self.destination, "x": round(game.player_x, 1), "patrols": patrols,
+                "patrol_positions": {i:positions[i] for i in patrols if i in positions},
+                "sync_time": round(self.sync_time,2),
                 "site": self.sites[0] if self.sites else None, "resolved": self.resolved,
                 "stop": self.stop, "ordered": self.ordered, "secret": self.secret, "collected": self.collected,
                 "camera_x": round(self.camera_x,1), "gate_enabled": self.gate_enabled,
@@ -382,7 +388,8 @@ class CampaignPath:
         mod = ("blindado","veloz","florido")[game.stage_index%3]
         if self.annex_id is not None:
             mod = ANNEX_PATROLS[self.annex_id][2]
-        game._spawn_path_patrol(index,self.posts[index],species,hp,elite=elite,
+        x = self.patrol_positions.pop(index,self.posts[index])
+        game._spawn_path_patrol(index,x,species,hp,elite=elite,
                                 elite_mod=mod if self.gate_enabled or self.destination=="annex" else "blindado")
 
     def update(self, game, dt):

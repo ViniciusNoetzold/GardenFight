@@ -1658,6 +1658,8 @@ class AtaqueAHortaGame:
         self.quest = Quest()
         self.duel = None
         self.path_pending = False
+        self.run_replay = False
+        self.retry_entry = None
         self.map_seed = random.getrandbits(30)
         self.map_event = None
         self.trail = None
@@ -1893,6 +1895,9 @@ class AtaqueAHortaGame:
         self.scene_line = 0
         self.state = "STORY_CUTSCENE"
         self._show_line()
+        incoming = key.startswith(("pre","mini")) or key in ("zero_pre","orchard_pre","melon_pre")
+        if self.campaign_phase=="BOSS" and self.boss_alive and incoming:
+            self.retry_entry = dict(self._run_data(),scene=key,line=0)
         self.checkpoint()
 
     def _show_line(self):
@@ -2004,11 +2009,12 @@ class AtaqueAHortaGame:
         else:
             self.start_challenge(route)
 
-    def start_challenge(self, route):
+    def start_challenge(self, route, replay=False):
         if not available(self.meta, route):
             return
         self.selected_mode = "CAMPAIGN"
         self._init_run_state(show_story=False)
+        self.run_replay = replay
         self.quest.set_route(self, route)
         self.attempt = None
         self.event_mgr.reset()
@@ -2082,6 +2088,7 @@ class AtaqueAHortaGame:
             self._place_walker(max(CampaignPath.START, min(path.exit_x - 25, x)))
         if not saved:
             path.camera_x = 0 if site or destination=="annex" else previous_camera.centerx - path.section/2
+        self.retry_entry = self._run_data()
         if saved is None:
             self.checkpoint(entry=destination=="annex")
 
@@ -2230,6 +2237,7 @@ class AtaqueAHortaGame:
             self.stage_banner_sub = f"{cfg['map_name']}  •  Derrote {cnt} inimigos!"
             self.stage_banner_timer = 2.1
 
+        self.retry_entry = self._run_data()
         if record:
             self.checkpoint(entry=True)
 
@@ -2530,12 +2538,19 @@ class AtaqueAHortaGame:
         if self.selected_mode != "CAMPAIGN" or self.lives <= 0 or self.pending_post:
             return
         data = self._run_data()
+        if self.retry_entry:
+            data["retry_entry"] = self.retry_entry
         if self.state == "STORY_CUTSCENE":
             data["scene"] = self.scene_key
             data["line"] = self.scene_line
-        if self.campaign_phase == "BOSS" and not self.boss_alive:
-            if self.state == "STORY_CUTSCENE" and self.scene_key.startswith(("post","won","zero_end","melon_end","orchard_end","orchard_song")):
-                data["after"] = self.scene_key
+        if self.campaign_phase=="BOSS" and not self.boss_alive:
+            scene = getattr(self,"scene_key","")
+            ending = (scene.startswith(("post","won","zero_end","melon_end","orchard_end","orchard_song"))
+                      or scene in ("fair","signal","true_end"))
+            if self.state=="STORY_CUTSCENE" and ending:
+                data["after"] = scene
+            elif ending:
+                data["boss_defeated"] = True
             else:
                 return
         if (self.state == "UPGRADE_DRAFT" or (self.inventory and self.inventory.return_state == "UPGRADE_DRAFT")) and not self.draft_after_callback:
@@ -2554,6 +2569,16 @@ class AtaqueAHortaGame:
             "merchant": self.register is not None,
             "attempt": self.attempt.dump() if self.attempt else None,
             "path_pending": self.path_pending,
+            "replay": self.run_replay,
+            "player_x": round(self.player_x,1),
+            "register_state": {
+                "remaining":self.register.remaining, "cooldown":self.register.cooldown,
+                "buff":self.register.buff, "index":self.register.index, "center":self.register.rect.center,
+            } if self.register else None,
+            "chests": [
+                {"x":round(chest.x,1),"boss":chest.is_boss,"exit":bool(chest.after_callback)}
+                for chest in self.arena_chests if self.selected_mode=="CAMPAIGN"
+            ],
             "map_seed": self.map_seed, "map_event": self.map_event,
             "trail": self.trail,
             "remaining": self.wave_pending_spawns + sum(getattr(m,"rebel",-1)<4 for m in self.minions),
@@ -2607,7 +2632,7 @@ class AtaqueAHortaGame:
 
     def save_current_game(self):
         self.checkpoint()
-        if self.quest.route!="orchard":
+        if not self.run_replay and self.quest.route!="orchard":
             self.save_summary = save_game_state(self._run_data())
         self.pause_feedback = "JOGO SALVO COM SUCESSO!"
         self.pause_feedback_timer = 2.4
@@ -2622,11 +2647,12 @@ class AtaqueAHortaGame:
             self.menu_feedback_timer = 2.8
             self.sfx.play("hit")
             return
-        self.selected_mode = data["selected_mode"]
+        self.selected_mode = data.get("selected_mode","CAMPAIGN")
         self.player_name = (str(data.get("player_name", "Jogador")).strip() or "Jogador")[:16]
         self.state = "PLAYING"
         self._init_run_state(keep_score=False, next_loop=False, show_story=False)
 
+        self.run_replay = bool(data.get("replay") or data.get("replay_boss"))
         self.map_seed = data.get("map_seed", self.map_seed)
         self.map_event = data.get("map_event")
         self.loop_num = max(1, int(data.get("loop_num", 1)))
@@ -2758,6 +2784,27 @@ class AtaqueAHortaGame:
 
         self.state = "PLAYING"
         if self.selected_mode == "CAMPAIGN":
+            if not self.walkway and "player_x" in data:
+                self._place_walker(max(38,min(self.WORLD_W-38,float(data["player_x"]))))
+            register = data.get("register_state")
+            if self.register and isinstance(register,dict):
+                self.register.remaining = max(0.,float(register.get("remaining",0.)))
+                self.register.cooldown = max(0.,float(register.get("cooldown",2.5)))
+                self.register.buff = max(0.,float(register.get("buff",0.)))
+                self.register.index = max(-1,min(2,int(register.get("index",-1))))
+                self.register.rect.center = register.get("center",self.register.rect.center)
+            for item in data.get("chests",[]):
+                x = max(90,min(self.WORLD_W-90,float(item["x"])))
+                callback = (lambda:self._enter_walkway("world")) if item.get("exit") else None
+                chest = ArenaChest(x,self._find_safe_floor_y(x),is_boss=item.get("boss",False),after_callback=callback)
+                chest.landed = True
+                self.arena_chests.append(chest)
+            if isinstance(data.get("retry_entry"),dict):
+                self.retry_entry = data["retry_entry"]
+            if data.get("boss_defeated"):
+                self.boss_alive = False
+                self.duel = None
+                self.stage_clear_timer = .6
             self.attempt = None
             if self.quest.route not in ("melon","orchard"):
                 self.attempt = stars.Attempt(self,eligible=bool(data.get("fresh_phase")))
@@ -2782,6 +2829,19 @@ class AtaqueAHortaGame:
         self.sfx.play("level_up")
         self._sync_campaign_music()
 
+    def _retry_campaign_section(self):
+        entry = self.retry_entry
+        if entry is None:
+            entry = self._run_data()
+            for key in ("remaining","elites_left","mission_left","guide","crates","battle","chests",
+                        "seal_used","seal_hp","attempt"):
+                entry.pop(key,None)
+            if self.campaign_phase=="BOSS":
+                entry["boss_hp"] = self.boss_max_hp
+        self.continue_saved_game(dict(entry,lives=entry["max_lives"],replay=self.run_replay,
+                                      retry_entry=entry,fresh_phase=self.campaign_phase=="WAVES"))
+        self.checkpoint()
+
     def start_new_game(self, continue_loop=False):
         if self.state=="VICTORY" and self.quest.route=="orchard" and continue_loop:
             self.story_menu.open(self)
@@ -2790,7 +2850,10 @@ class AtaqueAHortaGame:
         if self.selected_mode == "CAMPAIGN" and self.state == "MENU":
             self.story_menu.open(self)
             return
-        if self.quest.route and self.state in ("GAME_OVER", "VICTORY", "PAUSED") and not continue_loop:
+        if self.selected_mode=="CAMPAIGN" and self.state in ("GAME_OVER","PAUSED") and not continue_loop:
+            self._retry_campaign_section()
+            return
+        if self.quest.route and self.state=="VICTORY" and not continue_loop:
             phase = phase_number(self.campaign_wave)-1
             if self.quest.route=="orchard" and self.state!="VICTORY":
                 start=self.story_menu.data.get("orchard_starts",{}).get(str(phase))
@@ -2802,9 +2865,6 @@ class AtaqueAHortaGame:
                 self.continue_saved_game(dict(saved,fresh_phase=True))
             else:
                 self.start_challenge(self.quest.route)
-            return
-        if self.selected_mode == "CAMPAIGN" and self.state in ("GAME_OVER","PAUSED"):
-            self.story_menu.select(self, self.stage_index*3 + phase_number(self.campaign_wave)-1)
             return
         clean_name = self.player_name.strip()
         if not clean_name:
@@ -2900,7 +2960,7 @@ class AtaqueAHortaGame:
         self.sfx.set_biome_ambience(None)
         self.last_run_gave_up = bool(gave_up)
         self.pause_confirm_give_up = False
-        if not self.quest.route or (self.save_summary or {}).get("route") == self.quest.route:
+        if not self.run_replay and (not self.quest.route or (self.save_summary or {}).get("route")==self.quest.route):
             clear_save_game()
             self.save_summary = None
         self.sfx.play("gameover")
@@ -2921,7 +2981,7 @@ class AtaqueAHortaGame:
         self.sfx.set_dynamic_layer(None)
         self.sfx.set_biome_ambience(None)
         self.last_run_gave_up = False
-        if not self.quest.route or (self.save_summary or {}).get("route") == self.quest.route:
+        if not self.run_replay and (not self.quest.route or (self.save_summary or {}).get("route")==self.quest.route):
             clear_save_game()
             self.save_summary = None
         self.sfx.play("boss_defeat")
@@ -7258,8 +7318,15 @@ class AtaqueAHortaGame:
         match_hud.footer(self,surface)
 
     # --- Menu Principal (HUB Animado + Seletor de Modos) ---
+    def _menu_save(self):
+        manual = self.save_summary
+        campaign = self.story_menu.data.get("last")
+        if campaign and (self.selected_mode=="CAMPAIGN" or not manual or manual.get("selected_mode")=="CAMPAIGN"):
+            return campaign
+        return manual
+
     def _menu_rects(self):
-        return self.menu_scene.get_rects(has_save=self.save_summary is not None)
+        return self.menu_scene.get_rects(has_save=self._menu_save() is not None)
 
     def _is_important_floating_text(self, txt):
         """No modo Texto Clean, mostra apenas números de dano e mensagens importantes de combate."""
@@ -7342,7 +7409,7 @@ class AtaqueAHortaGame:
             is_fullscreen=self.is_fullscreen,
             animations_enabled=self.settings.get("animations_enabled", True),
             particles_enabled=self.settings.get("particles_enabled", True),
-            save_info=self.save_summary,
+            save_info=self._menu_save(),
             spoils_balance=self.meta.get("spoils", 0),
             prep_summary=prep_summary,
             trophy_count=(ach_done, ach_tot),
@@ -7574,7 +7641,8 @@ class AtaqueAHortaGame:
         draw_pixel_button(self.screen, r["settings"], "CONFIG", self.font_btn, hovered=r["settings"].collidepoint(mouse), style="wood")
         fs_txt = "MODO JANELA (F11)" if self.is_fullscreen else "TELA CHEIA (F11)"
         draw_pixel_button(self.screen, r["fullscreen"], fs_txt, self.font_btn, hovered=r["fullscreen"].collidepoint(mouse), style="cyan")
-        draw_pixel_button(self.screen, r["restart"], "REINICIAR", self.font_btn, hovered=r["restart"].collidepoint(mouse), style="wood")
+        restart = "REJOGAR TRECHO" if self.selected_mode=="CAMPAIGN" else "REINICIAR"
+        draw_pixel_button(self.screen,r["restart"],restart,self.font_btn,hovered=r["restart"].collidepoint(mouse),style="wood")
         gu_txt = "CONFIRMAR?" if self.pause_confirm_give_up else "DESISTIR"
         draw_pixel_button(self.screen, r["give_up"], gu_txt, self.font_btn, hovered=(not self.pause_confirm_menu and r["give_up"].collidepoint(mouse)), style="red")
         if self.selected_mode=="CAMPAIGN":
@@ -7923,7 +7991,7 @@ class AtaqueAHortaGame:
                 self.story_menu.update(self, dt)
             self._sync_campaign_music(dt)
             anim_on = self.settings.get("animations_enabled", True)
-            has_save = self.save_summary is not None
+            has_save = self._menu_save() is not None
             if self.state == "NICK_SETUP":
                 self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                 self.draw_nick_setup()
@@ -8069,7 +8137,7 @@ class AtaqueAHortaGame:
     def _handle_menu_event(self, evento):
         menu = self.menu_scene
         menu.mode = self.selected_mode
-        keys = menu.destinations(self.save_summary is not None)
+        keys = menu.destinations(self._menu_save() is not None)
         action = None
         if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
@@ -8129,7 +8197,7 @@ class AtaqueAHortaGame:
             self.open_encyclopedia("MENU",tab="TROPHIES")
         elif action=="continue_save":
             menu.focus = None
-            self.continue_saved_game()
+            self.continue_saved_game(self._menu_save())
         elif action=="play":
             menu.focus = None
             self.start_new_game()
@@ -8231,6 +8299,10 @@ class AtaqueAHortaGame:
                 self.sfx.play("click")
 
     def _handle_playing_event(self, evento):
+        if (self.selected_mode=="CAMPAIGN" and evento.type==pygame.MOUSEBUTTONDOWN
+                and evento.button==1 and match_hud.MAP.collidepoint(self.to_virtual_pos(evento.pos))):
+            self._go_to_campaign_map()
+            return
         if self.entrance_time is not None:
             if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
                 self.entrance_time = None
@@ -8290,10 +8362,6 @@ class AtaqueAHortaGame:
                         if button.collidepoint(pos):
                             self.walkway.interact(self,i)
                             return
-            if (evento.button==1 and self.selected_mode=="CAMPAIGN"
-                    and match_hud.MAP.collidepoint(self.to_virtual_pos(evento.pos))):
-                self._go_to_campaign_map()
-                return
             if evento.button == 1 and match_hud.PAUSE.collidepoint(self.to_virtual_pos(evento.pos)):
                 self._handle_playing_event(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
                 return

@@ -180,6 +180,10 @@ class GamepadManager:
             return pygame.K_v
         if state=="STORY_MAP" and b==6:
             return pygame.K_9
+        if state=="STORY_MAP" and b==3:
+            return pygame.K_c
+        if state=="STORY_MAP" and b==9:
+            return pygame.K_t
         if b == 0:  # A / Cross
             if state == "MENU":
                 return "CONFIRM_CLICK"

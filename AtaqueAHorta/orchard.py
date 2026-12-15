@@ -53,9 +53,14 @@ def page(menu,g):
     title(guide,g.font_body,640,557)
     saved=menu.data.get("orchard")
     can_resume=bool(saved and not saved.get("complete"))
+    if can_resume:
+        from story_menu import checkpoint_label
+        resume = "Continuar • "+checkpoint_label(saved).split(" • ",1)[-1]+" [C]"
+    else:
+        resume = "Continuar no Pomar [C]"
     equipped=g.meta.get("equipped_relic")=="brass_key"
     for box,label,enabled in [(BACK,"Voltar [Esc]",True),(KEY,("Guardar" if equipped else "Equipar")+" Chave de Latão [E]" if g.meta["orchard_clear"] else "Vença a Sentinela para obter a Chave de Latão",g.meta["orchard_clear"]),
-                               (RESUME,"Continuar no Pomar [C]",can_resume)]:
+                               (RESUME,resume,can_resume)]:
         draw_pixel_button(s,box,label,g.font_body,hovered=box.collidepoint(mouse),disabled=not enabled,style="green" if box==RESUME else "wood")
     if g.meta["orchard_clear"]:
         title("Chave de Latão   •   Abrir um baú concede escudo e 25 de carga da Ultimate. Equipe antes de iniciar uma partida.",g.font_small,640,683,COL_CYAN)
@@ -84,9 +89,9 @@ def menu_event(menu,g,e):
     for i,r in enumerate(CARDS):
         if r.collidepoint(click) or k==pg.K_1+i or (k in (pg.K_RETURN,pg.K_SPACE) and menu.orchard==i):
             if i==0:
-                g.start_challenge("orchard")
+                g.start_challenge("orchard",replay=bool(saved))
             elif str(i) in menu.data.get("orchard_starts",{}):
-                g.continue_saved_game(menu.data["orchard_starts"][str(i)])
+                g.continue_saved_game(dict(menu.data["orchard_starts"][str(i)],replay=bool(saved)))
 
 
 def begin_wave(g):

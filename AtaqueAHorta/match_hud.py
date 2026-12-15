@@ -127,6 +127,8 @@ def header(g,s):
     if g.selected_mode=="CAMPAIGN":
         pygame.draw.rect(s,LINE,MAP,1,border_radius=6)
         label(s,g.font_small,"MAPA",*MAP.center,COL_GOLD)
+        if g.run_replay:
+            label(s,g.font_small,"REPLAY",1148,86,COL_GOLD)
     col = (255,150,197) if g.settings.get("show_aim_line",True) else COL_MUTED
     x,y = AIM.centerx,24
     pygame.draw.circle(s,col,(x,y),7,2)

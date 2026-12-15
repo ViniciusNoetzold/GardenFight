@@ -1,5 +1,12 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.5.2 — Retomada da História
+
+- Voltar ao mapa funciona nas ondas, travessias e arenas de chefes. O botão Continuar indica qual etapa será retomada.
+- As partidas de replay têm um ponto de retomada próprio, separado do progresso principal. Rejogar trecho na pausa reinicia o trecho atual.
+- Os checkpoints preservam a posição em solo seguro, os objetivos das ondas, as patrulhas e os mecanismos das travessias, a vida do chefe e os baús pendentes.
+- Saves anteriores continuam abrindo com os campos de progresso que já registravam. Veja o próximo passo em [Onde paramos](STATUS.md).
+
 ## Campanha v4.5.1 — Avisos de combate
 
 - Ácido, fogo, raízes, pilares, disparos anunciados e varreduras têm formas e sons próprios. A barra do aviso mostra quanto tempo falta até o ataque.

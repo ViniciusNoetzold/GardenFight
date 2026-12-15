@@ -189,13 +189,13 @@ def check_map_and_notices(game, pygame):
     with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
         game._handle_playing_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=match_hud.MAP.center))
     assert game.state=="STORY_MAP"
-    saved=game.story_menu.data["last"]
+    saved=game.story_menu.data["replay"]
     assert saved["walkway"]["ordered"] and saved["walkway"]["stop"]==0
     game.continue_saved_game(saved)
     game._place_walker(game.walkway.site_x)
     assert game.walkway.interact(game)
     assert game.walkway.stop==1
-    game.continue_saved_game(game.story_menu.data["last"])
+    game.continue_saved_game(game.story_menu.data["replay"])
     assert game.walkway.stop==1 and game.walkway.site==(1,1)
     quest = Quest()
     quest.mission,quest.remaining = "ice",9
@@ -261,6 +261,103 @@ def check_combat_warnings(game, pygame):
     print("OK: avisos visuais/sonoros, contagem de pragas e objetivos obrigatórios no HUD.")
 
 
+def check_campaign_navigation(game, pygame):
+    from unittest.mock import patch
+    import match_hud
+    from story_menu import ANNEX_NODES, StoryMenu, checkpoint_label
+
+    game.selected_mode="CAMPAIGN"
+    game.state="PLAYING"
+    game._init_run_state(show_story=False)
+    menu=game.story_menu
+    menu.data={"starts":{},"last":None}
+    game._start_campaign_stage(3,show_story=False)
+    game._start_campaign_wave(2,record=False)
+    game.lives = 3
+    game._place_walker(660)
+    game._place_walker(game.quest.battle.positions[0])
+    game._garden_action()
+    game._place_walker(660)
+    active_x=game.player_x
+    def key(k):
+        game.story_menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=k))
+    def back():
+        with patch.object(game,"to_virtual_pos",side_effect=lambda pos:pos):
+            event=pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=match_hud.MAP.center)
+            game._handle_playing_event(event)
+        assert game.state=="STORY_MAP"
+        game.story_menu.draw(game)
+
+    back()
+    assert "Onda 2/5" in checkpoint_label(menu.data["last"])
+    key(pygame.K_c)
+    assert game.player_x==active_x and game.lives==3 and game.quest.battle.step==1
+    game.state="PAUSED"
+    game.start_new_game()
+    assert game.campaign_wave==2 and game.quest.battle.step==0
+    game._enter_walkway("annex")
+    path=game.walkway
+    game._place_walker(path.posts[0]-200)
+    path.spawn_guard(game,0)
+    enemy=game.minions[0]
+    enemy.hp -= 5
+    enemy.x += 30
+    patrol=path.dump(game)
+    back()
+    assert "4-5" in checkpoint_label(menu.data["last"])
+    key(pygame.K_c)
+    assert game.walkway.dump(game)==patrol
+    back()
+    before=menu.data["last"]
+    with patch.object(game,"to_virtual_pos",side_effect=lambda pos:pos):
+        for pos in (ANNEX_NODES[3],menu.play_phase.center):
+            menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=pos))
+    assert game.run_replay and game.walkway.remaining(game)>0 and menu.data["last"]==before
+    game._place_walker(1350)
+    back()
+    # Simula fechar e reabrir antes de escolher os botões de retomada.
+    game.story_menu=menu=StoryMenu(game)
+    menu.open(game)
+    key(pygame.K_t)
+    assert game.run_replay and game.player_x==1350
+    back()
+    key(pygame.K_c)
+    assert not game.run_replay and game.walkway.dump(game)["patrols"]==patrol["patrols"]
+
+    game._init_run_state(show_story=False)
+    game._start_campaign_wave(5,record=False)
+    game._load_stage(3,announce=False)
+    game._scene("pre4")
+    game._finish_scene(skip=True)
+    game.boss_hp = game.boss_max_hp//2
+    original_hp=game.boss_hp
+    back()
+    key(pygame.K_c)
+    assert game.boss_hp==original_hp
+    back()
+    key(pygame.K_b)
+    assert game.run_replay and game.boss_hp==game.boss_max_hp
+    game._finish_scene(skip=True)
+    back()
+    key(pygame.K_c)
+    assert not game.run_replay and game.boss_hp==original_hp
+
+    legacy=game._run_data()
+    for name in ("player_x","retry_entry","chests","replay","register_state"):
+        legacy.pop(name,None)
+    legacy["campaign_phase"]="WAVES"
+    legacy["campaign_wave"]=2
+    legacy.pop("battle",None)
+    legacy["remaining"]=2
+    menu.data["last"]=legacy
+    menu.flush(game)
+    game.story_menu=StoryMenu(game)
+    game.story_menu.open(game)
+    key(pygame.K_c)
+    assert game.wave_pending_spawns==2 and game.quest.battle.step==0 and not game.run_replay
+    print("OK: Voltar ao mapa, Continuar, Rejogar, retomada separada e saves legados.")
+
+
 def check_battle_resume(game):
     game.selected_mode = "CAMPAIGN"
     game._init_run_state(show_story=False)
@@ -295,6 +392,7 @@ def check_gate_replay(game, pygame):
 
     menu = game.story_menu
     menu.open(game)
+    original = menu.data["last"]
     menu.world = 2
     with patch.object(game,"to_virtual_pos",side_effect=lambda pos: pos):
         menu.event(game,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=atlas_layout(menu.world)[3]))
@@ -308,7 +406,8 @@ def check_gate_replay(game, pygame):
     enemy=game.minions[0]
     enemy.hp-=5
     game.checkpoint()
-    game.continue_saved_game(menu.data["last"])
+    assert menu.data["last"]==original
+    game.continue_saved_game(menu.data["replay"])
     game.walkway.gate_delay=0
     game.update_playing(1/60)
     assert game.walkway.gate_front(game)==1
@@ -328,7 +427,8 @@ def check_gate_replay(game, pygame):
         enemy_count=game.walkway.remaining(game)
         assert enemy_count==len(ANNEX_POSTS[world])
         game.checkpoint()
-        game.continue_saved_game(menu.data["last"])
+        assert menu.data["last"]==original
+        game.continue_saved_game(menu.data["replay"])
         assert game.walkway.destination=="annex" and game.walkway.remaining(game)==enemy_count
 
         path = game.walkway
@@ -1426,7 +1526,7 @@ def check(game, pygame, scenes):
 
     for idx in (1,2):
         for choice in range(3):
-            menu.select(game,idx)
+            menu.select(game,idx,replay=False)
             game.score=800
             game.lives=2
             game.super_charge=0
@@ -1460,13 +1560,13 @@ def check(game, pygame, scenes):
                     assert game.super_charge==game.super_max
             game._sync_campaign_music()
             assert game.track=="bom_broto.wav" and pygame.mixer.music.get_busy()
-    menu.select(game,2)
+    menu.select(game,2,replay=False)
     game.score=0
     visit_single_legacy_site(2,0)
     game._place_walker(game.walkway.site_x)
     assert not game.walkway.interact(game,0)
     finish_walkway(game,1)
-    menu.select(game,2)
+    menu.select(game,2,replay=False)
     menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
     assert menu.fork is None and game.path_pending
     game.continue_saved_game(StoryMenu(game).data["last"])
@@ -1478,7 +1578,7 @@ def check(game, pygame, scenes):
     finish_walkway(game)
     assert game.has_shield and not game.path_pending
     game.settings["animations_enabled"]=True
-    game.story_menu.select(game, 10)
+    game.story_menu.select(game,10,replay=False)
     assert game.stage_index==3 and game.campaign_wave==3
     assert game.path_pending
     game.story_menu.visit(game)
@@ -1531,7 +1631,7 @@ def check(game, pygame, scenes):
     game.attempt.count("air",2)
     game.attempt.finish(game)
     assert game.meta["spoils"]==balance+36 and stars.total(game)==3
-    menu.select(game,2)
+    menu.select(game,2,replay=False)
     assert not menu.secret_open(game) and game.path_pending
     game.meta["phase_stars"]["1"]=5
     assert stars.secret(game,0)
@@ -1558,6 +1658,8 @@ def check(game, pygame, scenes):
         assert stars.mask(game,i)==7
     assert stars.total(game)==63 and len(load_meta_progress()["phase_stars"])==21
     assert game.gamepad.map_ui_button(2,"STORY_MAP")==pygame.K_r
+    assert game.gamepad.map_ui_button(3,"STORY_MAP")==pygame.K_c
+    assert game.gamepad.map_ui_button(9,"STORY_MAP")==pygame.K_t
     game.meta = normalize_meta_progress({"spoils":98})
     stars.migrate(game,{"furthest":5})
     assert stars.total(game)==5 and game.meta["spoils"]==98
@@ -1638,6 +1740,7 @@ if __name__ == "__main__":
             check_gate_replay(game, pygame)
             check_battle_resume(game)
             check_combat_warnings(game, pygame)
+            check_campaign_navigation(game, pygame)
         finally:
             pygame.quit()
             os.chdir(original)

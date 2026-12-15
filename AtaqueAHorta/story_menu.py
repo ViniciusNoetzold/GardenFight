@@ -21,7 +21,31 @@ PATH = "campanha.json"
 
 
 def slot(data):
-    return data["stage_index"]*3 + phase_number(data["campaign_wave"])-1
+    return int(data.get("stage_index",0))*3 + phase_number(int(data.get("campaign_wave",1)))-1
+
+
+def checkpoint_label(data):
+    world = int(data.get("stage_index",0))
+    wave = int(data.get("campaign_wave",1))
+    place = f"{world+1}-{phase_number(wave)}"
+    if data.get("route"):
+        place = {"zero":"Canteiro Zero","orchard":"Pomar","melon":"Feira"}.get(data["route"],place)
+    walkway = data.get("walkway") or {}
+    if walkway.get("destination")=="annex":
+        return f"{place} • Expedição" if data.get("route") else f"{world+1}-5 • Expedição"
+    if walkway.get("gate_opened"):
+        return f"{world+1}-4 • Defesa do Portão"
+    if data.get("path_pending"):
+        target = "Escolha da trilha"
+    elif data.get("scene") or data.get("after"):
+        target = "Diálogo"
+    elif data.get("campaign_phase")=="BOSS":
+        target = "Mini-chefe" if data.get("fight") and not data.get("route") else "Chefe"
+    elif data.get("campaign_phase") in ("TRAVEL","EXIT"):
+        target = "Trilha" if walkway.get("site") else "Travessia"
+    else:
+        target = f"Onda {wave}/5"
+    return f"{place} • {target}"
 
 
 INK = (60, 39, 28)
@@ -133,6 +157,7 @@ class StoryMenu:
         self.maps = {}
         self.book = False
         self.secret_node = pygame.Rect(904,82,310,27)
+        self.replay_button = pygame.Rect(481,84,411,31)
         self.icons = [crop_and_scale(cfg["frames"][0], 33) for cfg in game.boss_configs]
         self.bosses = [crop_and_scale(cfg["frames"][0], 68) for cfg in game.boss_configs]
 
@@ -143,6 +168,10 @@ class StoryMenu:
         self.play_phase = pygame.Rect(960,568,254,44)
 
     def write(self, game, data, entry=False):
+        if data.get("replay"):
+            self.data["replay"] = data
+            self.flush(game)
+            return
         if data.get("route"):
             if data["route"]=="orchard" and data.get("scene") in orchard.SCENES and not data.get("line"):
                 idx = orchard.SCENES.index(data["scene"])
@@ -169,6 +198,9 @@ class StoryMenu:
                     bosses[str(idx//3)] = dict(data, lives=data["max_lives"], boss_hp=game.boss_max_hp)
             self.data["last"] = data
             self.data["furthest"] = max(idx, self.data.get("furthest", 0))
+        self.flush(game)
+
+    def flush(self, game):
         try:
             with open(PATH+".tmp","w",encoding="utf8") as f:
                 json.dump(self.data, f, ensure_ascii=False)
@@ -189,7 +221,7 @@ class StoryMenu:
         previous = self.data["starts"].get(str(idx))
         if not previous or data["xp_level"] >= previous["xp_level"]:
             self.data["starts"][str(idx)] = data
-        self.write(game, self.data.get("last") or data)
+        self.flush(game)
 
     def limit(self, game):
         last = self.data.get("last")
@@ -243,19 +275,28 @@ class StoryMenu:
             self.village.update(g,dt)
         self.elapsed += dt
 
-    def select(self, g, index):
+    def phase_replays(self,g,index):
+        last = self.data.get("last")
+        return bool(stars.mask(g,index)&stars.CLEAR or index<self.limit(g)
+                    or (last and slot(last)==index))
+
+    def select(self, g, index, replay=None):
         if not 0 <= index <= self.limit(g):
             return
         world, phase = divmod(index,3)
+        if replay is None:
+            replay = self.phase_replays(g,index)
         g.star_result = None
         start = self.data["starts"].get(str(index))
         g.state = "PLAYING"
         if start:
-            g.continue_saved_game(dict(start, path_pending=False, map_event=None, fresh_phase=True))
+            g.continue_saved_game(dict(start,path_pending=False,map_event=None,fresh_phase=True,replay=replay))
         else:
             g._init_run_state(show_story=False)
-            g.stage_index = world
-            g._start_campaign_wave(WAVES[phase][0], record=False)
+            g.run_replay = replay
+            g._start_campaign_stage(world,show_story=False)
+            if phase:
+                g._start_campaign_wave(WAVES[phase][0],record=False)
         if phase:
             self.crossroads(g)
         else:
@@ -271,14 +312,14 @@ class StoryMenu:
             if not self.zero_open(g,self.row):
                 return
             if self.row==0:
-                g.start_challenge("zero")
+                g.start_challenge("zero",replay=bool(self.data.get("zero")))
             else:
                 saved = self.data.get("zero_starts",{}).get(str(self.row))
                 if saved:
-                    g.continue_saved_game(dict(saved,fresh_phase=True))
+                    g.continue_saved_game(dict(saved,fresh_phase=True,replay=bool(self.data.get("zero"))))
                 else:
                     # Fases concluídas em versões que ainda não guardavam entradas do Canteiro Zero.
-                    g.start_challenge("zero")
+                    g.start_challenge("zero",replay=bool(self.data.get("zero")))
                     g.dialogue_voice.stop()
                     g.state="PLAYING"
                     g._start_campaign_wave(WAVES[self.row][0])
@@ -371,7 +412,7 @@ class StoryMenu:
             if key in (pygame.K_RETURN,pygame.K_SPACE):
                 self.play_selection(g)
                 return
-            action = {pygame.K_j:"diary",pygame.K_c:"resume",pygame.K_b:"boss"}.get(key)
+            action = {pygame.K_j:"diary",pygame.K_c:"resume",pygame.K_b:"boss",pygame.K_t:"replay"}.get(key)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             pos = g.to_virtual_pos(event.pos)
             nodes,forks,_,gate,hidden = atlas_layout(self.world)
@@ -446,7 +487,10 @@ class StoryMenu:
                         self.preview_gate = False
                         self.preview_annex = False
                     return
-            action = next((k for k,r in self.buttons.items() if r.collidepoint(pos)),None)
+            if self.replay_button.collidepoint(pos) and self.data.get("replay"):
+                action = "replay"
+            else:
+                action = next((k for k,r in self.buttons.items() if r.collidepoint(pos)),None)
             if hit(nodes[3],pos,55):
                 action = "boss"
         if action == "back":
@@ -455,8 +499,10 @@ class StoryMenu:
             g.open_encyclopedia("STORY_MAP","DIARY")
         elif action == "resume" and self.data.get("last"):
             g.continue_saved_game(self.data["last"])
+        elif action == "replay" and self.data.get("replay"):
+            g.continue_saved_game(self.data["replay"])
         elif action == "boss" and str(self.world) in self.data.get("bosses",{}):
-            g.continue_saved_game(dict(self.data["bosses"][str(self.world)],replay_boss=True))
+            g.continue_saved_game(dict(self.data["bosses"][str(self.world)],replay=True,replay_boss=True))
             g._scene(f"pre{self.world+1}")
 
     def play_selection(self,g):
@@ -465,8 +511,10 @@ class StoryMenu:
             if saved:
                 if self.preview_annex:
                     patrols = dict.fromkeys(range(len(ANNEX_POSTS[self.world])))
-                    saved = dict(saved,walkway=dict(saved["walkway"],patrols=patrols))
-                g.continue_saved_game(saved)
+                    saved = dict(saved,walkway=dict(saved["walkway"],patrols=patrols,
+                                                     patrol_positions={},fixture_mask=0,sync_time=0.))
+                g.continue_saved_game(dict(saved,replay=True,retry_entry=None))
+                g.checkpoint()
             return
         choice = self.preview_route
         self.select(g,self.focus)
@@ -528,7 +576,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.5.1",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.5.2",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse)
@@ -625,6 +673,13 @@ class StoryMenu:
             hand |= hover
             draw_pixel_button(s,self.secret_node,"PAVILHÃO DA FEIRA" if route=="melon" else "7   CANTEIRO ZERO",
                               g.font_small,hovered=hover,style="gold" if route=="melon" else "green")
+        pad = g.gamepad.using_gamepad
+        replay = self.data.get("replay")
+        if replay and not self.fork:
+            hover = self.replay_button.collidepoint(mouse)
+            hand |= hover
+            draw_pixel_button(s,self.replay_button,f"RETOMAR REPLAY   {checkpoint_label(replay)}   [{'RS' if pad else 'T'}]",
+                              g.font_small,hovered=hover,style="wood")
         if animated and t < .38:
             edge = int(46+584*(1-t/.38)**3)
             for x,w in ((36,edge-36),(1280-edge,edge-36)):
@@ -662,36 +717,19 @@ class StoryMenu:
                     hint += "    •    Conclua a fase anterior"
             text(hint,g.font_body,492,590)
             enabled = gate_saved if self.preview_gate else self.focus<=limit
-            command = "JOGAR ETAPA [ENTER]" if self.preview_gate else (
-                "SEGUIR TRILHA [ENTER]" if self.focus%3 else "JOGAR FASE [ENTER]")
+            if self.preview_gate:
+                command = "REJOGAR ETAPA [ENTER]"
+            elif self.phase_replays(g,self.focus):
+                command = "REJOGAR FASE [ENTER]"
+            else:
+                command = "SEGUIR TRILHA [ENTER]" if self.focus%3 else "JOGAR FASE [ENTER]"
             hand |= enabled and self.play_phase.collidepoint(mouse)
             draw_pixel_button(s,self.play_phase,command,
                               g.font_body,hovered=self.play_phase.collidepoint(mouse),disabled=not enabled,style="green")
             last = self.data.get("last")
-            resume = "SEM PARTIDA SALVA"
-            if last:
-                idx = slot(last)
-                if last.get("path_pending"):
-                    target = "ROTA"
-                elif last.get("after") or last.get("scene"):
-                    target = "CENA"
-                elif last["campaign_phase"] == "BOSS":
-                    target = "CHEFE"
-                elif last["campaign_phase"] in ("TRAVEL", "EXIT"):
-                    target = "CAMINHO"
-                    walkway = last.get("walkway") or {}
-                    if walkway.get("destination")=="annex":
-                        idx = None
-                        target = f"{last['stage_index']+1}-5   •   EXPEDIÇÃO"
-                else:
-                    target = f"ONDA {last['campaign_wave']}"
-                phase_id = f"{idx//3+1}-{idx%3+1}   •   " if idx is not None else ""
-                resume = f"CONTINUAR  {phase_id}{target}   •   NV. {last['xp_level']}  [C]"
+            resume = (f"CONTINUAR   {checkpoint_label(last)}   [{'Y' if pad else 'C'}]" if last
+                      else "SEM PARTIDA SALVA")
             hand |= destination_tile(village.ENTRY,"village","Vila","Refúgio","V",(128,218,165))
-            if last:
-                gate = (last.get("walkway") or {}).get("gate_opened")
-                stage, phase = (idx//3+1,4) if gate else (idx//3+1,idx%3+1)
-                resume=f"CONTINUAR  {stage}-{phase}  •  {'PORTÃO' if gate else target}  [C]"
             hand |= destination_tile(orchard.BUTTON,"orchard","Pomar","História extra","9",(255,195,114))
             for k,txt in (("diary","DIÁRIO [J]"),("resume",resume)):
                 box = self.buttons[k]
