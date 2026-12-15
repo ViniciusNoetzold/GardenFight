@@ -85,6 +85,9 @@ RELIC_DEFS = [
 
 RELIC_BY_ID = {r["id"]: r for r in RELIC_DEFS}
 # Liberada no Pomar. Não entra no sorteio diário.
+RELIC_BY_ID["well_echo"] = dict(id="well_echo",name="Eco do Poço",tag="VILA",
+    bonus="Uma reação elemental recarrega 4 de Ultimate.",
+    tradeoff="O eco precisa de 2 segundos entre ativações.",accent=COL_CYAN)
 RELIC_BY_ID["brass_key"] = dict(id="brass_key", name="Chave de Latão", tag="POMAR",
     bonus="Cada baú concede escudo e 25 de carga da Ultimate.",
     tradeoff="Equipe ou guarde no mapa do Pomar.", accent=COL_GOLD)
@@ -386,6 +389,13 @@ ACHIEVEMENT_DEFS = [
     },
 ]
 
+ACHIEVEMENT_DEFS.extend([
+    dict(id="bell_keeper",name="A terceira nota",desc="Recupere a fita e restaure o sino da Vila.",
+         target=2,reward_spoils=0,reward_skin=None,
+         progress_fn=lambda m,r:len(set(m.get("village",())) & {"bell","tape"})),
+    dict(id="village_lights",name="Luzes na janela",desc="Conclua os quatro objetivos da Vila.",
+         target=4,reward_spoils=0,reward_skin=None,progress_fn=lambda m,r:len(m.get("village",())))
+])
 ACHIEVEMENT_BY_ID = {a["id"]: a for a in ACHIEVEMENT_DEFS}
 
 
@@ -479,9 +489,11 @@ class RunPrepUI:
         relics = list(RELIC_DEFS)
         if meta and meta.get("orchard_clear"):
             relics.append(RELIC_BY_ID["brass_key"])
-        rh = 52 if len(relics)>7 else 60
+        if meta and {"bell","tape"}.issubset(meta.get("village",())):
+            relics.append(RELIC_BY_ID["well_echo"])
+        rh = 46 if len(relics)>8 else 52 if len(relics)>7 else 60
         for idx, relic in enumerate(relics):
-            r_rect = pygame.Rect(left_box.left + 12, ry + idx * (rh + 4), left_box.width - 24, rh)
+            r_rect = pygame.Rect(left_box.left + 12, ry + idx * (rh + (3 if rh==46 else 4)), left_box.width - 24, rh)
             relic_cards.append({"relic": relic, "rect": r_rect})
 
         plague_rows = []
@@ -615,7 +627,7 @@ class RunPrepUI:
                 f"{rel['name']}  [{rel['tag']}]",
                 fonts["small"],
                 COL_GOLD if is_sel else rel["accent"],
-                (rr.left + 16, rr.top + (1 if rr.h==52 else 4)),
+                (rr.left + 16, rr.top + (0 if rr.h==46 else 1 if rr.h==52 else 4)),
                 offset=1,
             )
             if is_sel:
@@ -624,11 +636,11 @@ class RunPrepUI:
                     "EQUIPADA",
                     fonts["small"],
                     COL_GREEN_LIGHT,
-                    (rr.right - 82, rr.top + (1 if rr.h==52 else 4)),
+                    (rr.right - 82, rr.top + (0 if rr.h==46 else 1 if rr.h==52 else 4)),
                     offset=1,
                 )
-            draw_text_outlined(surface, rel["bonus"], fonts["small"], COL_CREAM, (rr.left + 16, rr.top + (17 if rr.h==52 else 22)), offset=1)
-            draw_text_outlined(surface, rel["tradeoff"], fonts["small"], COL_MUTED if rel["id"] == "none" else (246, 174, 152), (rr.left + 16, rr.top + (33 if rr.h==52 else 40)), offset=1)
+            draw_text_outlined(surface, rel["bonus"], fonts["small"], COL_CREAM, (rr.left + 16, rr.top + (15 if rr.h==46 else 17 if rr.h==52 else 22)), offset=1)
+            draw_text_outlined(surface, rel["tradeoff"], fonts["small"], COL_MUTED if rel["id"] == "none" else (246, 174, 152), (rr.left + 16, rr.top + (29 if rr.h==46 else 33 if rr.h==52 else 40)), offset=1)
 
         # --- Coluna Direita: Níveis de Praga ---
         rb = lay["right_box"]

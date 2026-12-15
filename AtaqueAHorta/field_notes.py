@@ -1,5 +1,7 @@
 """Primeira linha na carta, anotação completa no inventário."""
 NOTES = {
+    "well_echo": ("O sino tocou com o badalo no bolso de Cida.",
+                  "K-7 baixou um balde vazio. Quando puxou a corda, a fita já estava rodando. Do fundo veio a voz de Tonico, menino ainda, pedindo para subir."),
     "brass_key": ("A chave canta quando passa pelos dentes de uma engrenagem.",
                   "Sete riscos, sete notas. K-7 sabe assobiar seis. Na última ele sempre espera uma resposta da cozinha."),
     "firefly": ("Às seis, Tonico acendia a varanda. Mesmo quando não vinha ninguém.",

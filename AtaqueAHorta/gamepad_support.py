@@ -176,6 +176,8 @@ class GamepadManager:
         """
         self.using_gamepad = True
         b = int(button_idx)
+        if state=="STORY_MAP" and b==7:
+            return pygame.K_v
         if state=="STORY_MAP" and b==6:
             return pygame.K_9
         if b == 0:  # A / Cross

@@ -298,6 +298,9 @@ def impact(g,target,dmg,x,y,crit,kind):
             reaction={("fire","ice"):"CHOQUE TÉRMICO",("fire","spark"):"SOBRECARGA",
                       ("ice","spark"):"GEADA ELÉTRICA"}[pair]
             dmg=round(dmg*1.5)
+            if g.active_relic_id=="well_echo" and now>=g.echo_ready:
+                g.add_super_charge(4)
+                g.echo_ready=now+2
             target.brand=(None,0)
         else:
             target.brand=(kind,now+2.5)

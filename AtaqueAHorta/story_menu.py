@@ -4,6 +4,7 @@ import random
 import json
 import os
 import orchard
+import village
 import pygame
 
 from story_data import SCENES
@@ -169,6 +170,7 @@ class StoryMenu:
         legacy = game.save_summary
         if not self.data.get("last") and legacy and legacy.get("selected_mode") == "CAMPAIGN" and not legacy.get("route"):
             self.data["last"] = dict(legacy, campaign_wave=legacy.get("campaign_wave",1), xp_level=legacy.get("xp_level",1), campaign_phase=legacy.get("campaign_phase","WAVES"))
+        self.village = None
         self.orchard = None
         self.maps = {}
         self.book = False
@@ -184,7 +186,7 @@ class StoryMenu:
 
         self.tabs = [pygame.Rect(325+i*151,21,141,58) for i in range(6)]
         self.buttons = {"back":pygame.Rect(65,624,196,52),"diary":pygame.Rect(270,624,200,52),
-                        "resume":pygame.Rect(665,624,550,52)}
+                        "resume":pygame.Rect(820,624,395,52)}
         self.options = [pygame.Rect(286+i*315,624,299,52) for i in range(3)]
         self.actions = [pygame.Rect(286+i*471,624,456,52) for i in range(2)]
 
@@ -237,6 +239,7 @@ class StoryMenu:
         return 17 if game.meta["campaign_clear"] else max(self.data.get("furthest", 0), slot(last) if last else 0)
 
     def open(self, game):
+        self.village = None
         self.orchard = None
         self.elapsed = 0
         self.book = False
@@ -285,6 +288,9 @@ class StoryMenu:
             g.sfx.play("click")
 
     def update(self,g,dt):
+        if self.village:
+            self.village.update(g,dt)
+            return
         self.elapsed += dt
         if self.walk is None:
             return
@@ -354,6 +360,15 @@ class StoryMenu:
         self.book = False
 
     def event(self, g, event):
+        if self.village:
+            self.village.event(self,g,event)
+            return
+        if self.orchard is None and not self.book and self.fork is None and (
+                (event.type==pygame.KEYDOWN and event.key==pygame.K_v) or
+                (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and village.ENTRY.collidepoint(g.to_virtual_pos(event.pos)))):
+            self.village=village.Village()
+            g.sfx.play("click")
+            return
         if self.orchard is not None:
             orchard.menu_event(self,g,event)
             return
@@ -487,6 +502,9 @@ class StoryMenu:
             g._scene(f"pre{self.world+1}")
 
     def draw(self,g):
+        if self.village:
+            self.village.draw(self,g)
+            return
         if self.orchard is not None:
             orchard.page(self,g)
             return
@@ -520,7 +538,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.3.0",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.4.0",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse) and not self.fork
@@ -656,6 +674,10 @@ class StoryMenu:
                 else:
                     target = f"ONDA {last['campaign_wave']}"
                 resume = f"CONTINUAR  {idx//3+1}-{idx%3+1}   •   {target}   •   NV. {last['xp_level']}  [C]"
+            hand |= village.ENTRY.collidepoint(mouse)
+            draw_pixel_button(s,village.ENTRY,"VILA [V]",g.font_body,hovered=village.ENTRY.collidepoint(mouse),style="green")
+            if last:
+                resume=f"CONTINUAR  {idx//3+1}-{idx%3+1}  •  {target}  [C]"
             hand |= orchard.BUTTON.collidepoint(mouse)
             draw_pixel_button(s,orchard.BUTTON,"POMAR [9]",g.font_body,hovered=orchard.BUTTON.collidepoint(mouse),style="gold")
             for k,txt in (("diary","DIÁRIO [J]"),("resume",resume)):

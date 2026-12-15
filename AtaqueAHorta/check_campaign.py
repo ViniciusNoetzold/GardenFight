@@ -6,6 +6,74 @@ import sys
 import tempfile
 
 
+def check_village(g,pygame,snap=None):
+    from meta_progression import load_meta_progress,normalize_meta_progress
+    assert normalize_meta_progress({})["village"]==[]
+    g.selected_mode="CAMPAIGN"
+    g.meta.update(village=[],spoils=0,bestiary_kills={})
+    g._init_run_state(show_story=False)
+    base=g.super_charge,g.garden_seeds,g.garden_water
+    menu=g.story_menu
+    menu.open(g)
+    def key(k):
+        menu.event(g,pygame.event.Event(pygame.KEYDOWN,key=k))
+        menu.update(g,1)
+    def render(tag):
+        menu.draw(g)
+        if snap:
+            snap(tag)
+    render("map440")
+    key(pygame.K_v)
+    render("vila")
+    key(pygame.K_RETURN)
+    key(pygame.K_RIGHT)
+    key(pygame.K_RETURN)
+    assert g.meta["village"]==["tape"]
+    key(pygame.K_RIGHT)
+    key(pygame.K_RETURN)
+    assert g.meta["spoils"]==0
+    g.meta["bestiary_kills"]={"coal":1,"lace":1,"dew":1}
+    for _ in range(2):
+        key(pygame.K_RETURN)
+    assert g.meta["spoils"]==30
+    key(pygame.K_LEFT)
+    key(pygame.K_RETURN)
+    assert g.meta["spoils"]==5
+    g.meta["spoils"]+=30
+    for _ in range(2):
+        key(pygame.K_RIGHT)
+    key(pygame.K_RETURN)
+    assert menu.village.night
+    render("noite")
+    key(pygame.K_RETURN)
+    key(pygame.K_ESCAPE)
+    g.meta=load_meta_progress()
+    assert len(g.meta["village"])==4 and g.meta["spoils"]==0
+    key(pygame.K_v)
+    render("fita")
+    key(pygame.K_RETURN)
+    assert g.meta["equipped_relic"]=="well_echo"
+    assert {"bell_keeper","village_lights"}.issubset(g.meta["achievements"])
+    cards=g.run_prep_ui.get_layout(dict(g.meta,orchard_clear=True))
+    assert cards["left_box"].contains(cards["relic_cards"][-1]["rect"])
+    key(pygame.K_ESCAPE)
+    g._init_run_state(show_story=False)
+    assert (g.super_charge,g.garden_seeds,g.garden_water)==(min(100,base[0]+10),base[1]+1,base[2]+1)
+    import revolt
+    assert g.active_relic_id=="well_echo"
+    from herbarium import Inventory
+    Inventory(g).draw(g)
+    g.super_charge=0
+    for _ in range(2):
+        for element in ("ice","fire"):
+            revolt.impact(g,g,10,0,0,False,element)
+    assert 4<=g.super_charge<8
+    saved=g._run_data()
+    g.continue_saved_game(saved)
+    assert g.garden_seeds==saved["garden_seeds"] and g.super_charge==saved["super_charge"]
+    print("OK: Vila, missão, compras, noite, fitas, perfil antigo e retomada.")
+
+
 def check_revolt(g, pygame):
     import main, revolt, encyclopedia_ui
     from types import SimpleNamespace
@@ -1084,6 +1152,7 @@ if __name__ == "__main__":
             check_relics(game, pygame)
             check_orchard(game, pygame)
             check_revolt(game, pygame)
+            check_village(game, pygame)
         finally:
             pygame.quit()
             os.chdir(original)

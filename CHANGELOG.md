@@ -1,5 +1,20 @@
 # Changelog — Ataque à Horta
 
+## Campanha v4.4.0 — A Vila dos Sobreviventes
+
+Abra **História**, clique em **Vila** ou aperte **V** no mapa. Caminhe com as setas, A/D ou clique no destino. Use Enter ou F ao chegar e Esc para voltar. No controle, use Start no mapa, direcional, A e B.
+
+- **Casa de Tonico** — Guarde a primeira fita. Volte depois de restaurar o sino para ler a segunda memória e descobrir de onde veio a terceira nota do assobio.
+- **Oficina K-7** — Reformar o dínamo custa 25 Espólios e rende +10 de carga inicial da Ultimate.
+- **Praça do Sino** — Registre três espécies diferentes da Revolta no bestiário. A Rendeira, o Caruncho, o Pirilampo, a Joaninha, a Madre e o Sineiro contam. Dona Cida entrega 30 Espólios, restaura o sino e libera +1 água inicial.
+- **Feira da Lua** — À noite, Nilo vende a Bolsa de Luar por 35 Espólios. Ela concede +1 semente inicial. Dia e noite alternam a cada 40 segundos. Fale com Nilo de dia para adiantar o relógio.
+
+As melhorias ficam no perfil e valem para novas partidas da História. Retomar um jogo preserva seus recursos. A Vila também tem duas conquistas, **A terceira nota** e **Luzes na janela**.
+
+Com a primeira fita e o sino, equipe o **Eco do Poço** na casa ou na preparação de partida. A relíquia ocupa o espaço do amuleto anterior. Uma reação elemental dá 4 de carga base da Ultimate, com intervalo de 2 segundos.
+
+Para atualizar no Windows, feche o jogo e substitua apenas o executável na pasta em que já joga. Mantenha os arquivos de progresso.
+
 ## Campanha v4.3.0 — A Revolta das Pragas
 
 Abra **AtaqueAHorta/jogar.bat** e escolha **História**. As novas pragas entram a partir da segunda onda da campanha principal. Também aparecem no Infinito e no Diário. O Pomar conserva suas espécies próprias.

@@ -28,6 +28,7 @@ from story_menu import StoryMenu
 from garden_quest import Quest, MINI_WAVES, available, award
 from quest_art import make_cast, KINDS, paint_arena
 import revolt
+import village
 from bosses import _make_white_flash
 from campaign_map import CampaignMap, WAVES, phase_label, phase_number
 from dialogue_voice import DialogueVoice
@@ -1643,6 +1644,7 @@ class AtaqueAHortaGame:
 
     def _init_run_state(self, keep_score=False, next_loop=False, show_story=True):
         self.hit_stars = []
+        self.echo_ready = 0
         self.cold_until = 0
         self.seal_used = False
         self.final_form = None
@@ -1808,6 +1810,7 @@ class AtaqueAHortaGame:
             self.last_run_gave_up = False
             self.garden_seeds = (4 if self.active_relic_id == "alchemist_pouch" else 1) if self.is_roguelike_mode() else 0
             self.garden_water = (3 if self.active_relic_id == "alchemist_pouch" else 0) if self.is_roguelike_mode() else 0
+            village.bonus(self)
             self.selected_plant_idx = 0
             self.vortex_xp_bank = 0
             if self.is_roguelike_mode() and self.active_relic_id == "chaos_seed":
@@ -8467,5 +8470,31 @@ class AtaqueAHortaGame:
 
 
 if __name__ == "__main__":
-    game = AtaqueAHortaGame()
-    game.run()
+    if "--check-village" in sys.argv:
+        # Teste de empacotamento isolado do perfil local.
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+                pygame.mouse.set_cursor=lambda *args: None
+                game=AtaqueAHortaGame()
+                game.story_menu.open(game)
+                game.story_menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_v))
+                assert game.story_menu.village
+                for i in range(4):
+                    game.story_menu.village.select(i)
+                    game.story_menu.update(game,12)
+                    game.story_menu.draw(game)
+                game.story_menu.event(game,pygame.event.Event(pygame.KEYDOWN,key=pygame.K_ESCAPE))
+                game._init_run_state(show_story=False)
+                game.state="PLAYING"
+                game._start_campaign_wave(2,False)
+                game._spawn_minion()
+                game.draw_gameplay(game.screen)
+            finally:
+                pygame.quit()
+                os.chdir(get_app_dir())
+    else:
+        game = AtaqueAHortaGame()
+        game.run()

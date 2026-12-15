@@ -6,16 +6,33 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com Fúria e forma final, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.3.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
+[![Versão](https://img.shields.io/badge/versão-v4.4.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Pygame](https://img.shields.io/badge/Pygame-2.6-1e824c?style=for-the-badge)](https://www.pygame.org/)
+[![Pygame](https://img.shields.io/badge/Pygame--CE-2.5-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.3.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.4.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
+
+## Campanha v4.4.0 — A Vila dos Sobreviventes
+
+Abra **História**, clique em **Vila** ou aperte **V** no mapa. Caminhe com as setas, A/D ou clique no destino. Use Enter ou F ao chegar e Esc para voltar. No controle, use Start no mapa, direcional, A e B.
+
+- **Casa de Tonico** — Guarde a primeira fita. Volte depois de restaurar o sino para ler a segunda memória e descobrir de onde veio a terceira nota do assobio.
+- **Oficina K-7** — Reformar o dínamo custa 25 Espólios e rende +10 de carga inicial da Ultimate.
+- **Praça do Sino** — Registre três espécies diferentes da Revolta no bestiário. A Rendeira, o Caruncho, o Pirilampo, a Joaninha, a Madre e o Sineiro contam. Dona Cida entrega 30 Espólios, restaura o sino e libera +1 água inicial.
+- **Feira da Lua** — À noite, Nilo vende a Bolsa de Luar por 35 Espólios. Ela concede +1 semente inicial. Dia e noite alternam a cada 40 segundos. Fale com Nilo de dia para adiantar o relógio.
+
+As melhorias ficam no perfil e valem para novas partidas da História. Retomar um jogo preserva seus recursos. A Vila também tem duas conquistas, **A terceira nota** e **Luzes na janela**.
+
+Com a primeira fita e o sino, equipe o **Eco do Poço** na casa ou na preparação de partida. A relíquia ocupa o espaço do amuleto anterior. Uma reação elemental dá 4 de carga base da Ultimate, com intervalo de 2 segundos.
+
+Para atualizar no Windows, feche o jogo e substitua apenas o executável na pasta em que já joga. Mantenha os arquivos de progresso.
+
+![A Feira da Lua e o sino reconstruído](docs/screenshots/vila-4.4.0.png)
 
 ## Campanha v4.3.0 — A Revolta das Pragas
 
@@ -109,7 +126,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.3.0)
+## ✨ Principais Recursos (v4.4.0)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |
