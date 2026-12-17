@@ -182,7 +182,7 @@ class GamepadManager:
             return pygame.K_l
         if state=="STORY_MAP" and b==7:
             return pygame.K_v
-        if state=="STORY_MAP" and b==6:
+        if state in ("STORY_MAP","VICTORY") and b==6:
             return pygame.K_9
         if state=="STORY_MAP" and b==3:
             return pygame.K_c

@@ -69,6 +69,7 @@ DEFAULT_SETTINGS = {
     "particles_enabled": True,
     "animations_enabled": True,
     "screen_shake": True,
+    "duel_pause": True,
     "show_fps": False,
     "colorblind_mode": False,
     "combat_text_mode": "full",
@@ -98,6 +99,7 @@ def normalize_settings(raw):
         "particles_enabled",
         "animations_enabled",
         "screen_shake",
+        "duel_pause",
         "show_fps",
         "colorblind_mode",
         "show_dps",
@@ -268,7 +270,7 @@ class SettingsUI:
                     "plus": plus_r,
                 }
 
-        # Coluna Direita: Gráficos & Efeitos (10 linhas)
+        # Coluna Direita: Gráficos & Efeitos (11 linhas)
         gfx_rows = [
             ("graphics_quality", "QUALIDADE GRÁFICA", "quality"),
             ("camera_zoom", "ZOOM CÂMERA", "zoom"),
@@ -278,11 +280,12 @@ class SettingsUI:
             ("particles_enabled", "PARTÍCULAS", "toggle"),
             ("animations_enabled", "ANIMAÇÕES", "toggle"),
             ("screen_shake", "TREMOR TELA", "toggle"),
+            ("duel_pause", "PAUSA DE IMPACTO", "toggle"),
             ("effects_opacity", "OPACID. EFEITOS", "opacity"),
             ("show_fps", "MOSTRAR FPS", "toggle"),
         ]
         for idx, (key, label, kind) in enumerate(gfx_rows):
-            ry = col_top + 42 + idx * 42
+            ry = col_top + 42 + idx * 39
             lx = right_box.left + 18
             if kind == "zoom":
                 minus_r = pygame.Rect(right_box.right - 176, ry, 38, 31)

@@ -341,7 +341,7 @@ SCENES = {
         ('TITÃ BATATA', 'EI!'),
     ],
     "melon_pre": [
-        ('DETETIVE ALECRIM', 'Garoto. 18 provas. Todas as caixas de adubo do Vale. Tem uma coisa que não fecha.'),
+        ('DETETIVE ALECRIM', 'Garoto, conferi as caixas de adubo do Vale. Tem uma coisa que não fecha.'),
         ('DETETIVE ALECRIM', 'Todas apontam pra um lugar só: debaixo do palco da Feira.'),
         ('NARRAÇÃO', 'O palco range. Uma melancia gigantesca, com uma faixa desbotada, sai de baixo dele.'),
         ('MELANCIÃO', 'Quarenta anos. Quarenta anos eu esperei alguém digno de subir nesse palco.'),
@@ -422,6 +422,7 @@ SCENES = {
         ('K-7', 'SISTEMA… REINICIANDO…'),
         ('K-7', 'DIRETRIZ PRIMÁRIA DO CRIADOR "TONICO": "SE A SEMENTE ACORDAR, ACORDE O MEU NETO."'),
         ('K-7', 'SINAL 0x00 DETECTADO.'),
+        ('K-7', 'CANTEIRO ZERO LIBERADO. ABRA EXTRAS NO MAPA.'),
     ],
 }
 

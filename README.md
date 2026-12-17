@@ -6,24 +6,121 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com Fúria e forma final, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.5.2-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
+[![Versão](https://img.shields.io/badge/versão-v4.8.6-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame--CE-2.5-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.5.2)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📍 Onde paramos](STATUS.md) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.8.6)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📍 Onde paramos](STATUS.md) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
 
+## 4.8.6 — À beira do fogo
+
+Nas travessias longas dos seis mundos, procure **Cida, Nilo ou K-7** logo após sair da arena. Aceite o pedido com **F** ou **R1**. Atire nas três caixas marcadas ou abra cada uma de perto. Vale até a caixa quebrada antes de conversar. Entregue os itens na fogueira para ganhar uma semente e 25 de carga. Você ainda precisa vencer as patrulhas.
+
+- A marca verde esconde uma passagem alta. Pule pelas tábuas até a reserva de Tonico.
+- Na placa **?**, escolha entre dois usos para o que encontrou. O barril de Zu, o dínamo de K-7 e a cesta da feira têm trocas diferentes. Use **1 / 2**, **R1 / L1** ou clique na opção.
+- Na barraca, descanse para recuperar uma vida ou reponha duas águas. Se entregar a missão primeiro, interaja novamente para acampar. Cada benefício vale uma vez por travessia. **Continuar** conserva suas escolhas.
+
+Esta edição também reúne as oito continuações em ordem, as músicas das ilhas, os duelos, a galeria de chefes, o clima e as recompensas por nota S. Veja o [histórico](CHANGELOG.md) e as [melhorias pendentes](melhorias.md). Para atualizar no Windows, feche o jogo e substitua apenas o executável na pasta onde já joga.
+
+## Campanha — Depois da Colheita
+
+Abra [jogar.bat](AtaqueAHorta/jogar.bat). Na tela de vitória ou no mapa da História, escolha **Extras [9]**. No controle, use Back/Share. Escolha com o direcional e confirme com A. O mapa das oito ilhas destaca a primeira continuação pendente. Os cadeados escondem as prévias dos próximos capítulos. A porcentagem conta capítulos concluídos, independentemente dos segredos encontrados.
+
+Conclua a campanha principal até o sinal do K-7. Depois, cada capítulo libera o seguinte.
+
+1. **Canteiro Zero** — encontre a Semente Zero e assista ao final verdadeiro.
+2. **O campeão da feira** — vença Melancião.
+3. **O Pomar Esquecido** — atravesse o arquivo de 1983 e enfrente a Sentinela.
+4. **O Lado B** — atravesse as três galerias e enfrente o Zelador.
+5. **O retorno de Tonico** — reforme a varanda e ajude Cida, Alecrim e Zu.
+6. **Poço seco** — siga as raízes, abra a comporta e recupere o primeiro verso.
+7. **Feira das mariposas** — encontre o segundo verso pelo reflexo e ouça a cantiga na mesa.
+8. **A porta vermelha** — use o rádio e procure a marca do eco nas portas.
+
+As coleções são opcionais. A Vila continua aberta durante a campanha. No pós-jogo, use P para o poço e H para a mesa depois de liberar cada local. Os registros de conclusão e os checkpoints existentes continuam no perfil. Extras que você já jogou fora de ordem voltam a ficar acessíveis quando cumprir os requisitos anteriores.
+
+### Galeria dos seis mundos
+
+Abra o mapa da História e use **G**, **LB** ou o botão Galeria. Selecione o chefe com as setas ou o mouse. Enter ou A abre a revanche quando existir um ponto de entrada salvo para aquele chefe. O replay usa os equipamentos da entrada e mantém a campanha principal separada. A galeria registra vitórias, melhor nota, melhor tempo de luta e esquivas perfeitas da última vitória desde a 4.8.5.
+
+Para receber S, vença sem perder vida e acerte o chefe em cada abertura de guarda. A nota começa em 100 pontos. Cada golpe sofrido desconta 14 e cada brecha perdida desconta 5. Esquivas perfeitas recuperam 3 cada, até 9. As outras notas são A a partir de 80, B a partir de 55 e C abaixo disso. Uma esquiva nos primeiros 100 ms do dash durante o confronto desacelera a ação e dobra o dano da próxima rajada se disparada em até 1,4 s de jogo.
+
+O primeiro S de cada mundo rende 100 Espólios, um estandarte na praça e um rastro de dash. Use E ou Y na galeria para equipar ou retirar o rastro. Nos quatro duelos musicais, use T ou RS no mapa de Extras se já tiver S. Um rastro pode estar equipado por vez. As notas dos duelos musicais anteriores continuam valendo.
+
+### Clima durante as batalhas
+
+Cada evento dura oito segundos. O ciclo inicia após seis segundos e se repete a cada 36 segundos de combate. O relógio para nas travessias e cenas. Os efeitos jogáveis continuam disponíveis com as partículas desligadas.
+
+| Mundo | Evento | Efeito |
+|---|---|---|
+| 1 | Vento de sementes | Pule para receber uma semente |
+| 2 | Chuva da estufa | Receba uma unidade de água |
+| 3 | Névoa do poente | O dash recarrega 25% mais rápido |
+| 4 | Chuva de cinzas | Acertos diretos comuns dão uma unidade extra de carga da Ultimate antes dos multiplicadores |
+| 5 | Tremor das raízes | Pouse com o dash em recarga para restaurá-lo uma vez |
+| 6 | Chuva de estrelas | A esquiva perfeita concede 15 de carga da Ultimate antes dos multiplicadores |
+
+### As lembranças da fita
+
+Em Extras, cada ilha liberada toca uma composição própria. Enter abre a cena e segue para o capítulo. Esc pula a cena. R (X no controle) permite rever somente a abertura. Ao concluir uma ilha, selecione-a e use E (Y no controle) para equipar ou retirar a lembrança. Uma lembrança por vez vale para novas partidas da História, junto com a relíquia. Continuar preserva os atributos da partida salva.
+
+| Capítulo | Confronto | Lembrança | Bônus inicial |
+|---|---|---|---|
+| Canteiro Zero | ENTITY_0x00 | Casca do Zero | Escudo |
+| Campeão da feira | Melancião | Faixa de 1986 | +1 vida máxima, até 9 |
+| Pomar Esquecido | Sentinela | Pavio do varal | +3 sementes |
+| O Lado B | Zelador | Carretel do poço | +25 de Ultimate |
+| Retorno de Tonico | Badalo Teimoso | Colher da valsa | +90 XP |
+| Poço seco | Roda de Lodo | Manivela de cobre | +4 águas |
+| Feira das mariposas | Dama do Luar | Broche de luar | +2 sementes e +2 águas |
+| A porta vermelha | Relojoeiro Rubro | Válvula rubra | +15 de Ultimate e +45 XP |
+
+Os quatro últimos confrontos são duelos musicais. Observe a chamada e responda com 1, 2 ou 3, clique ou use o direcional e A. O Badalo pede a sequência ouvida. A Roda mostra a válvula livre. A Dama tenta distrair com a asa, siga o reflexo abaixo dos botões. O Relojoeiro pede a ordem inversa. Os sinais visuais permitem jogar sem áudio. Se sair, volte à valsa ou ao percurso para recomeçar o duelo. Depois da Dama, ouça a cantiga na mesa para concluir o capítulo.
+
+### Combate nas quatro arenas
+
+Após cada sequência correta, a última nota aponta o primeiro mecanismo. Caminhe até o símbolo dourado e ative-o. Siga os próximos símbolos até o chefe baixar a guarda. Aproxime-se e acerte a pá três, quatro ou cinco vezes, conforme a forma. Se a janela de 5,6 segundos fechar, ative os mecanismos de novo. O dano já causado nessa rodada permanece. A cada duas rodadas o chefe muda de forma e você recupera uma vida, até cinco.
+
+| Ação na arena | Teclado e mouse | Controle |
+|---|---|---|
+| Andar | A/D ou setas | Direcional ou analógico |
+| Pular | Espaço | A |
+| Dash | Shift ou botão direito | LT |
+| Ativar | F | Y |
+| Golpear | J ou clique esquerdo | X ou RT |
+
+O Badalo espalha ondas pelo chão a partir da marca. A Roda cruza o campo a partir da borda sinalizada. A Dama lança asas do alto e o Relojoeiro dispara ponteiros do chão na ordem inversa. Durante o dash, atravessar um ataque o desfaz. Sair ou perder reinicia o duelo a partir da primeira chamada e preserva o acesso ao confronto.
+
+### Esquiva perfeita e classificação
+
+Atravesse um ataque nos primeiros 90 ms do dash, sem estar na invulnerabilidade após um golpe. O contorno verde indica que o próximo acerto de pá vale dois golpes. O bônus fica disponível até acertar o chefe naquela rodada. Há uma esquiva perfeita por dash e o bônus de dano não acumula.
+
+Em Configurações, **Pausa de impacto** controla a parada curta dos golpes nas quatro arenas. **Tremor tela** e **Partículas** têm controles separados. Desligar **Animações** remove as entradas e saídas cinematográficas, o tremor, as pausas e a câmera lenta da esquiva. O contra-ataque e a pontuação continuam valendo.
+
+Cada vitória começa com 100 pontos. Um golpe sofrido custa 10, um erro musical custa 12 e deixar a guarda fechar custa 5. Cada esquiva perfeita recupera 3 pontos, até 9. A nota S exige uma luta sem nenhum desses três descontos. Nas demais vitórias, 80 pontos dão A, 55 dão B e abaixo disso a nota é C. A melhor letra de cada duelo aparece em Extras. As conclusões anteriores continuam válidas e recebem nota quando você vencer novamente.
+
+### Os três percursos da fita
+
+Use A/D ou as setas para andar, Espaço para pular, S ou ↓ para descer e F para interagir. No controle, use o direcional, A e Y. Aproxime-se do guardião exposto para o K-7 atirar. Desvie da marca no chão e pule as varreduras. Depois leve a carga até o destino indicado.
+
+- **Poço seco** tem seis trechos. Toque a raiz dourada e gire as válvulas durante a batida.
+- **Feira das mariposas** tem sete trechos. Compare os reflexos e espere as asas pousarem antes de soltar a mariposa. Volte à mesa para ouvir a cantiga.
+- **A porta vermelha** tem oito trechos. Ligue o rádio, acerte a frequência e retransmita o sinal.
+
+Cada selo completo salva o avanço. Esc sai e Enter retoma após uma derrota. A entrega em andamento recomeça no último selo. Cada trecho guarda um fragmento opcional de 8 Espólios. A primeira conclusão dos percursos rende 40, 55 e 70 Espólios, respectivamente.
+
 ## Campanha v4.7.0 — O Lado B
 
-Abra **AtaqueAHorta/jogar.bat** para jogar a atualização em código-fonte. O executável anterior permanece na versão dele.
+Abra **AtaqueAHorta/jogar.bat** para jogar a atualização em código-fonte.
 
 ### Como entrar no poço
 
-Na História, acerte um sino de barro em cada um dos seis mundos principais. Se faltar algum, use L e Tab no mapa para ver a pista da região. Entre na Vila com V e pressione P na Praça ou clique em O Lado B. No controle, use Y na Praça.
+A partir da 4.8.0, conclua o Pomar. Entre na Vila com V e pressione P na Praça ou clique em O Lado B. No controle, use Y na Praça. As fitas dos seis sinos continuam disponíveis em L e Tab no mapa.
 
 ### Três galerias
 
@@ -46,7 +143,7 @@ O polimento da superfície inclui o galinheiro com resistência visível, a cart
 
 ## Campanha v4.6.0 em desenvolvimento — A Horta Viva
 
-Abra **AtaqueAHorta/jogar.bat** e escolha História. Esta versão roda pelo código-fonte. O executável anterior continua intacto.
+Abra **AtaqueAHorta/jogar.bat** e escolha História.
 
 ### Os seis sinos de barro
 
@@ -63,7 +160,7 @@ No mapa, escolha o mundo e abra a carta da Vó Zu com **L**. Use **Tab** ou o bo
 
 ## Campanha v4.5.4 em desenvolvimento — Combate refinado
 
-Abra **AtaqueAHorta/jogar.bat**. A atualização está no código-fonte. O executável anterior continua intacto.
+Abra **AtaqueAHorta/jogar.bat**.
 
 - **Movimento**. Solte a direção para frear mais rápido e inverta o sentido para virar com mais agilidade. O dash básico percorre 237,6 unidades em terreno livre. A oficina do K-7 usa a mesma aceleração e distância básica.
 - **Comandos**. Shift ou X até 0,10 s antes da recarga ficam na fila. Aperte Espaço durante o dash para saltar na saída se houver um salto disponível. No combate, também vale apertar até 0,12 s antes de pousar ou até 0,11 s depois de sair andando da borda.
@@ -74,10 +171,10 @@ Abra **AtaqueAHorta/jogar.bat**. A atualização está no código-fonte. O execu
 
 ## Campanha v4.5.3 em desenvolvimento — As fitas de K-7
 
-Abra **AtaqueAHorta/jogar.bat** e entre em História. O executável continua na versão anterior.
+Abra **AtaqueAHorta/jogar.bat** e entre em História.
 
 - **Treino de esquiva [K]** no mapa ou após uma derrota. Na Vila, vá à oficina e use K ou X no controle. Escolha o perigo com as setas, inicie com Enter, mova com A/D, pule com Espaço e use Shift para o dash. No controle, A inicia ou pula, X dá dash e B volta.
-- **Sete exercícios** em séries de três tentativas. O treino recupera o tipo do último golpe fatal a partir desta versão. As áreas preservam o aviso e as dimensões. Disparos usam uma aproximação da trajetória final. Contatos usam uma investida de treino. O exercício não gasta vidas nem Espólios, não reproduz os outros inimigos e não altera os checkpoints.
+- **Oito exercícios** em séries de três tentativas. O treino recupera o tipo do último golpe fatal a partir desta versão. As áreas preservam o aviso e as dimensões. Disparos usam uma aproximação da trajetória final. Contatos usam uma investida de treino. O exercício não gasta vidas nem Espólios, não reproduz os outros inimigos e não altera os checkpoints.
 - **Cartas da Vó Zu [L]** nos seis mundos principais. Desbloqueie cada região para abrir seu envelope. Na trilha selecionada, siga as setas e passe o mouse nas paradas para conhecer os encontros.
 - **Bestiário [F]** alterna entre todas as fichas e as criaturas ainda sem registro. As fichas mostram onde procurar.
 - **Preparação** compara vida, dano por disparo e intervalo entre tiros ao passar o mouse nas relíquias. A conta considera a skin, as melhorias e as pragas, antes das cartas aleatórias e dos efeitos temporários.
@@ -133,7 +230,7 @@ No Windows, feche o jogo e substitua somente o [executável](https://github.com/
 
 ## Campanha v4.2.0 — O Pomar Esquecido
 
-Abra **AtaqueAHorta/jogar.bat**, entre em **História** e clique em **Pomar [9]** no mapa. O capítulo opcional está disponível desde o início. O progresso do Pomar fica separado da campanha principal.
+Abra **AtaqueAHorta/jogar.bat**, entre em **História** e escolha **Extras [9]**. A partir da 4.8.0, vença Melancião para liberar o Pomar. O progresso do Pomar fica separado da campanha principal.
 
 - Escolha a primeira fase com **1** ou use **C** para retomar o capítulo. As fases seguintes ficam disponíveis ao avançar. Escolher uma fase reinicia o trecho a partir da entrada salva.
 - Em **O Varal de Luzes**, acenda os lampiões. Em **Água ao Contrário**, abra as comportas. Em **A Estufa das Seis**, solte as travas da Sentinela. Toque nos mecanismos indicados pela seta e derrote as pragas. Cada circuito dá um escudo e um baú ao fim da onda.
@@ -143,11 +240,11 @@ Abra **AtaqueAHorta/jogar.bat**, entre em **História** e clique em **Pomar [9]*
 - Ao vencer, equipe a **Chave de Latão** com **E** no mapa do Pomar ou na preparação da partida. Cada baú concede escudo e 25 de carga base da Ultimate. O equipamento vale para novas partidas de História e Infinito.
 - No controle, use o botão de índice 6 (Back/Share) no mapa da História. No Pomar, navegue com o direcional, confirme com A, continue com Y e equipe a chave com X.
 
-A versão local usa Python. Não há executável novo. Mantenha seus arquivos de progresso na pasta do jogo.
+A versão local usa Python. Mantenha seus arquivos de progresso na pasta do jogo.
 
 ## Campanha v4.1.0 — Relíquias da Horta
 
-**Abra AtaqueAHorta/jogar.bat** nesta pasta. Para manter o progresso, use a mesma pasta da versão 4.0.9. Esta atualização usa Python e não inclui um executável novo.
+**Abra AtaqueAHorta/jogar.bat** nesta pasta. Para manter o progresso, use a mesma pasta da versão 4.0.9.
 
 - Aperte **I** no combate, na pausa ou ao escolher uma carta. O Caderno de Tonico guarda sua mochila, a relíquia equipada, as histórias e as pistas de fusão. O combate fica pausado durante a leitura.
 - Use **Tab** para alternar entre mochila e coleção, as setas ou a roda do mouse para navegar e **Esc** para voltar. No controle, abra a pausa e use Y. Na escolha de cartas, LB ou RB abre o caderno.
@@ -203,7 +300,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.5.2)
+## ✨ Principais Recursos (v4.8.6)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |

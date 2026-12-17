@@ -19,6 +19,7 @@ INK = (22, 17, 38)
 FLOOR = 455
 # Nome, largura, altura, aviso, duração, instrução.
 LESSONS = {
+    "ice": ("Gelo",165,28,1.2,1.65,"Saia do hexágono antes que os cristais subam."),
     "root_spike": ("Raízes", 110, 115, .85, .6, "Saia do contorno antes de a raiz brotar."),
     "acid": ("Poça ácida", 180, 28, .95, 1.8, "Atravesse a borda. A poça continua ativa depois do aviso."),
     "fire": ("Chão em chamas", 154, 42, .9, 1.1, "Corra para fora da área laranja e espere o fogo apagar."),

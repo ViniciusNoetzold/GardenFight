@@ -198,7 +198,13 @@ class HazardZone:
             return
 
         alpha = int(min(220, max(50, (self.duration / 0.6) * 220))) if self.duration < 0.6 else 220
-        if self.kind == "acid":
+        if self.kind == "ice":
+            r=self.get_rect()
+            pygame.draw.rect(surface,(51,110,154),r)
+            for x in range(r.left+9,r.right-8,18):
+                pygame.draw.polygon(surface,(175,240,255),[(x-8,r.bottom),(x,r.top),(x+8,r.bottom)])
+                pygame.draw.line(surface,(248,254,255),(x,r.top),(x-6,r.bottom),3)
+        elif self.kind == "acid":
             r = self.get_rect()
             s = pygame.Surface((r.width + 4, r.height + 10), pygame.SRCALPHA)
             pygame.draw.ellipse(s, (42, 168, 48, int(alpha * 0.85)), (2, 6, r.width, r.height))

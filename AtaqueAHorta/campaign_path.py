@@ -128,6 +128,12 @@ class CampaignPath:
                     + (destination in ("boss", "world", "trapo")))
         bands = ((565, 1440), (490, 995, 1470), (440, 780, 1175, 1520))
         self.posts = [self.section+x + rng.randint(-35, 35) for x in bands[count - 2]]
+        # Preserve os índices das patrulhas de travessias anteriores à 4.8.1.
+        self.long_path = (destination in ("wave","mini","world","trapo") and not self.sites
+                          and (saved is None or saved.get("long_path") is True))
+        if self.long_path:
+            count += 2 + int(game.stage_index >= 4)
+            self.posts = [self.section+380+round(i*1180/(count-1)) for i in range(count)]
         if self.sites:
             self.posts = [self.positions[self.sites.index((1,2))]-150] if (1,2) in self.sites else []
         if destination == "annex":
@@ -157,6 +163,10 @@ class CampaignPath:
             self.posts.extend(self.arrival+x for x in (330,570,300,-485,710,420,-420,650))
         self.bonus = rng.randrange(len(BONUSES)) if not self.site and rng.random() < .38 else None
         self.bonus_x = self.section + 465
+        self.trail = None
+        if self.long_path and not game.quest.route:
+            from trail_explore import Trail
+            self.trail = Trail(self, game, seed, saved)
         self.pending = dict.fromkeys(range(len(self.posts)), None)
         self.last_count = len(self.pending)
         if saved is not None and "patrols" in saved:
@@ -199,7 +209,7 @@ class CampaignPath:
                        if hasattr(enemy, "patrol"))
         positions = dict(self.patrol_positions)
         positions.update((enemy.patrol,round(enemy.x,1)) for enemy in game.minions if hasattr(enemy,"patrol"))
-        return {"destination": self.destination, "x": round(game.player_x, 1), "patrols": patrols,
+        return {"trail": self.trail.dump() if self.trail else None, "destination": self.destination, "long_path":self.long_path, "x": round(game.player_x, 1), "patrols": patrols,
                 "patrol_positions": {i:positions[i] for i in patrols if i in positions},
                 "sync_time": round(self.sync_time,2),
                 "site": self.sites[0] if self.sites else None, "resolved": self.resolved,
@@ -212,6 +222,8 @@ class CampaignPath:
                 and (not self.fixtures or self.annex_front(game) is None))
 
     def controls(self, game):
+        if self.trail and (offer_data := self.trail.offer(game)):
+            return offer_data[1:]
         if self.annex_id in ANNEX_ACTIONS:
             front = self.annex_front(game)
             if (front is not None and self.fixture_due(front) and
@@ -231,6 +243,8 @@ class CampaignPath:
         control = self.controls(game)
         if not control or not 0 <= index < len(control[1]) or not control[1][index][1]:
             return False
+        if self.trail and (offer_data := self.trail.offer(game)):
+            return self.trail.take(game, offer_data, index)
         if self.annex_id in ANNEX_ACTIONS:
             front = self.annex_front(game)
             if (front is not None and self.fixture_due(front) and
@@ -254,6 +268,8 @@ class CampaignPath:
         return True
 
     def buttons(self, count):
+        if count==3:
+            return [pygame.Rect(415+i*151,691,148,25) for i in range(3)]
         return [pygame.Rect(420+i*227,691,222 if count>1 else 449,25) for i in range(count)]
 
     def draw_controls(self, game, surface):
@@ -267,7 +283,7 @@ class CampaignPath:
             text = pygame.transform.smoothscale(text,(447,text.get_height()))
         surface.blit(text,text.get_rect(center=(640,681)))
         for i, ((label, enabled), rect) in enumerate(zip(actions,self.buttons(len(actions)))):
-            key = ("R1", "L1")[i] if game.gamepad.using_gamepad else (
+            key = ("R1", "L1", "Y")[i] if game.gamepad.using_gamepad else (
                 "F" if len(actions)==1 else str(i+1))
             draw_pixel_button(surface,rect,f"[{key}] {label}",game.font_small,
                               disabled=not enabled,hovered=rect.collidepoint(game.get_virtual_mouse()))
@@ -381,7 +397,7 @@ class CampaignPath:
 
     def spawn_guard(self,game,index):
         hp = self.pending.pop(index)
-        elite = self.site == (1,2) or (self.gate_enabled and index==len(self.posts)-1)
+        elite = (self.long_path and index%3==2) or self.site == (1,2) or (self.gate_enabled and index==len(self.posts)-1)
         if self.annex_id is not None:
             elite = index in ANNEX_PATROLS[self.annex_id][1]
         species = self.species[index%len(self.species)]
@@ -390,7 +406,7 @@ class CampaignPath:
             mod = ANNEX_PATROLS[self.annex_id][2]
         x = self.patrol_positions.pop(index,self.posts[index])
         game._spawn_path_patrol(index,x,species,hp,elite=elite,
-                                elite_mod=mod if self.gate_enabled or self.destination=="annex" else "blindado")
+                                elite_mod=mod if self.long_path or self.gate_enabled or self.destination=="annex" else "blindado")
 
     def update(self, game, dt):
         front = self.gate_front(game) if self.gate_enabled else 0

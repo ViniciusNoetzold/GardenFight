@@ -129,7 +129,21 @@ def tape(g,index):
             text(s,f["body"],row,516,y,PAPER,542,True)
             y+=23
         y+=14
-    if len(g.meta["wind_records"])==6:
+    from continuations import available
+    if available(g.meta,"home"):
+        found_notes=g.meta.get("home",[])
+        hints=(("arrival","K-7 ouviu duas batidas. Volte à Praça da Vila."),
+               ("porch","Na mesa de Tonico, reforme a varanda para receber os recados."),
+               ("bell_tape","Cida pediu quatro notas. Comece pela mais grave."),
+               ("soil","Alecrim encontrou barro sob a mesa. Procure uma pegada."),
+               ("waltz","Ajude a Zu a lembrar a volta da valsa."),
+               ("dry","Desça pelas raízes quando o sino tocar."),
+               ("fair","Procure uma asa no reflexo da feira."),
+               ("song","Os dois versos já estão na mesa. Ouça a cantiga."),
+               ("door","Leve o rádio até a porta vermelha. O eco marca a passagem."))
+        hint=next((clue for flag,clue in hints if flag not in found_notes),"O sino novo da Praça toca a valsa inteira.")
+        text(s,f["small"],"Caderno do Sete   •   "+hint,640,475,GOLD,825)
+    elif len(g.meta["wind_records"])==6:
         text(s,f["small"],"Faixa oculta   /   K-7   •   Reservei o lado B pra sua voz, "+g.player_name+".",640,475,GOLD,825)
     text(s,f["body"],"Vô Tonico   •   "+line if found else "K-7   •   Ainda lembro onde ele amarrou a corda.",640,515,MINT,842)
     tabs(g,index,True)

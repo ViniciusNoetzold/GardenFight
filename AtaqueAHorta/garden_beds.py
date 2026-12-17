@@ -15,9 +15,16 @@ from pixel_art import (
 )
 
 
-PLANT_ORDER = ("sunflower", "cactus", "carnivore", "mushroom")
+PLANT_ORDER = ("sunflower", "cactus", "carnivore", "mushroom", "graft")
 
 PLANT_DEFS = {
+    "graft": {
+        "name": "Girassol × Pimenta",
+        "short": "Sol-brasa",
+        "accent": COL_RED_LIGHT,
+        "desc": "Colha luz cedo ou espere uma faixa de fogo.",
+        "particles": [COL_RED_LIGHT, COL_GOLD, COL_WHITE],
+    },
     "sunflower": {
         "name": "Girassol Solar",
         "short": "Girassol",
@@ -143,9 +150,9 @@ def _make_sprout_sprite(accent, scale=3):
     )
 
 
-def _make_sunflower_stage(stage, scale=3):
+def _make_sunflower_stage(stage, scale=3, graft=False):
     if stage == 0:
-        return _make_sprout_sprite(COL_GOLD, scale)
+        return _make_sprout_sprite(COL_RED_LIGHT if graft else COL_GOLD, scale)
     if stage == 1:
         grid = [
             "...OOOO...",
@@ -178,8 +185,8 @@ def _make_sunflower_stage(stage, scale=3):
         grid,
         {
             "O": COL_OUTLINE,
-            "Y": COL_GOLD,
-            "B": (146, 78, 28),
+            "Y": COL_RED_LIGHT if graft else COL_GOLD,
+            "B": COL_GOLD if graft else (146, 78, 28),
             "W": (255, 246, 178),
             "G": COL_GREEN_LIGHT,
         },
@@ -307,6 +314,7 @@ def _make_mushroom_stage(stage, scale=3):
 
 def load_garden_sprites():
     plants = {
+        "graft": [_make_sunflower_stage(s, 3, True) for s in range(3)],
         "sunflower": [_make_sunflower_stage(s, 3) for s in range(3)],
         "cactus": [_make_cactus_stage(s, 3) for s in range(3)],
         "carnivore": [_make_carnivore_stage(s, 3) for s in range(3)],
@@ -398,6 +406,7 @@ class GardenBed:
         self.action_timer = 0.0
         self.bounce_cd = 0.0
         self.chomp_anim = 0.0
+        self.flame = 0.
         self.pulse_phase = random.uniform(0.0, math.tau)
 
     @property
@@ -432,6 +441,14 @@ class GardenBed:
         new_stage = self.stage
         return new_stage > old_stage, self.is_mature
 
+    def pick_light(self):
+        if self.plant_type!="graft" or self.stage!=1:
+            return 0
+        charge=int(self.growth*.4)
+        self.plant_type=None
+        self.growth=0.
+        return charge
+
     def harvest(self):
         if not self.is_mature:
             return None
@@ -444,6 +461,7 @@ class GardenBed:
         return ptype
 
     def update(self, dt, growth_mult=1.0):
+        self.flame=max(0.,self.flame-dt)
         self.pulse_phase += dt * 4.5
         if self.bounce_cd > 0:
             self.bounce_cd = max(0.0, self.bounce_cd - dt)
@@ -457,6 +475,12 @@ class GardenBed:
             self.action_timer = max(0.0, self.action_timer - dt)
 
     def draw(self, surface, sprites, font_small, t_now, prompt_text=None, prompt_col=COL_GOLD, animations_enabled=True):
+        if self.flame:
+            for dx in range(-360,361,18):
+                h=int((34+14*math.sin(dx+t_now*14))*self.flame/.5)
+                x,y=int(self.x+dx),int(self.y-24)
+                pygame.draw.polygon(surface,COL_RED_LIGHT,[(x-10,y),(x+4,y-h),(x+10,y)])
+                pygame.draw.polygon(surface,COL_GOLD,[(x-7,y),(x,y-h//2),(x+7,y)])
         bed_spr = sprites["bed"]
         bed_rect = bed_spr.get_rect(midbottom=(int(self.x), int(self.y)))
         surface.blit(bed_spr, bed_rect)

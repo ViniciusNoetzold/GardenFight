@@ -33,7 +33,7 @@ def page(menu,g):
     def title(value,font,x,y,color=COL_CREAM):
         draw_text_outlined(s,value,font,color,(x,y),center=True,offset=1)
     title("O POMAR ESQUECIDO",g.font_title,640,67,COL_GOLD)
-    title("ARQUIVO K-7    /    18 DE JULHO DE 1983    •    CAPÍTULO OPCIONAL",g.font_hud,640,121)
+    title("ARQUIVO K-7    /    18 DE JULHO DE 1983    •    CONTINUAÇÃO 03",g.font_hud,640,121)
     for i,r in enumerate(CARDS):
         opened=i==0 or str(i) in menu.data.get("orchard_starts",{})
         active=opened and (r.collidepoint(mouse) or menu.orchard==i)

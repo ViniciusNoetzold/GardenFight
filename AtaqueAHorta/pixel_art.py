@@ -405,6 +405,7 @@ class RetroSFX:
         "shoot_corn": 55,
         "armor_clang": 90,
         "heal_pulse": 90,
+        "warn_ice": 280,
         "warn_acid": 280,
         "warn_fire": 280,
         "warn_root_spike": 280,
@@ -539,6 +540,7 @@ class RetroSFX:
             self.sounds["warn_root_spike"] = self._build_melody([(150,.07),(150,.11)],.32)
             self.sounds["warn_arcane_pillar"] = self._build_melody([(370,.055),(587,.055),(370,.13)],.25)
             self.sounds["warn_projectile"] = self._build_soft_pop(1160,570,.11,.27,noise_mix=.50,cutoff=.64)
+            self.sounds["warn_ice"] = self._build_melody([(988,.06),(1318,.09),(988,.1)],.22)
             self.sounds["warn_sweep"] = self._build_melody([(230,.095),(480,.14)],.28)
             self.sounds["mole_warn"] = self._build_soft_pop(150, 90, 0.11, 0.16, noise_mix=0.45, cutoff=0.18)
             self.sounds["heal_pulse"] = self._build_melody([(523.25, 0.04), (659.25, 0.04), (783.99, 0.08)], 0.13)

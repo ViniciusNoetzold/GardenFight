@@ -1,6 +1,8 @@
 """Vila dos Sobreviventes. A praça faz parte do mapa, fora da partida."""
 import math
 import side_b
+import homecoming
+from continuations import available
 import k7_training as training
 import random
 from functools import lru_cache
@@ -196,6 +198,7 @@ def scenery(night,works,district=0,occupied=15):
 
 class Village:
     def __init__(self, game):
+        self.home=homecoming.arrival(game)
         self.expedition=None
         self.practice=None
         self.hero=crop_and_scale(game.player_img_right,66)
@@ -295,19 +298,29 @@ class Village:
         g.sfx.play("level_up")
 
     def event(self,menu,g,e):
+        if self.home:
+            if self.home.event(g,e):
+                self.home=None
+            return
+        if not (self.expedition or self.practice or self.district) and available(g.meta,"home"):
+            if (e.type==pg.KEYDOWN and e.key in (pg.K_l,pg.K_h,pg.K_9)) or (
+                    e.type==pg.MOUSEBUTTONDOWN and e.button==1 and homecoming.OPEN.collidepoint(g.to_virtual_pos(e.pos))):
+                self.home=homecoming.Table(g)
+                return
         if self.expedition:
             if self.expedition.event(g,e):
                 self.expedition=None
+                self.home=homecoming.arrival(g)
             return
         if not self.practice and not self.district and (
                 (e.type==pg.KEYDOWN and e.key in (pg.K_p,pg.K_c)) or
                 (e.type==pg.MOUSEBUTTONDOWN and e.button==1 and side_b.ENTRY.collidepoint(g.to_virtual_pos(e.pos)))):
-            if len(g.meta["wind_records"])==6:
+            if available(g.meta,"well"):
                 self.message=""
                 self.expedition=side_b.Expedition(g)
                 g.sfx.play("click")
             else:
-                self.message="K-7 • Acerte um sino em cada mundo. No mapa, abra a carta com L e use Tab para ver a pista."
+                self.message="K-7 • O poço abre depois do Pomar Esquecido. Veja a ordem em Extras no mapa."
             return
         if self.practice:
             if self.practice.event(g,e):
@@ -340,6 +353,9 @@ class Village:
                 self.select(min(range(4),key=lambda i:abs(X[i]-p[0])))
 
     def update(self,g,dt):
+        if self.home:
+            self.home.update(g,dt)
+            return
         if self.expedition:
             self.expedition.update(g,dt)
             return
@@ -358,6 +374,9 @@ class Village:
             self.x+=math.copysign(travel,dx)
 
     def draw(self,menu,g):
+        if self.home:
+            self.home.draw(g)
+            return
         if self.expedition:
             self.expedition.draw(g)
             return
@@ -369,10 +388,20 @@ class Village:
         mouse=g.get_virtual_mouse()
         marks=g.meta["village"]
         flags=tuple(row[4] for row in DISTRICT) if self.district else FLAGS
+        back_home=available(g.meta,"home") and "arrival" in g.meta["home"]
         mask=sum(1<<i for i,k in enumerate(flags) if k in marks)
         occupied=sum(1<<i for i in range(4) if self.district_open(g,i)) if self.district else 15
         s.blit(scenery(self.night,mask,self.district,occupied),(0,0))
         t=self.time if g.settings.get("animations_enabled",True) else 0
+        if not self.district:
+            from world_trophies import grade,COLORS
+            for j in range(6):
+                if grade(g.meta,j)=="S":
+                    px=125+j*202
+                    py=206+round(3*math.sin(3*t+j))
+                    pg.draw.polygon(s,INK,[(px-17,py-18),(px+17,py-18),(px+17,py+9),(px,py+24),(px-17,py+9)])
+                    pg.draw.polygon(s,COLORS[j],[(px-14,py-15),(px+14,py-15),(px+14,py+7),(px,py+19),(px-14,py+7)])
+                    text(s,f["body"],"S",px,py,INK)
         if self.night:
             for j in range(26):
                 pg.draw.circle(s,GOLD,(int(j*51+9*math.sin(t+j)),int(369+60*math.cos(t*.7+j*9))),2)
@@ -389,11 +418,18 @@ class Village:
             place = DISTRICT[i][0] if self.district else PLACES[i]
             title = place if occupied & (1<<i) else "Casa fechada"
             text(s,f["body"],title+("  *" if flags[i] in marks else ""),x,150,c if i==self.index else PAPER)
+            if not self.district and back_home:
+                homecoming.decorate(g,i,x,t)
             if occupied & (1<<i):
                 npc=self.residents[i] if self.district else villager(i)
+                if not self.district and i==0 and back_home:
+                    from dialogue_stage import tonico
+                    npc=pg.transform.scale(tonico(),(69,78))
                 s.blit(npc,npc.get_rect(midbottom=(x+38,437+int(2*math.sin(t*3+i)))))
         if not self.district:
             side_b.village_icon(g,t)
+            if available(g.meta,"home"):
+                button(s,homecoming.OPEN,f["small"],"Mesa de Tonico  [Select]" if g.gamepad.using_gamepad else "Mesa de Tonico  [H]",homecoming.OPEN.collidepoint(mouse))
         walking=self.x!=X[self.index]
         hero=self.frames[int(t*9)%len(self.frames)] if walking else self.hero
         if self.left:
@@ -412,6 +448,12 @@ class Village:
         who = (DISTRICT[i][1].title() if occupied & (1<<i) else "Alameda")
         if not self.district:
             who = PEOPLE[i]
+            if back_home:
+                if i==0:
+                    who="Vô Tonico • em casa"
+                    body="A Zu pôs café na varanda. Venha ouvir as fitas na mesa." if "tape" in marks else body
+                elif i==1 and "motor" in marks:
+                    body="O Vô me ensina a afinar o rádio toda manhã. Na mesa a gente monta os módulos do poço."
         text(s,f["hud"],who+"   /   "+title,72,568,ACCENTS[i],716,True)
         paragraph(s,f["body"],self.message or body,428,610,708,PAPER,23)
         button(s,ACT,f["body"],"A caminho..." if walking else action,not walking and ACT.collidepoint(mouse))

@@ -169,6 +169,11 @@ def default_meta_progress():
         "last_danger": {},
         "wind_records": [],
         "side_b": 0,
+        "boss_history": [],
+        "home": [],
+        "home_steps": {},
+        "atlas_seen": 0, "world_records": {}, "s_trail": -1, "duel_ranks": {}, "keepsake": -1, "waltz_ready": False, "journeys": {},
+        "well_module": "",
         "bestiary_kills": {},
         "stats": {k: 0 for k in META_STAT_KEYS},
     }
@@ -204,7 +209,7 @@ def normalize_meta_progress(raw):
     for key in ("orchard_clear", "campaign_clear", "champion", "true_end", "stars_migrated"):
         data[key] = raw.get(key) is True
 
-    if isinstance(raw.get("achievements"), list) and "ach_campaign_victory" in raw["achievements"]:
+    if "campaign_clear" not in raw and isinstance(raw.get("achievements"), list) and "ach_campaign_victory" in raw["achievements"]:
         data["campaign_clear"] = True
     unlocked = raw.get("unlocked_skins")
     if isinstance(unlocked, list):
@@ -298,9 +303,45 @@ def normalize_meta_progress(raw):
     records = raw.get("wind_records")
     if isinstance(records,list):
         data["wind_records"] = sorted({i for i in records if type(i) is int and 0 <= i < 6})
+    history=raw.get("boss_history")
+    if isinstance(history,list):
+        for row in history[-60:]:
+            if (isinstance(row,list) and len(row)==5 and isinstance(row[0],str)
+                    and all(type(n) is int and 0<=n<=99999999 for n in row[1:])):
+                data["boss_history"].append([row[0][:36],*row[1:]])
+    from journey_data import clean as clean_journeys
+    data["journeys"]=clean_journeys(raw.get("journeys"))
+    seen=raw.get("atlas_seen")
+    if type(seen) is int and 0<=seen<=8:
+        data["atlas_seen"]=seen
     depth=raw.get("side_b")
     if type(depth) is int and 0<=depth<=3:
         data["side_b"]=depth
+    if data["side_b"] == 3 and isinstance(raw.get("home"), list):
+        flags = ("arrival", "porch", "bench", "bell_tape", "soil", "waltz",
+                 "light", "echo", "speed", "dry", "fair", "song", "door")
+        data["home"] = [k for k in flags if k in raw["home"]]
+        steps=raw.get("home_steps")
+        if isinstance(steps,dict):
+            for job,limit in (("bell_tape",4),("soil",3),("waltz",6)):
+                value=steps.get(job)
+                if job not in data["home"] and type(value) is int and 0<value<limit:
+                    data["home_steps"][job]=value
+        module = raw.get("well_module")
+        if module in ("light","echo","speed") and module in data["home"]:
+            data["well_module"] = module
+    ranks=raw.get("duel_ranks")
+    if isinstance(ranks,dict):
+        data["duel_ranks"]={k:v for k,v in ranks.items() if k in ("0","1","2","3") and v in ("S","A","B","C")}
+    import world_trophies
+    data["world_records"]=world_trophies.clean(raw.get("world_records"))
+    trail=raw.get("s_trail")
+    if type(trail) is int and 0<=trail<10 and world_trophies.grade(data,trail)=="S":
+        data["s_trail"]=trail
+    from island_stories import earned
+    if earned(data,raw.get("keepsake")):
+        data["keepsake"]=raw["keepsake"]
+    data["waltz_ready"]=raw.get("waltz_ready") is True and "soil" in data["home"]
     raw_best = raw.get("bestiary_kills")
     if isinstance(raw_best, dict):
         cleaned_best = {}
@@ -324,6 +365,19 @@ def normalize_meta_progress(raw):
                     pass
 
     return data
+
+
+class FormStats:
+    """Amostras locais por forma, em milissegundos de jogo, sem pausas."""
+    def __init__(self,name):
+        self.name=name
+        self.time=self.hits=self.attacks=0
+
+    def finish(self,g,phase):
+        if self.time>0:
+            row=[self.name,phase,round(1000*self.time),self.hits,self.attacks]
+            g.meta=save_meta_progress(dict(g.meta,boss_history=g.meta.get("boss_history",[])[-59:]+[row]))
+        self.time=self.hits=self.attacks=0
 
 
 def load_meta_progress(path=META_FILE):

@@ -104,6 +104,14 @@ def entrance(game,s,t):
             ghost=pose.copy()
             ghost.set_alpha(80)
             s.blit(ghost,ghost.get_rect(center=(x+side*round(145*q+22),y)))
+    if getattr(game,"world_attempt",None):
+        from harvest_weather import NAMES
+        caption(s,game.font_body,NAMES[game.stage_index].upper(),COL_CREAM,900,510)
+        for j in range(6):
+            a=t*2+j*math.pi/3
+            r=185+int(60*q)
+            px,py=x+round(r*math.cos(a)),y+round(.8*r*math.sin(a))
+            pygame.draw.polygon(s,bright,[(px,py-10),(px+6,py),(px,py+10),(px-6,py)])
     s.blit(pose,pose.get_rect(center=(x,y)))
     if k=="carrot" and .65<t<1.6:
         lift = min(1,(t-.65)*6,(1.6-t)*6)
@@ -262,6 +270,9 @@ def surrender(s,cfg,center,p):
     k = cfg["id"]
     x,y = center
     frame = cfg["frames"][0]
+    if k in ("carrot","broccoli","onion","pepper","potato","eggplant"):
+        pygame.draw.ellipse(s,cfg["accent"],(x-180*p,y+54-30*p,360*p+2,60*p+3),3)
+        frame=pygame.transform.rotate(frame,round(22*math.sin(3*math.pi*p)*(1-p)))
     if k=="melon":
         # As fatias já foram recolhidas. Só restam sementes e a faixa.
         motes(s,k,COL_GOLD,x,y,30+160*p,p*3,24)

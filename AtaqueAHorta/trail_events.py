@@ -53,9 +53,11 @@ def offer(g, fork, choice):
         return "A patrulha de elite deixou uma reserva de sementes.", [
             ("Recolher   +50% XP nesta fase","wild")]
     if choice == 0:
-        return f"O mercador aceita pontos da partida. Saldo de {g.score} pontos.", [
-            ("500 pts   " + item,power if g.score >= 500 else None),
-            ("Seguir sem comprar","pass")]
+        offers=[("500 pts   " + item,power if g.score >= 500 else None), ("Seguir","pass")]
+        from battle_objectives import RULES
+        if RULES[g.stage_index][0]=="dash":
+            return f"{g.score} pts  •  Guarde o dash para os selos lunares.", offers
+        return f"{g.score} pts  •  Contrato opcional: onda sem dash vale baú", offers+[("Sem dash","contract")]
     if choice == 1:
         return MEMORIES[g.stage_index], [("Recordar   Ultimate cheia","charge")]
     return "A raiz pede uma vida em troca de poder. É preciso ter pelo menos duas.", [
@@ -73,7 +75,9 @@ def grant(g, fork, choice, action):
         g.lives -= 1
     if effect in ("trial","wild"):
         g.trail = effect
-    if effect=="harvest":
+    if effect=="contract":
+        g.no_dash_contract=True
+    elif effect=="harvest":
         g.lives=min(g.max_lives,g.lives+1)
         g.has_shield=True
         g.super_charge=g.super_max

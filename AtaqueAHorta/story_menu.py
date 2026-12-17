@@ -7,9 +7,11 @@ import zu_letters
 import wind_records
 import k7_training as training
 import orchard
+import continuations
 import village
 import story_atlas
 from campaign_path import ANNEXES, ANNEX_POSTS
+import world_trophies
 import pygame
 
 from story_data import SCENES
@@ -155,6 +157,10 @@ class StoryMenu:
         legacy = game.save_summary
         if not self.data.get("last") and legacy and legacy.get("selected_mode") == "CAMPAIGN" and not legacy.get("route"):
             self.data["last"] = dict(legacy, campaign_wave=legacy.get("campaign_wave",1), xp_level=legacy.get("xp_level",1), campaign_phase=legacy.get("campaign_phase","WAVES"))
+        self.gallery = None
+        self.intro = None
+        self.extra = None
+        self.unlock_time = 0.
         self.tape = False
         self.letter = False
         self.village = None
@@ -214,7 +220,7 @@ class StoryMenu:
             game.quest.say("Não foi possível salvar a campanha.", 5)
 
     def unlock_world(self, game):
-        if game.stage_index >= 5 or game.quest.route:
+        if game.run_replay or game.stage_index >= 5 or game.quest.route:
             return
         idx = (game.stage_index+1)*3
         self.data["furthest"] = max(idx,self.data.get("furthest",0))
@@ -233,6 +239,9 @@ class StoryMenu:
         return 17 if game.meta["campaign_clear"] else max(self.data.get("furthest", 0), slot(last) if last else 0)
 
     def open(self, game):
+        self.gallery=None
+        self.intro=None
+        self.extra=None
         self.letter = False
         self.village = None
         self.orchard = None
@@ -280,6 +289,19 @@ class StoryMenu:
         if self.village:
             self.village.update(g,dt)
         self.elapsed += dt
+        if self.intro:
+            self.intro.update(g,dt)
+        if self.extra is not None:
+            count=sum(continuations.available(g.meta,key) for key,*_ in continuations.CHAPTERS)
+            if count>g.meta.get("atlas_seen",0):
+                from meta_progression import save_meta_progress
+                self.unlock_time=1.1
+                self.unlock_index=count-1
+                g.meta=save_meta_progress(dict(g.meta,atlas_seen=count))
+                g.sfx.play("level_up")
+            self.unlock_time=max(0.,self.unlock_time-dt)
+        else:
+            self.unlock_time=0.
 
     def phase_replays(self,g,index):
         last = self.data.get("last")
@@ -337,6 +359,12 @@ class StoryMenu:
         self.book = False
 
     def event(self, g, event):
+        if self.gallery is not None:
+            world_trophies.event(self,g,event)
+            return
+        if self.extra is not None:
+            continuations.event(self,g,event)
+            return
         if self.letter:
             if ((event.type==pygame.KEYDOWN and event.key==pygame.K_TAB)
                     or (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and wind_records.TAB.collidepoint(g.to_virtual_pos(event.pos)))):
@@ -361,6 +389,7 @@ class StoryMenu:
                 (event.type==pygame.KEYDOWN and event.key==pygame.K_k) or
                 (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and training.MAP.collidepoint(g.to_virtual_pos(event.pos)))):
             self.village=village.Village(g)
+            self.village.home=None
             self.village.index=1
             self.village.x=village.X[1]
             self.village.practice=training.Training(g)
@@ -375,9 +404,18 @@ class StoryMenu:
             orchard.menu_event(self,g,event)
             return
         if not self.book and not self.fork and (
+                (event.type==pygame.KEYDOWN and event.key==pygame.K_g) or
+                (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and world_trophies.OPEN.collidepoint(g.to_virtual_pos(event.pos)))):
+            self.gallery=self.world
+            g.sfx.play("click")
+            return
+        if not self.book and not self.fork and (
                 (event.type==pygame.KEYDOWN and event.key in (pygame.K_9,pygame.K_o)) or
                 (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and orchard.BUTTON.collidepoint(g.to_virtual_pos(event.pos)))):
-            self.orchard=0
+            if event.type==pygame.KEYDOWN and event.key==pygame.K_o and available(g.meta,"orchard"):
+                self.orchard=0
+            else:
+                self.extra=continuations.focus(g.meta)
             g.sfx.play("click")
             return
         if self.book:
@@ -533,8 +571,7 @@ class StoryMenu:
         elif action == "replay" and self.data.get("replay"):
             g.continue_saved_game(self.data["replay"])
         elif action == "boss" and str(self.world) in self.data.get("bosses",{}):
-            g.continue_saved_game(dict(self.data["bosses"][str(self.world)],replay=True,replay_boss=True))
-            g._scene(f"pre{self.world+1}")
+            world_trophies.replay(self,g,self.world)
 
     def play_selection(self,g):
         if self.preview_gate:
@@ -553,6 +590,12 @@ class StoryMenu:
             self.visit(g,choice==SECRET_PREVIEW)
 
     def draw(self,g):
+        if self.gallery is not None:
+            world_trophies.draw(self,g)
+            return
+        if self.extra is not None:
+            continuations.draw(self,g)
+            return
         if self.village:
             self.village.draw(self,g)
             return
@@ -600,6 +643,7 @@ class StoryMenu:
         hand = False
         cfg = g.boss_configs[self.world]
         nodes,forks,bridge,gate,hidden = atlas_layout(self.world)
+        pad = g.gamepad.using_gamepad
         animated = g.settings.get("animations_enabled",True)
         t = self.elapsed if animated else 0
         if self.book:
@@ -610,7 +654,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.7.0",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.8.6",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse)
@@ -629,7 +673,13 @@ class StoryMenu:
                               g.font_body,hovered=hover,disabled=not access,style="wood")
         else:
             label(f"Diário   {len(g.meta['pages'])}/6",170,141)
-        label(f"Provas   {len(g.meta['proofs'])}/18",1106,141)
+        if not self.fork:
+            hover=world_trophies.OPEN.collidepoint(mouse)
+            hand |= hover
+            draw_pixel_button(s,world_trophies.OPEN,"Galeria [LB]" if pad else "Galeria [G]",g.font_body,hovered=hover,style="wood")
+            label(f"{len(g.meta['proofs'])}/18",1183,141,small=True)
+        else:
+            label(f"Provas   {len(g.meta['proofs'])}/18",1106,141)
         if self.secret_open(g):
             hover = hit(hidden,mouse,25) and self.fork in (None,2)
             hand |= hover
@@ -730,7 +780,6 @@ class StoryMenu:
             hand |= hover
             draw_pixel_button(s,self.secret_node,"PAVILHÃO DA FEIRA" if route=="melon" else "7   CANTEIRO ZERO",
                               g.font_small,hovered=hover,style="gold" if route=="melon" else "green")
-        pad = g.gamepad.using_gamepad
         if not self.fork:
             hover = training.MAP.collidepoint(mouse)
             hand |= hover
@@ -738,7 +787,7 @@ class StoryMenu:
             caption = training.LESSONS[danger][0] if danger else "Esquiva"
             draw_pixel_button(s,training.MAP,f"K-7   •   {caption}   [K]",g.font_small,hovered=hover,style="green")
         replay = self.data.get("replay")
-        if replay and not self.fork:
+        if replay and not self.fork and (not replay.get("route") or available(g.meta,replay["route"])):
             hover = self.replay_button.collidepoint(mouse)
             hand |= hover
             draw_pixel_button(s,self.replay_button,f"RETOMAR REPLAY   {checkpoint_label(replay)}   [{'RS' if pad else 'T'}]",
@@ -795,7 +844,7 @@ class StoryMenu:
             resume = (f"CONTINUAR   {checkpoint_label(last)}   [{'Y' if pad else 'C'}]" if last
                       else "SEM PARTIDA SALVA")
             hand |= destination_tile(village.ENTRY,"village","Vila","Refúgio","V",(128,218,165))
-            hand |= destination_tile(orchard.BUTTON,"orchard","Pomar","História extra","9",(255,195,114))
+            hand |= destination_tile(orchard.BUTTON,"memory","Extras","Pós-jogo" if not g.meta["campaign_clear"] else "Continuações","9",(255,195,114))
             for k,txt in (("diary","DIÁRIO [J]"),("resume",resume)):
                 box = self.buttons[k]
                 hand |= box.collidepoint(mouse)

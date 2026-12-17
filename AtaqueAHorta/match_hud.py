@@ -225,6 +225,10 @@ def footer(g,s):
         label(s,g.font_body,line or "O Pomar Esquecido",640,695,COL_GOLD)
     elif not g.attempt or not g.attempt.eligible or g.attempt.finished:
         label(s,g.font_body,"Tiro automático" if g.auto_fire else g.MODE_LABELS[g.selected_mode],640,695,COL_CREAM)
+    if g.no_dash_contract:
+        label(s,g.font_small,"CONTRATO",954,685,COL_GOLD)
+        label(s,g.font_small,"SEM DASH" if not g.walkway else "PRÓX. ONDA",954,704,TEXT)
+        return
     if g.counter_timer > 0:
         label(s,g.font_small,"TIRO +35%",954,686,COL_GOLD)
         meter(s,895,701,118,7,g.counter_timer/1.4,COL_GOLD)

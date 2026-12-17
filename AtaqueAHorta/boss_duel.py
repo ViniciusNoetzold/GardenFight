@@ -37,6 +37,8 @@ def floors(game):
 
 class Duel:
     def __init__(self,game,kind):
+        from meta_progression import FormStats
+        self.stats = FormStats(kind)
         self.kind = kind
         self.multiplier,self.name,self.patterns = PROFILES[kind]
         self.floors = floors(game)
@@ -92,6 +94,7 @@ class Duel:
             fraction = g.boss_hp/g.boss_max_hp
         phase = 2 if fraction<=.25 else int(g.quest.split or g._is_boss_enraged())
         if phase>self.phase:
+            self.stats.finish(g,self.phase)
             self.phase = phase
             if self.state=="wait":
                 self.timer = min(self.timer,.45)
@@ -106,6 +109,7 @@ class Duel:
                 self.step = 0
                 self._mark(g)
             elif self.state=="warn":
+                self.stats.attacks+=1
                 self.state = "strike"
                 self.timer = .22 if self.jump else .32
                 self.hit = False
@@ -117,12 +121,12 @@ class Duel:
                     self._mark(g)
                 else:
                     self.state = "open"
-                    self.timer = (1.1,1.0,.9)[self.phase]
+                    self.timer = (1.55,1.35,1.2)[self.phase]
                     g.boss_attack_timer = max(g.boss_attack_timer,self.timer+.12)
                     self.round += 1
             else:
                 self.state = "wait"
-                self.timer = (2.9,2.15,1.5)[self.phase]+(.6 if self.mini else 0)
+                self.timer = (3.1,2.4,1.8)[self.phase]+(.6 if self.mini else 0)
         if (self.state=="strike" and not self.hit and g.invuln_timer<=0
                 and hitbox.collidelist(self.zones)!=-1):
             if g.dash_timer > 0:

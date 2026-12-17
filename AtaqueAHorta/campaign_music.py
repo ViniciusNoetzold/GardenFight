@@ -110,7 +110,7 @@ class CampaignMusic:
                 self.pair = (pygame.mixer.Channel(0), pygame.mixer.Channel(1))
                 self.fury = 0.
                 self.start_tick = pygame.time.get_ticks()
-                self.bpm = BATTLES[name[:-4]][0]
+                self.bpm = (112,108,94,126,116)[int(name[4])-3] if name.startswith("ilha") else BATTLES[name[:-4]][0]
                 for channel,sound in zip(self.pair,(base,extra)):
                     sound.set_volume(0)
                     channel.play(sound, loops=-1)
@@ -132,7 +132,15 @@ class CampaignMusic:
         # A trilha continua rodando no silêncio para preservar o compasso
         # e a sincronização das duas camadas do chefe.
         target = 1.
-        if game.state == "STORY_CUTSCENE":
+        if game.state=="STORY_MAP" and game.story_menu.intro:
+            target=0. if game.story_menu.intro.i==1 and game.story_menu.intro.line==2 else .31
+        elif game.state=="STORY_MAP" and game.story_menu.village:
+            v=game.story_menu.village
+            if v.home:
+                target=.18 if v.home.jingle else .32 if v.home.mode=="scene" or v.home.result or v.home.boss or (v.home.voiced and v.home.clock<4) else .62
+            elif v.expedition and v.expedition.state=="scene":
+                target=.42
+        elif game.state == "STORY_CUTSCENE":
             comic = game.scene_line in COMIC_BREAKS.get(game.scene_key, ())
             target = 0. if comic else .26
         elif game.state=="PLAYING" and game.wind_time>2.5:
@@ -159,15 +167,25 @@ class CampaignMusic:
             return
         volume = settings.get("music_volume",75)*.0068
         battle = False
+        duel = None
         if game.state == "STORY_MAP":
             village=game.story_menu.village
             descent=village.expedition if village else None
             name=("canal.ogg","vidro.ogg","canteiro_zero.ogg")[descent.index] if descent else "trilhas.wav"
-            if descent and descent.state=="boss":
-                name="orchard.ogg"
-                battle=True
-            if descent and descent.state=="scene":
-                volume*=.42
+            menu=game.story_menu
+            if menu.extra is not None:
+                from continuations import available, CHAPTERS
+                if available(game.meta,CHAPTERS[menu.extra][0]):
+                    name=f"ilha{menu.extra}.ogg"
+            elif descent and descent.state in ("boss","choose","scene"):
+                name="ilha3.ogg"
+                battle=descent.state=="boss"
+            elif village and village.home and not village.home.trial:
+                room=village.home.room
+                duel=village.home.boss
+                battle=bool(duel)
+                index=4+village.home.result.d.i if village.home.result else 5+room.i if room else 4
+                name=f"ilha{index}.ogg"
         elif game.selected_mode != "CAMPAIGN":
             name = DEFAULT
         elif (game.boss_alive or game.quest.split) and not game.quest.comfort:
@@ -180,7 +198,7 @@ class CampaignMusic:
         if name in self.failed:
             name,battle = DEFAULT,False
         volume *= self._mix_dialogue(game, dt, name != self.track)
-        if name != self.track and name not in self.failed:
+        if (name != self.track or battle!=bool(self.pair)) and name not in self.failed:
             self._start(name,battle,volume)
         if not self.track:
             return
@@ -189,7 +207,18 @@ class CampaignMusic:
             if self.paused:
                 self.start_tick += now-self.pause_tick
             self.beat = (now-self.start_tick)*self.bpm/60000
-            target = descent.form*.5 if game.state=="STORY_MAP" else float(game.quest.split or game._is_boss_enraged())
+            if duel:
+                target=(.38,.68,1.)[duel.phase] if duel.state=="arena" else 1. if duel.state=="transform" else 0.
+                if duel.state=="arena":
+                    volume*=1.8
+                    if duel.arena.open:
+                        target*=.55
+            elif getattr(game,"world_attempt",None) and game.duel and game.state!="STORY_MAP":
+                target=1. if game.boss_hp<=game.boss_max_hp*.25 else .72 if game._is_boss_enraged() else 0.
+                if game.duel.exposed:
+                    target*=.45
+            else:
+                target = descent.form*.5 if game.state=="STORY_MAP" else float(game.quest.split or game._is_boss_enraged())
             self.fury += max(-dt/.65,min(dt/.65,target-self.fury))
             self.pair[0].set_volume(volume*(1-.12*self.fury))
             self.pair[1].set_volume(volume*self.fury)

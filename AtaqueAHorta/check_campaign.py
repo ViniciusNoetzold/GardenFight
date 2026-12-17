@@ -728,13 +728,13 @@ def check_balance(game):
         game.add_xp(game.xp_to_next)
         assert game.xp_level == 2
         assert game.xp_to_next == (293 if mode == "CAMPAIGN" else 343)
-    for world, count in enumerate((11, 12, 14, 15, 17, 18)):
+    for world, count in enumerate((18, 20, 23, 25, 28, 30)):
         game._start_campaign_stage(world, show_story=False)
         game._start_campaign_wave(5, record=False)
         assert game.wave_total_spawns == count
     game.quest.set_route(game, "zero")
     game._start_campaign_wave(5, record=False)
-    assert game.wave_total_spawns == 13
+    assert game.wave_total_spawns == 24
 
 
 def check_relics(g, pygame):
@@ -838,6 +838,7 @@ def check_relics(g, pygame):
 
 
 def check_orchard(g, pygame):
+    g.meta.update(campaign_clear=True,true_end=True,champion=True,orchard_clear=False)
     import orchard
     from meta_progression import load_meta_progress
     from story_menu import StoryMenu
@@ -865,7 +866,13 @@ def check_orchard(g, pygame):
     last=menu.data.get("last")
     stars=dict(g.meta["phase_stars"])
     menu.event(g,key(pygame.K_9))
+    assert menu.extra==2
     menu.draw(g)
+    menu.event(g,key(pygame.K_RETURN))
+    menu.draw(g)
+    assert menu.intro and menu.intro.i==2
+    menu.event(g,key(pygame.K_ESCAPE))
+    assert menu.orchard==0
     menu.event(g,key(pygame.K_1))
     scene("orchard_intro")
     for w in range(1,6):
@@ -1435,7 +1442,10 @@ def check(game, pygame, scenes):
     assert game.scene_key == "fair"
     skip()
     assert game.scene_key == "signal"
+    from continuations import available
+    assert not available(game.meta,"zero")
     skip()
+    assert available(game.meta,"zero") and not available(game.meta,"melon")
     assert game.state == "VICTORY"
     assert {"straw_farmer", "wizard", "cowboy", "winter_parka", "explorer", "royal_lord"} <= set(game.meta["unlocked_skins"])
     game.draw_victory()
@@ -1478,6 +1488,7 @@ def check(game, pygame, scenes):
     skip()
     skip()
     assert game.meta["true_end"]
+    assert available(game.meta,"melon") and not available(game.meta,"orchard")
     import phase_stars as stars
     from meta_progression import load_meta_progress, normalize_meta_progress
     assert all(stars.mask(game,i)&stars.CLEAR for i in range(21)), game.meta["phase_stars"]
@@ -1501,6 +1512,7 @@ def check(game, pygame, scenes):
     settle()
     skip()
     assert game.meta["champion"] and stars.total(game)==before_melon
+    assert available(game.meta,"orchard") and not available(game.meta,"well")
     game.settings["animations_enabled"]=False
     game.start_challenge("melon")
     game._finish_scene()
@@ -1712,7 +1724,7 @@ def check(game, pygame, scenes):
                 assert d.exposed
                 hp=game.boss_hp
                 game._damage_boss(10,game.boss_x,game.boss_y,from_proc=True)
-                assert game.boss_hp==hp-13
+                assert game.boss_hp==hp-16
     print(f"OK: estrelas em 21 fases, prêmios, rotas, migração, 18 testes de esquiva, {len(scenes)} cenas, {len(samples)} vozes, 90 sequências de combate, 15 temas de batalha, 7 mundos, 12 especiais, 30 ondas simuladas, 6 mini-chefes, 7 chefes, 2 desafios, mapa, save e cartas.")
 
 
@@ -1845,7 +1857,7 @@ def check_training(g,pg,snap=lambda tag:None):
     g.screen.fill((18,16,26))
     g.run_prep_ui.draw(g.screen,g.menu_fonts,g.meta,mouse_pos=g.run_prep_ui.get_layout(g.meta)["relic_cards"][4]["rect"].center,skin=g.player_skin_id)
     snap("preparo")
-    print("OK: derrota, treino do K-7, 3 esquivas e repetição em batalha, 7 perigos, filtro e atributos de 3 builds.")
+    print("OK: derrota, treino do K-7, 3 esquivas e repetição em batalha, 8 perigos, filtro e atributos de 3 builds.")
 
 
 def check_refined(g,pg,snap=lambda tag:None):
@@ -1944,7 +1956,7 @@ def check_refined(g,pg,snap=lambda tag:None):
         m=enemies[0]
         assert m.archetype=="armored_beetle"
         with patch("random.random",return_value=.9):
-            for step,dmg in enumerate((4,6,8)):
+            for step,dmg in enumerate((4,5,6,8)):
                 g.quest.battle.step=step
                 hp=m.hp
                 g._damage_minion(m,10,m.x,m.y)
@@ -2071,6 +2083,9 @@ def check_descent(g,pg,snap=lambda tag:None):
     press(pg.K_p)
     assert not v.expedition
     g.meta["wind_records"].append(5)
+    press(pg.K_p)
+    assert not v.expedition
+    g.meta.update(campaign_clear=True,true_end=True,champion=True,orchard_clear=True)
     picture("poco")
     press(pg.K_p)
     e=v.expedition
@@ -2159,7 +2174,11 @@ def check_descent(g,pg,snap=lambda tag:None):
                 e=v.expedition
                 assert e.index==1
             press(pg.K_RETURN)
-    assert not v.expedition
+    assert not v.expedition and v.home.mode=="scene"
+    assert [row[1] for row in g.meta["boss_history"][-3:]]==[0,1,2]
+    print("Zelador (forma, ms, vidas, ataques):",g.meta["boss_history"][-3:])
+    press(pg.K_ESCAPE)
+    assert "arrival" in load_meta_progress()["home"]
     press(pg.K_p)
     press(pg.K_LEFT)
     assert v.expedition.index==2
@@ -2199,6 +2218,20 @@ if __name__ == "__main__":
             check_refined(game,pygame)
             check_living(game,pygame)
             check_descent(game,pygame)
+            from check_homecoming import check_homecoming
+            check_homecoming(game,pygame)
+            from check_homecoming import check_experiments
+            check_experiments(game,pygame,finish_battle_goal)
+            from check_homecoming import check_unlocks
+            check_unlocks(game,pygame)
+            from check_islands import check_islands
+            check_islands(game,pygame)
+            from check_arena import check_arena
+            check_arena(game,pygame)
+            from check_world_trophies import check_worlds
+            check_worlds(game,pygame)
+            from check_trail import check_trail
+            check_trail(game,pygame)
         finally:
             pygame.quit()
             os.chdir(original)

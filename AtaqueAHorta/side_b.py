@@ -2,9 +2,10 @@
 import math
 import pygame as pg
 import movement
+import danger_cues
 import well_art as art
 from herbarium import text, frame, button, paragraph, MINT, GOLD, FADE, PAPER
-from meta_progression import save_meta_progress
+from meta_progression import save_meta_progress, FormStats
 from orchard_art import young_seven
 from pixel_art import crop_and_scale
 
@@ -50,9 +51,9 @@ def village_icon(g,t):
     s=g.screen
     s.blit(art.well(),(885,332))
     art.shine(s,949,396,art.MINT,48)
-    n=len(g.meta["wind_records"])
+    from continuations import available
     key="Y" if g.gamepad.using_gamepad else "P"
-    name="O Lado B" if n==6 else f"Poço  •  {n}/6 sinos"
+    name="O Lado B" if available(g.meta,"well") else "Poço  •  Após o Pomar"
     button(s,ENTRY,g.menu_fonts["body"],f"{name}   [{key}]",ENTRY.collidepoint(g.get_virtual_mouse()))
 
 
@@ -61,6 +62,7 @@ class Expedition:
         self.hero=crop_and_scale(g.player_img_right,73)
         self.steps=[crop_and_scale(im,73) for im in g.player_anims["right"]["walk"]]
         self.k7=crop_and_scale(young_seven(),58)
+        self.module=g.meta.get("well_module","")
         self.index=min(marker(g),2) if marker(g)<3 else 0
         self.state="choose"
         self.t=0.
@@ -175,14 +177,14 @@ class Expedition:
         self.pulse=.56
         self.echo_cd=1.7
         self.origin=(self.x,self.y-40)
-        self.range=275 if marker(g)>=1 else 205
+        self.range=335 if self.module=="light" else 275 if marker(g)>=1 else 205
         g.sfx.play("pickup")
         def close(x,y):
             return math.dist(self.origin,(x,y))<=self.range
         if marker(g)>=1:
             self.drops=[d for d in self.drops if not close(*d[:2])]
         if self.state=="boss":
-            self.exposed=2.45
+            self.exposed=3.2 if self.module=="echo" else 2.45
             self.say("K-7   •   A engrenagem abriu!",1.25)
             return
         for i,(x,y) in enumerate(ROOMS[self.index]):
@@ -193,7 +195,7 @@ class Expedition:
                 self.say(f"Lampião {len(self.lit)}/{len(ROOMS[self.index])} aceso"+healing,1.4)
         for m in self.enemies:
             if close(m["x"],m["y"]):
-                m["seen"]=4.
+                m["seen"]=6. if self.module=="echo" else 4.
                 m["hp"]-=1
 
     def complete(self,g):
@@ -217,6 +219,7 @@ class Expedition:
         self.enemies=[]
         self.platforms=[]
         self.drops=[]
+        self.stats=FormStats("zelador")
         self.form=0
         self.boss_hp=36
         self.exposed=0.
@@ -233,9 +236,13 @@ class Expedition:
             self.say("A chave de Tonico absorveu o golpe.",1.4)
         else:
             self.hp-=1
+            if self.state=="boss":
+                self.stats.hits+=1
         self.hurt=1.15
         g.sfx.play("hit")
         if self.hp<=0:
+            if self.state=="boss":
+                self.stats.finish(g,self.form)
             self.state="lost"
 
     def shoot(self,x,y):
@@ -244,9 +251,11 @@ class Expedition:
         self.drops.append([x,y,dx*v,dy*v])
 
     def boss(self,g,dt,body):
+        self.stats.time+=dt
         self.timer-=dt
         self.exposed=max(0.,self.exposed-dt)
         if self.timer<=0:
+            self.stats.attacks+=1
             self.attack+=1
             if self.attack%3==0 and self.form>=1:
                 self.zones=[pg.Rect(0,FLOOR-42,1280,42)]
@@ -258,6 +267,8 @@ class Expedition:
                 self.shoot(1024,344)
             self.timer=(2.35,2.02,1.85)[self.form]
             self.warning=.98-.12*self.form
+            kind="sweep" if self.zones[0].width>500 else "arcane_pillar"
+            g.sfx.play(danger_cues.SOUNDS[kind])
         if self.zones:
             self.warning-=dt
             if self.warning<=0:
@@ -270,6 +281,8 @@ class Expedition:
         if self.exposed>0 and self.fire<=0:
             self.zap(g,1024,344)
             self.boss_hp-=1
+            if self.boss_hp%12==0:
+                self.stats.finish(g,self.form)
             if self.boss_hp==0:
                 self.complete(g)
             elif self.boss_hp in (24,12):
@@ -286,7 +299,7 @@ class Expedition:
     def zap(self,g,x,y):
         self.beam=(x,y)
         self.beam_time=.12
-        self.fire=.33 if marker(g)==3 else .42
+        self.fire=.27 if self.module=="speed" else .33 if marker(g)==3 else .42
         g.sfx.play("shoot")
 
     def update(self,g,dt):
@@ -412,7 +425,11 @@ class Expedition:
                         s.fill(art.PINK,(x-cam+a,y,11,4))
                     text(s,f["body"],"Use o eco",x-cam,y-24,PAPER)
                     continue
-                s.fill(GOLD,(x-cam-w//2,y-8,round(w*self.bridges/5),5))
+                color=art.PINK if self.bridges<=1.7 else GOLD
+                s.fill(color,(x-cam-w//2,y-8,round(w*self.bridges/5),5))
+                frame(s,pg.Rect(x-cam-68,y+26,136,29),color)
+                label="Renove" if self.bridges<=1.7 else "Cristal"
+                text(s,f["small"],f"{label}  {math.ceil(self.bridges*10)/10:.1f} s",x-cam,y+41,color)
             s.blit(art.ledge(i,w,False),(x-w//2-cam,y))
         s.blit(art.ledge(i,1280,True),(0,FLOOR))
         x,y=round(self.x)-cam,round(self.y)
@@ -428,7 +445,9 @@ class Expedition:
                 text(s,f["body"],"Use o eco para romper a proteção",1024,546,GOLD)
             for z in self.zones:
                 if self.warning>0:
-                    pg.draw.rect(s,art.PINK,z,4)
+                    kind="sweep" if z.width>500 else "arcane_pillar"
+                    pg.draw.rect(s,danger_cues.COLORS[kind],z,4)
+                    danger_cues.badge(s,kind,(max(20,min(1260,z.centerx)),z.bottom-85),self.warning/(.98-.12*self.form))
                     for j in range(z.left+8,z.right,24):
                         s.fill(art.PINK,(j,z.bottom-16,11,14))
                     text(s,f["hud"],"PULE" if z.width>500 else "SAIA",max(60,min(1220,z.centerx)),z.bottom-38,PAPER)
@@ -496,7 +515,7 @@ class Expedition:
         if self.hurt:
             pg.draw.circle(s,art.PINK,(x,y-37),47,3)
         s.blit(body,body.get_rect(midbottom=(x,y)))
-        art.shine(s,*guide,GOLD,99)
+        art.shine(s,*guide,GOLD,153 if self.module=="light" else 99)
         s.blit(self.k7,self.k7.get_rect(center=guide))
         art.lamp(s,guide[0]+self.facing*39,guide[1]+14,True)
         frame(s,pg.Rect(17,14,1246,73),art.THEMES[i][2])
@@ -526,7 +545,7 @@ class Expedition:
         s,f=g.screen,g.menu_fonts
         i=self.index
         frame(s,pg.Rect(44,39,1192,636),art.THEMES[i][2],(21,16,37))
-        text(s,f["small"],"O LADO B     /     POÇO DA VILA     •     4.7.0",640,82,MINT)
+        text(s,f["small"],"O LADO B     /     POÇO DA VILA     •     4.8.6",640,82,MINT)
         action="Continuar"
         pad=g.gamepad.using_gamepad
         hint="B   voltar" if pad else "Esc   voltar à Vila"

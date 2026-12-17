@@ -1,5 +1,52 @@
 # Changelog — Ataque à Horta
 
+## v4.8.6 — À beira do fogo
+
+- Pedidos de Cida, Nilo e K-7 nos seis mundos. Três caixas por trecho, uma passagem elevada e uma reserva escondida.
+- Encontros sorteados com duas escolhas e acampamento com descanso ou abastecimento. A retomada preserva descobertas, entregas e trocas.
+- Pacote Windows com as atualizações de campanha e de pós-jogo até a 4.8.6.
+
+## v4.8.5 — Troféus da colheita
+
+- Os seis chefes têm efeitos por forma, resposta à esquiva perfeita, reações à vitória e trilha que acompanha a vida e a guarda.
+- Galeria no mapa da História com notas, recordes, dicas e acesso à revanche salva. A primeira nota S de cada mundo rende 100 Espólios, rastro e estandarte. Os quatro duelos de Extras também liberam rastros.
+- Seis eventos climáticos com bônus temporários durante ondas e batalhas. A retomada conserva o relógio e o consumo dos bônus únicos.
+
+## v4.8.4 — No tempo da esquiva
+
+- Entradas e derrotas animadas, cenários por forma, rastros da pá, faíscas, recuo, tremor e pausas curtas nas quatro arenas.
+- Uma esquiva perfeita reduz momentaneamente a velocidade da ação e dobra o próximo golpe da rodada.
+- A camada extra da trilha varia com a forma e a abertura da guarda. A chamada musical volta ao tema base.
+- A tela de vitória mostra o desempenho e a reação de um personagem. O mapa preserva a melhor nota entre S, A, B e C.
+
+## v4.8.3 — A pá e a batida
+
+- Badalo, Roda, Dama e Relojoeiro alternam música e luta lateral. Cada arena tem mecanismos, ataques sinalizados e transformações próprias.
+- Salto e dash evitam dano. Ativar os mecanismos expõe o chefe aos golpes de pá. As formas avançadas exigem mais acertos e aceleram os ataques.
+- As conclusões e lembranças da versão anterior permanecem válidas.
+
+## v4.8.2 — As lembranças da fita
+
+- Cada ilha tem uma cena de três falas com bipes e um tema original. O Zelador ganhou uma camada de fúria própria.
+- Quatro duelos musicais em três formas encerram a valsa e os percursos. Sair preserva o acesso ao duelo. As conclusões anteriores continuam válidas.
+- O mapa permite equipar uma das oito lembranças para a próxima partida da História. A seleção fica separada da relíquia.
+
+## v4.8.1 — As ilhas da fita
+
+- O mapa de Extras tem oito ilhas, prévias animadas, indicação de progresso e aviso sonoro ao liberar um capítulo. Os capítulos futuros permanecem ocultos.
+- Poço seco, Feira das mariposas e A porta vermelha ganharam 21 trechos, plataformas móveis, guardiões, entregas, fragmentos e salvamento por selo.
+- A campanha tem reforços no meio das ondas finais, mais patrulhas nas travessias comuns e mais resistência nos duelos. As brechas duram mais e oferecem 65% de dano adicional. Travessias salvas na versão anterior mantêm os postos originais.
+
+## v4.8.0 — Depois da Colheita
+
+- O mapa e a vitória da História dão acesso a Extras. A campanha principal libera o Canteiro Zero. As oito continuações seguem a [ordem do mapa](README.md). Rejogar mantém os marcos já alcançados.
+- O cristal exibe o tempo de sustentação e pede outro eco no fim. O Zelador sinaliza as colunas e as varreduras com formas e sons distintos. O gelo tem aviso próprio e treino no K-7.
+- Após o Zelador, a Vila recebe Tonico. A mesa guarda a cena, as obras, o progresso dos recados e a fita 04. Na bancada, experimente os três módulos na Mina das Vozes antes de comprar. Uma peça ativa por vez, só no poço.
+- A valsa liga o Poço seco à Feira das mariposas. Reúna os versos, ouça a gravação e investigue a sala da porta vermelha com o rádio.
+- Nas travessias com mercador, a opção 3 oferece um baú por uma onda sem dash. Usar dash cancela só o bônus. O mercador omite o contrato onde os selos exigem dash.
+- Use Q para selecionar Sol-brasa, o enxerto de girassol e pimenta. Colha com F durante o crescimento para receber carga da Ultimate ou espere amadurecer para queimar pragas próximas ao solo.
+- O perfil registra as últimas 60 formas de chefe encerradas, com tempo, vidas perdidas e ataques. Os registros ficam no computador.
+
 ## Campanha v4.7.0 — O Lado B
 
 Abra **AtaqueAHorta/jogar.bat** para jogar a atualização em código-fonte. O executável anterior permanece na versão dele.

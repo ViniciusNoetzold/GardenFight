@@ -1,6 +1,7 @@
 """Missões, encontros de campanha e desafios independentes do pós-jogo."""
 import math
 import orchard
+from continuations import available
 import field_art
 import random
 import pygame
@@ -17,14 +18,6 @@ MINI_WAVES = (4, 2, 4, 2, 4, 4)
 CLUES = ("A palha no lacre veio do santuário.", "Esporos roxos até no recibo!",
          "Os Moranga também foram enganados.", "S.T. não é Sargento Geada.",
          "O selo foi escavado por encomenda.", "O fornecedor ficou com a terra!")
-
-
-def available(meta, route):
-    if route=="orchard":
-        return True
-    return meta["campaign_clear"] and (
-        (route == "zero" and len(meta["pages"]) == 6)
-        or (route == "melon" and len(meta["proofs"]) == 18))
 
 
 def award(g, *skins):
@@ -117,7 +110,7 @@ class Quest:
             skins = []
             if len(g.meta["proofs"]) == 18:
                 skins.append("detective")
-            if available(g.meta, "zero"):
+            if len(g.meta["pages"])==6 and g.meta["campaign_clear"]:
                 skins.append("scarecrow_legend")
             award(g, *skins)
 

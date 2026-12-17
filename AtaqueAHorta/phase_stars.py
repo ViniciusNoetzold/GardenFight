@@ -216,7 +216,7 @@ def ledger(menu,g):
         found = secret(g,world)
         line = f"Trilha secreta   •   {PATHS[world]}   •   Escolha a opção 4 antes de {world+1}-3" if found else "Trilha secreta   •   Ganhe 5 estrelas nas duas primeiras fases deste mundo."
     else:
-        line = "Canteiro Zero   •   Termine a história e encontre as seis páginas do diário."
+        line = "Canteiro Zero   •   Termine a campanha principal e abra Extras no mapa."
     txt(line,640,553,COL_GOLD)
     controls = "Direcional para escolher   •   A para jogar" if g.gamepad.using_gamepad else "Setas para escolher   •   Enter para jogar"
     txt(controls+"   •   Cada prêmio vale uma vez por fase",508,620)

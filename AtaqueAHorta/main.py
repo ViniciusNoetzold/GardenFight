@@ -45,6 +45,8 @@ import living_garden
 import wind_records
 from campaign_music import CampaignMusic
 import campaign_cinema as cinema
+import harvest_weather
+import world_trophies
 from boss_duel import Duel
 import phase_stars as stars
 import match_hud
@@ -1621,7 +1623,7 @@ class AtaqueAHortaGame:
             "infinite_wave": self.infinite_wave if self.is_infinite_like() else 0,
             "flawless_boss": self.flawless_boss_this_run,
             "run_fusions": self.run_fusions_count,
-            "campaign_victory": bool(victory and self.selected_mode == "CAMPAIGN"),
+            "campaign_victory": bool(victory and self.selected_mode == "CAMPAIGN" and not self.quest.route),
             "plague_boss_cleared": int(plague_boss_cleared),
         }
         newly = evaluate_achievements(self.meta, run_ctx)
@@ -1668,10 +1670,13 @@ class AtaqueAHortaGame:
         self.retry_entry = None
         self.map_seed = random.getrandbits(30)
         self.map_event = None
+        self.no_dash_contract = False
         self.trail = None
         self.autosave_timer = 12
         self.register = None
         self.pending_post = None
+        self.world_attempt = self.world_result = None
+        self.weather = harvest_weather.Weather()
         self.entrance_time = None
         self.rage_time = 0.
         self.fury_elapsed = None
@@ -1824,6 +1829,8 @@ class AtaqueAHortaGame:
             self.garden_seeds = (4 if self.active_relic_id == "alchemist_pouch" else 1) if self.is_roguelike_mode() else 0
             self.garden_water = (3 if self.active_relic_id == "alchemist_pouch" else 0) if self.is_roguelike_mode() else 0
             village.bonus(self)
+            from island_stories import bonus
+            bonus(self)
             self.selected_plant_idx = 0
             self.vortex_xp_bank = 0
             if self.is_roguelike_mode() and self.active_relic_id == "chaos_seed":
@@ -1909,6 +1916,10 @@ class AtaqueAHortaGame:
 
     def _show_line(self):
         who, text = SCENES[self.scene_key][self.scene_line]
+        if self.world_result and not self.scene_line:
+            i,rank,*_=self.world_result
+            if self.scene_key==f"post{i+1}":
+                text=world_trophies.REACTIONS[i][int(rank in ("B","C"))]+" "+text
         self.story_lines = self._wrap_text(text.replace("{NOME}", self.player_name or "Defensor"), self.font_dialogue, 880)
         self.story_speaker = who
         self.dialogue_voice.begin(who, "".join(self.story_lines))
@@ -1966,10 +1977,6 @@ class AtaqueAHortaGame:
             award(self, *(("cyber_gardener", "debug_stickman") if key == "true_end" else ()))
             self.trigger_victory()
             return
-        if key == "fair":
-            self.meta["campaign_clear"] = True
-            award(self, *(("scarecrow_legend",) if available(self.meta, "zero") else ()))
-            SCENES["signal"] = SCENES["signal"][:5] + [("K-7", "CANTEIRO ZERO LIBERADO. ABRA O DIÁRIO." if available(self.meta, "zero") else "ACESSO NEGADO. MEMÓRIAS INSUFICIENTES. ENCONTRE AS SEIS PÁGINAS.")]
         rewards = {"prologue": "straw_farmer", "post2": "wizard", "post3": "cowboy",
                    "post4": "winter_parka", "post5": "explorer", "fair": "royal_lord"}
         skin = rewards.get(key)
@@ -1992,6 +1999,8 @@ class AtaqueAHortaGame:
         if key in following:
             self._scene(following[key])
         elif key == "signal":
+            self.meta["campaign_clear"] = True
+            award(self, *(("scarecrow_legend",) if len(self.meta["pages"])==6 else ()))
             self.trigger_victory()
         else:
             self.state = "PLAYING"
@@ -2077,6 +2086,7 @@ class AtaqueAHortaGame:
         self.state = "PLAYING"
         self.stage_exit_open = self.boss_alive = False
         self.boss_hp = 0
+        self.world_attempt = self.world_result = None
         self.duel = self.register = None
         self.final_form = None
         self.boss_wind_timer = 0.
@@ -2104,6 +2114,8 @@ class AtaqueAHortaGame:
         spec = GROUND_ENEMY_SPECS[species]
         depth = 6 if self.quest.route == "zero" else self.stage_index
         hp = max(12, round((31 + 7 * depth + 3 * self.campaign_wave) * spec["hp_mult"]))
+        if self.walkway and self.walkway.long_path:
+            hp = round(hp * 1.4)
         if elite:
             hp = round(hp * (2.6 if elite_mod=="blindado" else 3.0))
         speed = (122 + depth * 8)*(1.35 if elite and elite_mod=="veloz" else 1)
@@ -2192,6 +2204,7 @@ class AtaqueAHortaGame:
             self.attempt = stars.Attempt(self)
             self.trail = None
         self.stage_clear_timer = 0
+        self.world_attempt=self.world_result=None
         self.duel = None
         self.quest.wave(self, wave_num)
         self.campaign_phase = "WAVES"
@@ -2210,11 +2223,11 @@ class AtaqueAHortaGame:
         cfg = self.boss_configs[self.stage_index]
         # O Canteiro Zero reinicia a build e já tem a varredura de K-7.
         if self.quest.route == "orchard":
-            cnt = (5,7,8,10,13)[wave_num-1]
+            cnt = (9,12,15,18,22)[wave_num-1]
         elif self.quest.route == "zero":
-            cnt = (7, 9, 10, 12, 13)[wave_num - 1]
+            cnt = (10, 13, 16, 20, 24)[wave_num - 1]
         else:
-            cnt = (4, 6, 7, 9, 11)[wave_num - 1] + self.stage_index
+            cnt = (7, 10, 12, 15, 18)[wave_num - 1] + 2 * self.stage_index
             if wave_num == 5:
                 cnt += self.stage_index // 2
         self.wave_pending_spawns = cnt
@@ -2272,11 +2285,14 @@ class AtaqueAHortaGame:
         boss_hp_m = self.plague_summary.get("boss_hp_mult", 1.0) * (1.25 if self.active_relic_id == "dark_scarecrow" else 1.0)
         if self.selected_mode == "CAMPAIGN" and not self.quest.route:
             scale_factor *= 1.05 + self.stage_index * .045
+        self.world_result = None
+        self.world_attempt = world_trophies.Attempt() if world_trophies.eligible(self) else None
         self.duel = Duel(self,cfg["id"]) if self.selected_mode=="CAMPAIGN" else None
         self.boss_max_hp = int(cfg["hp"] * scale_factor * boss_hp_m)
         if self.duel:
             base = 1050 if cfg["id"]=="zero" else self.boss_max_hp
-            self.boss_max_hp = round(base*self.duel.multiplier)
+            reserve = 380 if self.duel.mini else 920
+            self.boss_max_hp = round(base*self.duel.multiplier*1.55 + reserve)
         self.boss_hp = self.boss_max_hp
         self.final_form = None
         self.form_cycle = 0
@@ -2575,6 +2591,7 @@ class AtaqueAHortaGame:
             "stage_index": self.stage_index,
             "campaign_wave": self.campaign_wave,
             "campaign_phase": self.campaign_phase,
+            "no_dash_contract": self.no_dash_contract,
             "walkway": self.walkway.dump(self) if self.walkway else None,
             "merchant": self.register is not None,
             "attempt": self.attempt.dump() if self.attempt else None,
@@ -2591,6 +2608,7 @@ class AtaqueAHortaGame:
             ],
             "map_seed": self.map_seed, "map_event": self.map_event,
             "trail": self.trail,
+            "wave_size": self.wave_total_spawns,
             "remaining": self.wave_pending_spawns + sum(getattr(m,"rebel",-1)<4 for m in self.minions),
             "seal_used": self.seal_used,
             "seal_hp": next((m.hp for m in self.minions if getattr(m,"rebel",-1)>=4),0),
@@ -2625,6 +2643,9 @@ class AtaqueAHortaGame:
             "run_chests_opened": self.run_chests_opened,
             "elites_since_chest": self.elites_since_chest,
             "bosses_since_chest": self.bosses_since_chest,
+            "world_attempt":self.world_attempt.dump() if self.world_attempt else None,
+            "world_result":self.world_result if self.pending_post or not self.boss_alive else None,
+            "weather":self.weather.dump(),
             "boss_hp": self.boss_hp if self.boss_alive else 0,
             "build_levels": dict(self.build.levels),
             "consumed_upgrades": sorted(self.build.consumed_upgrades),
@@ -2651,6 +2672,11 @@ class AtaqueAHortaGame:
     def continue_saved_game(self, data=None):
         if data is None:
             data = load_game_state()
+        if data and data.get("route") and not available(self.meta,data["route"]):
+            self.story_menu.open(self)
+            from continuations import focus
+            self.story_menu.extra=focus(self.meta)
+            return
         if not data:
             self.save_summary = None
             self.menu_feedback = "Nenhum jogo salvo encontrado!"
@@ -2662,6 +2688,8 @@ class AtaqueAHortaGame:
         self.state = "PLAYING"
         self._init_run_state(keep_score=False, next_loop=False, show_story=False)
 
+        self.weather=harvest_weather.Weather(data.get("weather"))
+        self.no_dash_contract = data.get("no_dash_contract") is True
         self.run_replay = bool(data.get("replay") or data.get("replay_boss"))
         self.map_seed = data.get("map_seed", self.map_seed)
         self.map_event = data.get("map_event")
@@ -2759,6 +2787,8 @@ class AtaqueAHortaGame:
                 self.boss_hp = max(1, min(self.boss_max_hp, int(data.get("boss_hp", 1))))
             elif cph == "BOSS":
                 self._load_stage(st_idx, announce=True, merchant=st_idx == 5 and data.get("merchant", False))
+                if self.world_attempt and not data.get("replay_boss"):
+                    self.world_attempt=world_trophies.Attempt(data.get("world_attempt"))
                 if not data.get("replay_boss") and int(data.get("boss_hp", 0)) > 0:
                     self.boss_hp = min(self.boss_max_hp, int(data["boss_hp"]))
             elif cph == "EXIT" and st_idx < len(self.boss_configs) - 1:
@@ -2778,6 +2808,9 @@ class AtaqueAHortaGame:
                 if self.seal_used and data.get("seal_hp",0)>0 and cw in (3,5) and not self.quest.route:
                     revolt.spawn(self,MinionEnemy,4 if cw==3 else 5,data["seal_hp"])
                 self.wave_pending_spawns = max(0,int(data.get("remaining",self.wave_pending_spawns)))
+                size = data.get("wave_size")
+                if type(size) is int and self.wave_pending_spawns <= size <= 100 and size:
+                    self.wave_total_spawns = size
                 self.wave_elites_pending = max(0,int(data.get("elites_left",self.wave_elites_pending)))
                 if self.quest.route=="orchard":
                     total=len(orchard.GATES[orchard.phase(self)])
@@ -2823,6 +2856,11 @@ class AtaqueAHortaGame:
                 elif not data.get("fresh_phase"):
                     self.attempt.restore(data.get("attempt"))
             scene = data.get("after") or data.get("scene")
+            result=data.get("world_result")
+            if (isinstance(result,(tuple,list)) and len(result)==6 and result[0]==st_idx
+                    and scene==f"post{st_idx+1}" and result[1] in ("S","A","B","C")
+                    and all(type(n) is int and n>=0 for n in result[3:])):
+                self.world_result=tuple(result)
             if data.get("path_pending"):
                 self.story_menu.crossroads(self)
             elif scene in SCENES:
@@ -3121,7 +3159,7 @@ class AtaqueAHortaGame:
         world.blit(self._get_vignette_surface(vig_strength), (0, 0))
 
     def _trigger_hitstop(self, duration):
-        if self.settings.get("animations_enabled", True):
+        if self.settings.get("animations_enabled", True) and self.settings.get("duel_pause",True):
             self.hitstop_timer = max(self.hitstop_timer, min(0.045, float(duration)))
 
     def _spawn_damage_number(self, x, y, dmg, is_crit=False, tag=None, color=COL_WHITE):
@@ -3978,6 +4016,13 @@ class AtaqueAHortaGame:
             bed = self._nearest_garden_bed()
         if bed is None:
             return False
+        if not silent_no_seeds and bed.plant_type=="graft" and bed.stage==1:
+            charge=bed.pick_light()
+            self.add_super_charge(charge)
+            self.garden_auto_cd=.6
+            self.sfx.play("pickup")
+            self.floating_texts.append(FloatingText(bed.x,bed.y-60,f"+{charge} ULTIMATE",COL_GOLD,self.font_small))
+            return True
         if bed.is_mature:
             self.garden_auto_cd = 0.35
             return self._harvest_garden_bed(bed)
@@ -4056,6 +4101,12 @@ class AtaqueAHortaGame:
             return False
 
         self.lives -= 1
+        if self.world_attempt and self.boss_alive:
+            self.world_attempt.hits+=1
+        if self.duel:
+            self.duel.stats.hits+=1
+            if self.lives<=0:
+                self.duel.stats.finish(self,self.duel.phase)
         if self.attempt and not self.walkway:
             self.attempt.clean = False
         if self.campaign_phase == "BOSS":
@@ -4336,6 +4387,12 @@ class AtaqueAHortaGame:
         if self.perfect_used or self.dash_timer <= 0 or self.dash_duration - self.dash_timer >= .1 - 1e-8:
             return
         self.perfect_used = True
+        if self.world_attempt and self.boss_alive:
+            self.world_attempt.perfect+=1
+            if self.settings.get("animations_enabled",True):
+                self.world_attempt.slow=.22
+        if self.weather.live(self,5):
+            self.add_super_charge(15)
         self.dash_cooldown = max(0., self.dash_cooldown - .30)
         self.counter_timer = 1.4
         self.floating_texts.append(FloatingText(self.player_x, self.player_y - 158,
@@ -4350,6 +4407,9 @@ class AtaqueAHortaGame:
             if self.dash_cooldown <= .10:
                 self.dash_buffer = .10
             return
+        if self.no_dash_contract and not self.walkway:
+            self.no_dash_contract = False
+            self.floating_texts.append(FloatingText(self.player_x,self.player_y-110,"Contrato perdido",COL_GOLD,self.font_small))
         self.dash_buffer = self.dash_spent = 0.
         self.perfect_used = False
         d_dir = move_dir if move_dir != 0 else (1 if self.facing_right else -1)
@@ -4517,7 +4577,7 @@ class AtaqueAHortaGame:
         self.counter_timer = 0.
         self._spawn_fan_shots(
             self.build.shot_count,
-            damage_mult=(1.20 if turbo_volley else 1.0) * (1.35 if counter else 1.0),
+            damage_mult=(1.20 if turbo_volley else 1.0) * ((2. if self.world_attempt else 1.35) if counter else 1.0),
             counter=counter,
             is_super=turbo_volley,
         )
@@ -5028,7 +5088,9 @@ class AtaqueAHortaGame:
         is_crit = (not from_proc) and (random.random() < crit_p)
         final_dmg = int(round(dmg * self.build.crit_mult)) if is_crit else dmg
         if self.duel and self.duel.exposed:
-            final_dmg = round(final_dmg*1.3)
+            if self.world_attempt:
+                self.world_attempt.connected=True
+            final_dmg = round(final_dmg*1.65)
         if self.register and self.register.buff and self.register.index == 0:
             final_dmg = max(1, final_dmg // 2)
         if self.quest.fight:
@@ -5044,7 +5106,9 @@ class AtaqueAHortaGame:
         self.boss_recoil = max(self.boss_recoil, 0.07)
         if not from_proc:
             self.sfx.play("boss_hit")
-            self.add_super_charge(2.0 if not is_super else 0.0)
+            self.add_super_charge((3. if self.weather.live(self,3) else 2.) if not is_super else 0.)
+            if self.world_attempt and (is_super or is_crit) and self.settings.get("duel_pause",True):
+                self._trigger_hitstop(.032)
         self.spawn_burst(
             hit_x,
             hit_y,
@@ -5108,7 +5172,7 @@ class AtaqueAHortaGame:
         if not from_proc:
             if minion.hp > 0:
                 self.sfx.play("armor_clang" if armored_hit else "boss_hit")
-            self.add_super_charge(1.8 if not is_super else 0.0)
+            self.add_super_charge((2.8 if self.weather.live(self,3) else 1.8) if not is_super else 0.0)
         self.spawn_burst(hit_x, hit_y, [(180, 210, 240), COL_WHITE] if armored_hit else [COL_GOLD, COL_WHITE, COL_GREEN_LIGHT], count=6, speed_max=3.8, size=4)
         if is_crit:
             self._spawn_damage_number(hit_x, hit_y, final_dmg, is_crit=True)
@@ -5324,6 +5388,11 @@ class AtaqueAHortaGame:
                 self.projectiles.append(BossProjectile(cfg["proj_kind"], cfg["proj_sprite"], cx_cl, cy_cl + 40, 4.4, vx=vx_c))
 
     def _on_boss_defeated(self):
+        if self.world_attempt and self.boss_alive and world_trophies.eligible(self):
+            self.world_result=self.world_attempt.finish(self)
+        self.world_attempt=None
+        if self.duel:
+            self.duel.stats.finish(self,self.duel.phase)
         # A última fase do jardim real inclui o duelo de Seu Trapo.
         if self.attempt and (self.stage_index!=5 or self.register or self.quest.fight):
             self.attempt.finish(self)
@@ -5550,6 +5619,10 @@ class AtaqueAHortaGame:
             if self.entrance_time >= cinema.DURATION or not self.settings.get("animations_enabled",True):
                 self.entrance_time = None
             return
+        if self.world_attempt and self.world_attempt.slow>0:
+            slow=min(dt,self.world_attempt.slow)
+            self.world_attempt.slow-=slow
+            dt-=slow*.55
         self.update_ambient(dt)
 
         if self.hitstop_timer > 0:
@@ -5782,11 +5855,14 @@ class AtaqueAHortaGame:
                     self.minion_spawn_timer -= dt
                     max_on = 3 if self.campaign_wave == 1 else (4 if self.campaign_wave <= 3 else 5)
                     if not self.quest.route and self.stage_index in (0,2,5):
-                        cap = {0:3, 2:4, 5:4}[self.stage_index]
+                        cap = {0:3, 2:3, 5:4}[self.stage_index]
                         max_on = min(max_on,cap)
                     if self.minion_spawn_timer <= 0 and len(self.minions) < max_on:
                         self._spawn_minion()
                         self.wave_pending_spawns -= 1
+                        if (self.campaign_wave >= 4 and not self.quest.route
+                                and self.wave_pending_spawns == self.wave_total_spawns // 2):
+                            self.wave_elites_pending += 1
                         # Ritmo por bioma. A última onda da Horta prepara para a Cenoura.
                         world = 2*orchard.phase(self) if self.quest.route=="orchard" else (6 if self.quest.route=="zero" else self.stage_index)
                         tempo = (1.24,1.18,1.12,1.07,1.02,.98,.95)[world]
@@ -5795,6 +5871,9 @@ class AtaqueAHortaGame:
                         self.minion_spawn_timer = max(.54, tempo - self.campaign_wave * .09)
                 elif (not self.minions and not self.quest.blocked
                       and not (self.quest.battle and self.quest.battle.blocked)):
+                    if self.no_dash_contract:
+                        self.no_dash_contract = False
+                        self.arena_chests.append(ArenaChest(self.player_x,self.player_y))
                     if self.arena_chests:
                         self._open_chest_roulette(self.arena_chests[0])
                         return
@@ -5873,6 +5952,7 @@ class AtaqueAHortaGame:
 
         slow_factor = 0.45 if self.slow_timer > 0 else 1.0
 
+        self.weather.tick(self,dt)
         self.run_elapsed_seconds += dt
         now_dps = pygame.time.get_ticks() / 1000.0
         while self.dps_events and self.dps_events[0][0] < now_dps - 3.0:
@@ -5983,6 +6063,9 @@ class AtaqueAHortaGame:
             rate = 20 if self.player_x > path.exit_x-320 else 8
             path.camera_x += (target-path.camera_x)*min(1.,rate*dt)
 
+        if self.walkway and self.walkway.trail and self.player_vy >= 0:
+            solid.extend(self.walkway.trail.support(self.player_y))
+
         # Checa se saiu da borda do bloco onde estava apoiado
         if self.on_ground and self.player_y < self.GROUND_Y:
             still_supported = any(
@@ -6088,6 +6171,8 @@ class AtaqueAHortaGame:
 
             self.boss_attack_timer -= dt * slow_factor
             if self.boss_attack_timer <= 0 and not (self.duel and self.duel.exposed):
+                if self.duel:
+                    self.duel.stats.attacks+=1
                 self._boss_fire_pattern()
                 interval = cfg["attack_interval"] / (rage_mult * loop_mult)
                 if self.duel:
@@ -6134,7 +6219,11 @@ class AtaqueAHortaGame:
         _player_rect, danger_hitbox, pickup_hitbox = self._get_player_hitboxes(p_sprite)
 
         if self.duel:
+            was_open,phase=self.duel.exposed,self.duel.phase
+            self.duel.stats.time+=dt
             self.duel.update(self,dt if self.duel.state in ("warn","strike") else dt*slow_factor,danger_hitbox)
+            if self.world_attempt and self.duel:
+                self.world_attempt.tick(self,dt,was_open,phase)
             if self.state != "PLAYING":
                 return
 
@@ -6356,6 +6445,9 @@ class AtaqueAHortaGame:
             if self.quest.battle and self.quest.battle.hit(self,s_rect):
                 self.player_shots.remove(shot)
                 continue
+            if self.walkway and self.walkway.trail and self.walkway.trail.hit(self, s_rect):
+                self.player_shots.remove(shot)
+                continue
             if self.walkway and self.walkway.hit_fixture(self,s_rect):
                 self.player_shots.remove(shot)
                 continue
@@ -6529,9 +6621,9 @@ class AtaqueAHortaGame:
                 touch_bed = self._nearest_garden_bed(max_dx=64, max_dy=54)
                 if touch_bed is not None:
                     if (
-                        touch_bed.is_mature
+                        (touch_bed.is_mature and touch_bed.plant_type!="graft")
                         or (touch_bed.plant_type is None and self.garden_seeds > 0)
-                        or (touch_bed.plant_type is not None and not touch_bed.is_mature and self.garden_water > 0)
+                        or (touch_bed.plant_type is not None and touch_bed.plant_type!="graft" and not touch_bed.is_mature and self.garden_water > 0)
                     ):
                         self._interact_garden_bed(bed=touch_bed, silent_no_seeds=True)
 
@@ -6595,7 +6687,17 @@ class AtaqueAHortaGame:
                 if not can_shoot or bed.action_timer > 0:
                     continue
 
-                if bed.plant_type == "sunflower":
+                if bed.plant_type == "graft" and bed.is_mature:
+                    bed.action_timer=3.4
+                    bed.flame=.5
+                    damage=max(1,round(24*p_mult))
+                    for target in self.minions[:]:
+                        if abs(target.x-bed.x)<=360 and abs(target.y-(bed.y-42))<=68:
+                            self._damage_minion(target,damage,target.x,target.y,from_proc=True,element="fire")
+                    for mole in self.moles[:]:
+                        if abs(mole.x-bed.x)<=360:
+                            self._damage_mole(mole,damage,mole.x,bed.y-24,from_proc=True)
+                elif bed.plant_type == "sunflower":
                     bed.action_timer = {0: 4.2, 1: 3.2, 2: 2.4}.get(bed.stage, 2.4)
                     cnt_g = 2 if bed.stage >= 2 else 1
                     for _ in range(cnt_g):
@@ -6884,6 +6986,7 @@ class AtaqueAHortaGame:
             else:
                 living_garden.paint(self,world,self.stage_index,0)
                 wind_records.draw(self,world)
+                self.weather.draw(self,world)
         if self.register:
             draw_stall(world, self.font_h2)
         debug = self.show_hitboxes or self.player_skin_id == "debug_stickman"
@@ -6894,6 +6997,8 @@ class AtaqueAHortaGame:
             orchard_art.floor(world,self.platforms,orchard.phase(self),debug)
         else:
             draw_arena_platforms(world,self.platforms,self.stage_index,self.GROUND_Y,show_hitboxes=debug)
+            if self.walkway and self.walkway.trail:
+                self.walkway.trail.draw(self, world)
 
         if self.entrance_time is not None:
             self._native_world_frame = False
@@ -6912,7 +7017,12 @@ class AtaqueAHortaGame:
                 p_txt = None
                 p_col = COL_GOLD
                 if bed is near_bed:
-                    if bed.is_mature:
+                    if bed.plant_type=="graft":
+                        key="RB" if self.gamepad.using_gamepad else "F"
+                        p_txt=("LUZ • AGUARDE" if bed.stage==0 else
+                               f"[{key}] +{int(bed.growth*.4)} ULT OU ESPERE FOGO" if bed.stage==1 else
+                               f"FOGO • [{key}] COLHER")
+                    elif bed.is_mature:
                         p_txt = "COLHER! (PASSE / DIR)"
                         p_col = COL_GOLD
                     elif bed.plant_type is None:
@@ -6961,6 +7071,8 @@ class AtaqueAHortaGame:
         if self.boss_alive and not self.quest.comfort:
             cfg = self.current_boss()
             boss_rect, frame_idx = self._get_boss_rect()
+            if self.world_attempt:
+                harvest_weather.regalia(self,world,boss_rect,t_now)
             if self.boss_clone_pos is not None:
                 cl_spr = cfg["frames"][frame_idx].copy()
                 cl_spr.set_alpha(150)
@@ -7183,6 +7295,7 @@ class AtaqueAHortaGame:
                 pygame.draw.circle(faura, (255, 236, 118, 215), (frad + 4, frad + 4), frad, 3)
                 world.blit(faura, (p_rect.centerx - frad - 4, int(self.player_y) - 44 - frad - 4))
             if self.dash_timer > 0:
+                world_trophies.trail(self,world,self.player_x,self.player_y-45,self.dash_dir,t_now)
                 dash_spr = p_sprite.copy()
                 dash_spr.fill((190, 248, 255, 255), special_flags=pygame.BLEND_RGBA_MULT)
                 world.blit(dash_spr, p_rect)
@@ -7398,6 +7511,7 @@ class AtaqueAHortaGame:
         if self.selected_mode == "CAMPAIGN" and not self.walkway:
             self.quest.hud(self, overlay_target)
             wind_records.banner(self,overlay_target)
+            self.weather.hud(self,overlay_target)
             if self.attempt and not self.quest.comfort:
                 self.attempt.hud(self,overlay_target)
 
@@ -7559,6 +7673,7 @@ class AtaqueAHortaGame:
         panel, btn = self._story_btn_rect()
         if key.startswith(("won","post","zero_end","zero_hint")) and key!="post6":
             stars.result_bar(self,self.screen,38)
+        world_trophies.result(self)
         mouse = self.get_virtual_mouse()
         accent = COL_GOLD if self.story_speaker.startswith("RÁDIO") else self.current_boss()["accent"]
         draw_wooden_panel(self.screen, panel, bg_alpha=255, border_color=accent)
@@ -7869,6 +7984,7 @@ class AtaqueAHortaGame:
         y_btn = 590
         return {
             "panel": panel,
+            "extras": pygame.Rect(self.WIDTH // 2 - 186, y_btn+63, 372, 45),
             "loop": pygame.Rect(self.WIDTH // 2 - 350, y_btn, 212, 52),
             "meta_shop": pygame.Rect(self.WIDTH // 2 - 126, y_btn, 212, 52),
             "restart": pygame.Rect(self.WIDTH // 2 + 98, y_btn, 140, 52),
@@ -7901,9 +8017,9 @@ class AtaqueAHortaGame:
         )
         draw_text_outlined(
             self.screen,
-            ("Pomar Esquecido  •  Chave de Latão liberada no mapa [9]" if self.quest.route=="orchard" else
-             "Fim verdadeiro  •  Jardineiro Cyber e ENTITY_0x00" if self.quest.route == "zero" else
-             "Faixa de Campeão Invicto  •  A Primeira Revolta" if self.quest.route == "melon" else
+            ("Chave de Latão  •  O Lado B disponível em Extras" if self.quest.route=="orchard" else
+             "Fim verdadeiro  •  Melancião disponível em Extras" if self.quest.route == "zero" else
+             "Faixa de Campeão  •  Pomar disponível em Extras" if self.quest.route == "melon" else
              f"{self.bosses_defeated} chefes e mini-chefes  •  {self.build.total_upgrades()} evoluções"),
             self.font_body,
             COL_CREAM,
@@ -7943,6 +8059,9 @@ class AtaqueAHortaGame:
         draw_pixel_button(self.screen, r["restart"], "REINICIAR", self.font_hud, hovered=r["restart"].collidepoint(mouse), style="wood")
         draw_pixel_button(self.screen, r["menu"], "MENU", self.font_hud, hovered=r["menu"].collidepoint(mouse), style="wood")
 
+        if self.selected_mode=="CAMPAIGN" and self.meta["campaign_clear"]:
+            draw_pixel_button(self.screen,r["extras"],"CONTINUAÇÕES   [9]",self.font_body,
+                              hovered=r["extras"].collidepoint(mouse),style="green")
         hover_any = any(r[k].collidepoint(mouse) for k in ("loop", "meta_shop", "restart", "menu"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
         self._draw_ach_toasts(self.screen)
@@ -7965,6 +8084,10 @@ class AtaqueAHortaGame:
 
     # --- Loop Principal ---
     def run(self):
+        previous=None
+        fade=0.
+        curtain=pygame.Surface(self.screen.get_size())
+        curtain.fill((28,18,40))
         while True:
             dt = min(self.clock.tick(60) / 1000.0, 0.05)
 
@@ -8008,7 +8131,8 @@ class AtaqueAHortaGame:
                             gp_now = self.gamepad.get_combat_state()
                             self._trigger_dash(gp_now["move_dir"])
                         elif act == "SUPER":
-                            self._fire_super_attack()
+                            if not self.walkway or not self.walkway.interact(self,2):
+                                self._fire_super_attack()
                         elif act == "GARDEN_ACT":
                             self._garden_action()
                         elif act == "CYCLE_PLANT" and self.is_roguelike_mode():
@@ -8030,6 +8154,8 @@ class AtaqueAHortaGame:
                     mapped = self.gamepad.map_ui_button(evento.button, self.state)
                     if mapped == "CONFIRM_CLICK" and self.state == "MENU":
                         mapped = pygame.K_RETURN
+                    if mapped=="TAB_PREV" and self.state=="STORY_MAP" and not self.story_menu.village:
+                        mapped=pygame.K_g
                     if mapped in ("TAB_PREV", "TAB_NEXT"):
                         if self.state == "MENU":
                             modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
@@ -8251,6 +8377,19 @@ class AtaqueAHortaGame:
                 self.update_ambient(dt)
                 self.draw_victory()
 
+            # Escurecimento curto, sem congelar controles nem cobrir ataques em andamento.
+            location=self.state
+            if location=="STORY_MAP":
+                v=self.story_menu.village
+                location="map" if not v else "well" if v.expedition else "table" if v.home else "square"
+            regions=("map","well","table","square")
+            if previous!=location:
+                fade=.16 if location in regions or (previous in regions and location=="PLAYING") else 0.
+                previous=location
+            if fade and anim_on:
+                curtain.set_alpha(round(118*fade/.16))
+                self.screen.blit(curtain,(0,0))
+            fade=max(0.,fade-dt)
             self._present_frame()
 
     def _handle_menu_event(self, evento):
@@ -8432,7 +8571,7 @@ class AtaqueAHortaGame:
             if evento.type != pygame.KEYDOWN or evento.key not in (pygame.K_ESCAPE,pygame.K_p,pygame.K_m):
                 return
         if evento.type == pygame.KEYDOWN:
-            if self.walkway and evento.key in (pygame.K_1,pygame.K_2):
+            if self.walkway and evento.key in (pygame.K_1,pygame.K_2,pygame.K_3):
                 self.walkway.interact(self,evento.key-pygame.K_1)
                 return
             if evento.key in (pygame.K_i, pygame.K_TAB) and self.is_roguelike_mode():
@@ -8819,6 +8958,14 @@ class AtaqueAHortaGame:
                 sys.exit()
 
     def _handle_victory_event(self, evento):
+        if self.selected_mode=="CAMPAIGN" and self.meta["campaign_clear"] and (
+                (evento.type==pygame.KEYDOWN and evento.key==pygame.K_9)
+                or (evento.type==pygame.MOUSEBUTTONDOWN and evento.button==1 and
+                    self._victory_rects()["extras"].collidepoint(self.to_virtual_pos(evento.pos)))):
+            from continuations import focus
+            self.story_menu.open(self)
+            self.story_menu.extra=focus(self.meta)
+            return
         if self._diary_shortcut(evento):
             self.open_encyclopedia("VICTORY", "DIARY")
             return
@@ -8868,6 +9015,10 @@ if __name__ == "__main__":
                 game.state="PLAYING"
                 game._start_campaign_wave(2,False)
                 game._spawn_minion()
+                game.draw_gameplay(game.screen)
+                game._enter_walkway("wave")
+                game._place_walker(game.walkway.section+60)
+                assert game.walkway.interact(game)
                 game.draw_gameplay(game.screen)
             finally:
                 pygame.quit()

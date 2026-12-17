@@ -583,8 +583,8 @@ class EncyclopediaUI:
             line(372,"FAIXA DE CAMPEÃO INVICTO   •   A PRIMEIRA REVOLTA",COL_GOLD)
             line(399,"Tonico selou a Semente com o Titã. O campeão que escapou da panela viu tudo.")
             line(422,"Quarenta anos depois, a própria Semente vestiu a roupa de palha do guardião.")
-        line(464,"Volte ao menu para iniciar um desafio." if run_info else "Vença Seu Trapo e reúna as coleções. Os desafios têm progresso próprio.",COL_GREEN_LIGHT)
-        for key,title in (("zero","[7] CANTEIRO ZERO  •  6 PÁGINAS"),("melon","[8] MELANCIÃO  •  18 PROVAS")):
+        line(464,"Volte ao menu para iniciar um desafio." if run_info else "Vença Seu Trapo e conclua a campanha. Veja as continuações em Extras.",COL_GREEN_LIGHT)
+        for key,title in (("zero","[7] CANTEIRO ZERO  •  APÓS A CAMPANHA"),("melon","[8] MELANCIÃO  •  APÓS O ZERO")):
             draw_pixel_button(surface,lay[key],title,fonts["body"],hovered=lay[key].collidepoint(mouse),
                               disabled=bool(run_info) or not available(meta,key),style="gold" if key=="melon" else "green")
 

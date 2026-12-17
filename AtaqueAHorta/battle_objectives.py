@@ -20,6 +20,8 @@ class BattleObjective:
     def __init__(self, game, wave, mission):
         self.world = 6 if game.quest.route == "zero" else game.stage_index
         self.kind, self.hint, self.name, self.hazard, self.interval = RULES[self.world]
+        if mission=="ice":
+            self.hazard="ice"
         if mission in LEGACY_OBJECTIVES:
             self.kind = None
         if self.world == 0:
@@ -29,6 +31,8 @@ class BattleObjective:
         else:
             pairs = ((520,1390),(1350,430),(670,1450),(1490,570))
             self.positions = pairs[wave-2]
+        if self.kind and wave >= 4:
+            self.positions += (1350,) if self.world == 0 else (1130,)
         self.hold_time = (2.8 + wave*.24) if self.world==0 else 1.55 + wave*.13
         self.step = 0
         self.held = 0.
