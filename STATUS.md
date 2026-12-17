@@ -16,4 +16,6 @@
 
 ## Próximo passo · Ajuste da descida
 
+Veja [Próximas versões](PROXIMAS_VERSOES.md) para retomar os testes e planejar a 4.8.0 — O Retorno de Tonico.
+
 Jogar a Mina das Vozes e a luta contra o Zelador com controle físico. Avaliar a duração das pontes, o contraste dos avisos e a recarga do eco antes de ajustar os tempos.
