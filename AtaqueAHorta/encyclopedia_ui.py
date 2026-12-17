@@ -178,6 +178,8 @@ class EncyclopediaUI:
         self.height = height
         self.active_tab = "FUSIONS"  # FUSIONS | TROPHIES | BESTIARY | STATS
         self.selected_idx = 0
+        self.unknown_only = False
+        self.visible_entries = BESTIARY_DEFS
         self.bestiary_idx = 0
         self.trophy_page = 0
         self.trophy_icon_on = _make_trophy_icon(True)
@@ -223,6 +225,8 @@ class EncyclopediaUI:
             self.bestiary_sil_lg[bid] = _make_silhouette(lg)
 
     def open(self, tab="FUSIONS", build=None):
+        self.unknown_only = False
+        self.visible_entries = BESTIARY_DEFS
         self.page = 0
         self.active_tab = tab if tab in ("FUSIONS", "TROPHIES", "BESTIARY", "STATS", "DIARY") else "FUSIONS"
         self.selected_idx = 0
@@ -276,6 +280,7 @@ class EncyclopediaUI:
         close_btn = pygame.Rect(panel.centerx - 125, panel.bottom - 52, 250, 40)
         return {
             "panel": panel,
+            "filter": pygame.Rect(panel.right-254,panel.top+19,226,38),
             "diary": pygame.Rect(panel.left+26,panel.top+19,204,38),
             "worlds": [pygame.Rect(panel.x+30,panel.y+143+i*67,222,54) for i in range(6)],
             "zero": pygame.Rect(panel.x+280,panel.y+504,394,54),
@@ -332,9 +337,15 @@ class EncyclopediaUI:
                 return None
             if self.active_tab == "BESTIARY":
                 cols = 3
-                total = len(BESTIARY_DEFS)
+                if evento.key in (pygame.K_f,pygame.K_SPACE):
+                    self.unknown_only = not self.unknown_only
+                    self.bestiary_idx = 0
+                    return None
+                total = len(self.visible_entries)
+                if not total:
+                    return None
                 if evento.key in (pygame.K_PAGEUP,pygame.K_PAGEDOWN):
-                    self.bestiary_idx = (self.bestiary_idx+12)%total
+                    self.bestiary_idx = (12 if self.bestiary_idx<12 else 0) if total>12 else self.bestiary_idx
                 elif evento.key == pygame.K_RIGHT:
                     self.bestiary_idx = (self.bestiary_idx + 1) % total
                 elif evento.key == pygame.K_LEFT:
@@ -433,14 +444,18 @@ class EncyclopediaUI:
                                 sfx.play("click")
                         return None
             if self.active_tab == "BESTIARY":
+                if lay["filter"].collidepoint(pos):
+                    self.unknown_only = not self.unknown_only
+                    self.bestiary_idx = 0
+                    return None
                 for page,key in enumerate(("trophy_prev","trophy_next")):
-                    if lay[key].collidepoint(pos):
+                    if page*12<len(self.visible_entries) and lay[key].collidepoint(pos):
                         self.bestiary_idx=page*12
                         if sfx:
                             sfx.play("click")
                         return None
                 for idx, rect in enumerate(lay["b_cards"],self.bestiary_idx//12*12):
-                    if rect.collidepoint(pos):
+                    if idx<len(self.visible_entries) and rect.collidepoint(pos):
                         if self.bestiary_idx != idx:
                             self.bestiary_idx = idx
                             if sfx:
@@ -520,7 +535,10 @@ class EncyclopediaUI:
             self._draw_trophies_tab(surface, fonts, lay, meta, mouse)
         elif self.active_tab == "BESTIARY":
             hover_card = any(r.collidepoint(mouse) for r in lay["b_cards"])
-            revolt_book.draw(self,surface,fonts,lay,meta,mouse,BESTIARY_DEFS)
+            self.visible_entries = [b for b in BESTIARY_DEFS if not self.unknown_only or not bk.get(b["id"])]
+            self.bestiary_idx = min(self.bestiary_idx,max(0,len(self.visible_entries)-1))
+            hover_card |= lay["filter"].collidepoint(mouse)
+            revolt_book.draw(self,surface,fonts,lay,meta,mouse,self.visible_entries)
         else:
             if self.active_tab == "DIARY":
                 self._draw_diary(surface, fonts, lay, meta, mouse, run_info)

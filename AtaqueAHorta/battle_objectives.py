@@ -65,6 +65,8 @@ class BattleObjective:
     def advance(self, game):
         x,y = self.position(game)
         self.step += 1
+        if self.world == 2 and self.blocked:
+            game.quest.say("K-7: A carapaça rachou! Acerte o outro alvo.", 2.2)
         if self.world==2 and not self.blocked:
             game.quest.say("Alvos derrubados. Blindagem exposta!",2.5)
         self.held = 0.

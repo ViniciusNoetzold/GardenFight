@@ -1449,7 +1449,7 @@ UPGRADE_DEFS = [
         "name": "Chicote de Cipó",
         "rarity": "COMUM",
         "max_level": 5,
-        "lines": ["Chicoteia os lados com cipós", "que empurram inimigos e", "destroem tiros próximos!"],
+        "lines": ["Rebate tiros e empurra", "inimigos. No nível 3,", "ataca os dois lados!"],
         "icon_fn": _make_icon_whip,
     },
     {
@@ -2042,7 +2042,7 @@ class PlayerBuild:
         lv = self.lv("scythe_boomerang")
         if lv <= 0:
             return 0.0
-        base = max(1.15, 2.55 - 0.25 * (lv - 1))
+        base = max(1.15, 2.35 - 0.20 * (lv - 1))
         if self.has_evo("evo_prism_seeker"):
             base *= 0.78
         return max(0.85, base * self.fire_interval_mult)
@@ -2052,7 +2052,7 @@ class PlayerBuild:
         lv = self.lv("vine_whip")
         if lv <= 0:
             return 0.0
-        base = max(0.95, 2.10 - 0.22 * (lv - 1))
+        base = max(0.95, 1.94 - 0.18 * (lv - 1))
         if self.has_evo("evo_crimson_harvest"):
             base *= 0.80
         return max(0.65, base * self.fire_interval_mult)
@@ -2062,7 +2062,7 @@ class PlayerBuild:
         lv = self.lv("spore_cloud")
         if lv <= 0:
             return 0.0
-        base = max(1.50, 3.20 - 0.30 * (lv - 1))
+        base = max(1.50, 2.92 - 0.23 * (lv - 1))
         if self.has_evo("evo_acrobat_meteor"):
             base *= 0.82
         return max(1.10, base * self.fire_interval_mult)

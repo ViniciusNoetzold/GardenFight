@@ -306,6 +306,7 @@ class StealthMole:
         self.max_hp = int(hp)
         self.score_value = int(score_value)
         self.xp_gems = 2
+        self.dash_dodged = False
         self.state = "WARNING"  # WARNING -> EMERGED -> BURROWING
         self.state_timer = 0.95
         self.hit_flash = 0.0

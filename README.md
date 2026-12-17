@@ -17,6 +17,71 @@
 
 ---
 
+## Campanha v4.7.0 — O Lado B
+
+Abra **AtaqueAHorta/jogar.bat** para jogar a atualização em código-fonte. O executável anterior permanece na versão dele.
+
+### Como entrar no poço
+
+Na História, acerte um sino de barro em cada um dos seis mundos principais. Se faltar algum, use L e Tab no mapa para ver a pista da região. Entre na Vila com V e pressione P na Praça ou clique em O Lado B. No controle, use Y na Praça.
+
+### Três galerias
+
+1. **A cisterna dos assobios**. Siga a luz do K-7 e solte um eco perto dos lampiões, na altura deles. O pulso revela as pragas corrompidas para o disparo automático do Sete.
+2. **A mina das vozes**. O eco solidifica as pontes de cristal por cinco segundos. O Pavio de Cobre amplia o alcance do pulso e desfaz projéteis próximos.
+3. **O relógio de barro**. Atravesse o caminho dos pêndulos com o dash. A Chave de Dar Corda absorve o primeiro golpe. No duelo, rompa a proteção do Zelador com o eco e desvie das colunas e varreduras. Ele se transforma duas vezes.
+
+Cada galeria concluída fica salva no perfil e pode ser rejogada. Sair durante uma galeria reinicia apenas aquela travessia. Se perder o duelo, escolha Tentar de novo para enfrentar o chefe direto. As três relíquias valem dentro do poço. A Colher da Zu acelera os disparos do K-7 ao rejogar. As gravações de Tonico e o epílogo retomam o mistério das duas batidas.
+
+| Ação | Teclado | Controle |
+| --- | --- | --- |
+| Mover | A e D ou setas | Direcional |
+| Pular | Espaço | A |
+| Dash | Shift | X |
+| Eco | F | Y |
+| Confirmar | Enter | A |
+| Pausar ou sair | Esc | B |
+
+O polimento da superfície inclui o galinheiro com resistência visível, a carta com lacre, a lupa do Detetive e os pedestais dos encontros secretos.
+
+## Campanha v4.6.0 em desenvolvimento — A Horta Viva
+
+Abra **AtaqueAHorta/jogar.bat** e escolha História. Esta versão roda pelo código-fonte. O executável anterior continua intacto.
+
+### Os seis sinos de barro
+
+Na primeira arena, procure uma caneca de barro pendurada à esquerda. Acerte-a com um tiro. O disparo continua seu caminho e o jogo grava a lembrança no perfil, mesmo se você perder a partida. Cada mundo principal tem seu próprio sino, disponível durante as ondas, inclusive ao rejogar.
+
+No mapa, escolha o mundo e abra a carta da Vó Zu com **L**. Use **Tab** ou o botão ao lado de Voltar para ler a fita de K-7 ou receber uma pista. Reúna as seis para descobrir a faixa oculta. As falas do Vô Tonico aparecem em texto com os sons sintéticos dos diálogos.
+
+### A volta das flores
+
+- As plantas balançam e o cenário se move em camadas com o Defensor e a câmera. Borboletas e um coelho aparecem entre as folhas.
+- As flores voltam conforme você libera fases na campanha principal. Ao recuperar uma região, as tempestades perdem força.
+- Chuva, raios e sombras atravessam Bom Broto, a Estufa e o reino noturno. Os outros mundos têm paletas próprias, com névoa, poeira, brasas e luzes. Os efeitos ficam atrás dos ataques. Desative partículas para reduzir o clima e animações para parar o vento.
+- Durante as ondas, o bumbo e o chocalho acompanham a música de cada mundo. A percussão cresce conforme aumentam as pragas, os projéteis e as áreas de perigo. Os chefes mantêm suas composições e camadas de fúria.
+
+## Campanha v4.5.4 em desenvolvimento — Combate refinado
+
+Abra **AtaqueAHorta/jogar.bat**. A atualização está no código-fonte. O executável anterior continua intacto.
+
+- **Movimento**. Solte a direção para frear mais rápido e inverta o sentido para virar com mais agilidade. O dash básico percorre 237,6 unidades em terreno livre. A oficina do K-7 usa a mesma aceleração e distância básica.
+- **Comandos**. Shift ou X até 0,10 s antes da recarga ficam na fila. Aperte Espaço durante o dash para saltar na saída se houver um salto disponível. No combate, também vale apertar até 0,12 s antes de pousar ou até 0,11 s depois de sair andando da borda.
+- **Esquiva perfeita**. Atravesse um ataque ativo nos primeiros 0,10 s do dash. Você recupera 0,30 s de recarga uma vez por dash. A barra dourada indica 1,4 s para disparar uma rajada com +35% de dano e uma perfuração extra. O tiro automático também consome o bônus. O teleporte do Stickman mantém sua regra própria.
+- **Lágrimas Ácidas**. Cada alvo suspenso reduz a proteção dos besouros. Na quinta onda do Mundo 3, com a skin clássica, sem relíquia, sem críticos e com a mesma semente 454, um besouro de 59 PV exigia 15, 15 e 10 tiros básicos com zero, um e dois alvos derrubados. Agora exige 15, 10 e 8. Com Pedra de Amolar no nível 2, a sequência passou de 12, 12 e 8 para 12, 9 e 6.
+- **Habilidades**. A Foice, o Chicote e os Esporos recarregam mais cedo nos níveis 1 a 4. O nível 5 mantém os intervalos anteriores. O Chicote prioriza destruir disparos antes de ganhar alcance bilateral no nível 3. Esporos procuram grupos se puderem acertar mais inimigos.
+- **Toupeira Furtiva**. Cruzar a mesma toupeira com o dash rende pontos uma única vez por aparição.
+
+## Campanha v4.5.3 em desenvolvimento — As fitas de K-7
+
+Abra **AtaqueAHorta/jogar.bat** e entre em História. O executável continua na versão anterior.
+
+- **Treino de esquiva [K]** no mapa ou após uma derrota. Na Vila, vá à oficina e use K ou X no controle. Escolha o perigo com as setas, inicie com Enter, mova com A/D, pule com Espaço e use Shift para o dash. No controle, A inicia ou pula, X dá dash e B volta.
+- **Sete exercícios** em séries de três tentativas. O treino recupera o tipo do último golpe fatal a partir desta versão. As áreas preservam o aviso e as dimensões. Disparos usam uma aproximação da trajetória final. Contatos usam uma investida de treino. O exercício não gasta vidas nem Espólios, não reproduz os outros inimigos e não altera os checkpoints.
+- **Cartas da Vó Zu [L]** nos seis mundos principais. Desbloqueie cada região para abrir seu envelope. Na trilha selecionada, siga as setas e passe o mouse nas paradas para conhecer os encontros.
+- **Bestiário [F]** alterna entre todas as fichas e as criaturas ainda sem registro. As fichas mostram onde procurar.
+- **Preparação** compara vida, dano por disparo e intervalo entre tiros ao passar o mouse nas relíquias. A conta considera a skin, as melhorias e as pragas, antes das cartas aleatórias e dos efeitos temporários.
+
 ## Campanha v4.5.2 — Retomada da História
 
 **Continuar [C]** abre a partida principal. **Rejogar** abre uma partida separada que reaparece no mapa em **Retomar replay [T]**. Na pausa, **Rejogar trecho** reinicia a onda, a travessia ou o combate atual a partir da entrada disponível.

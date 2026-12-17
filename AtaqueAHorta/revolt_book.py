@@ -39,11 +39,35 @@ EXTRA=[dict(id=k,name=TITLES[i],kind=kind,accent=PALETTE[i],tip=tip,behavior=lor
        for i,(k,(kind,lore,tip)) in enumerate(zip(KEYS,PAGES))]
 
 
+def habitat(k):
+    if k in ("apple","silk","clockwork","boss_orchard"):
+        return "Pomar  •  "+{"apple":"Varal de Luzes","silk":"Água ao Contrário","clockwork":"Estufa das Seis","boss_orchard":"Sentinela"}[k]
+    if k.startswith("boss_"):
+        return "Mundo "+str(list(FORMS).index(k[5:])+1)+"  •  Arena do chefe"
+    if k in ("healer_bee","armored_beetle","mole"):
+        return "Mundo 2 em diante  •  História"
+    if k in ("abbess","bell"):
+        return "História  •  Selo da onda "+("3" if k=="abbess" else "5")
+    if k in ("eco","sismico"):
+        return "História  •  Elites das ondas 4 e 5"
+    if k in IDS:
+        return "História  •  Ondas 2 a 5"
+    return "História  •  Hordas dos primeiros mundos"
+
+
 def draw(ui,s,f,lay,meta,mouse,entries):
     kills=meta.get("bestiary_kills",{})
+    button(s,lay["filter"],f["small"],"Mostrar todas [F]" if ui.unknown_only else "Sem registro [F]",
+           ui.unknown_only or lay["filter"].collidepoint(mouse))
+    if not entries:
+        text(s,f["h2"],"Caderno completo!",640,333,GOLD)
+        text(s,f["body"],"Você registrou todas as criaturas. Pressione F para rever as fichas.",640,380,PAPER)
+        return
     page=ui.bestiary_idx//12
     for offset,r in enumerate(lay["b_cards"]):
         i=page*12+offset
+        if i>=len(entries):
+            break
         b=entries[i]
         key=b["id"]
         c=tuple(b["accent"])
@@ -69,7 +93,7 @@ def draw(ui,s,f,lay,meta,mouse,entries):
         s.blit(img,img.get_rect(center=(x,y+80)))
     text(s,f["h2"],b["name"],x,y+171,c,344)
     form=FORMS.get(k.removeprefix("boss_"))
-    caption="25%  •  "+form[0] if form else f"CADERNO DE CAMPO   /   {ui.bestiary_idx+1:02} DE 24"
+    caption="25%  •  "+form[0] if form and kills.get(k) else habitat(k)
     text(s,f["small"],caption,x,y+196,GOLD)
     paragraph(s,f["body"],NOTES.get(k,b["behavior"]),x,y+224,340,PAPER,20)
     text(s,f["small"],"COMO ENFRENTAR",x,y+317,c)
@@ -81,4 +105,8 @@ def draw(ui,s,f,lay,meta,mouse,entries):
             footer+=" + baú por vitória"
     text(s,f["body"],footer,x,y+426,MINT,340)
     for i,(key,title) in enumerate((("trophy_prev","I   •   A Horta"),("trophy_next","II   •   A Revolta"))):
+        if ui.unknown_only:
+            if i*12>=len(entries):
+                continue
+            title=f"{i*12+1} a {min(len(entries),12*i+12)} de {len(entries)}"
         button(s,lay[key],f["body"],title,page==i or lay[key].collidepoint(mouse))

@@ -1332,7 +1332,11 @@ def check(game, pygame, scenes):
                 game._spawn_minion()
                 game._update_phase_hazards(game.quest.battle.clock+.05)
                 game.draw_hud(game.screen)
+                import revolt
+                altar_x = revolt.altar(game)
                 for kind, number, x in game.quest.items[:]:
+                    if altar_x is not None:
+                        assert abs(x-altar_x)>=100, (stage,wave,kind,x,altar_x)
                     game.player_x = x
                     game.player_y = game._find_safe_floor_y(x)
                     game.quest.collect(game)
@@ -1712,6 +1716,456 @@ def check(game, pygame, scenes):
     print(f"OK: estrelas em 21 fases, prêmios, rotas, migração, 18 testes de esquiva, {len(scenes)} cenas, {len(samples)} vozes, 90 sequências de combate, 15 temas de batalha, 7 mundos, 12 especiais, 30 ondas simuladas, 6 mini-chefes, 7 chefes, 2 desafios, mapa, save e cartas.")
 
 
+def check_training(g,pg,snap=lambda tag:None):
+    from copy import deepcopy
+    from ground_enemies import HazardZone
+    from meta_progression import load_meta_progress,normalize_meta_progress
+    from replay_systems import forecast
+    from k7_training import LESSONS,Training
+    assert normalize_meta_progress({})["last_danger"]=={}
+    assert normalize_meta_progress({"last_danger":{"kind":[]}})["last_danger"]=={}
+    def key(k):
+        return pg.event.Event(pg.KEYDOWN,key=k,mod=0,unicode="")
+    def battle():
+        g.selected_mode="CAMPAIGN"
+        g._init_run_state(show_story=False)
+        g._start_campaign_stage(0,show_story=False)
+        g.state="PLAYING"
+        g.entrance_time=None
+        g.stage_banner_timer=g.invuln_timer=g.hitstop_timer=0
+        g.has_shield=False
+        g.lives=1
+        g.player_x=960
+        g.player_y=g._find_safe_floor_y(960)
+        g.minion_spawn_timer=99
+        g.hazard_zones=[HazardZone("root_spike",960,g.player_y,132,116,.63,.73)]
+    battle()
+    for _ in range(60):
+        g.update_playing(1/60)
+        if g.state=="GAME_OVER":
+            break
+    assert g.state=="GAME_OVER",g.state
+    g.draw_gameover()
+    snap("derrota")
+    g._handle_gameover_event(key(pg.K_k))
+    assert g.after_training and g.state=="GAME_OVER"
+    g._handle_gameover_event(key(pg.K_ESCAPE))
+    assert not g.after_training and g.state=="GAME_OVER"
+    danger=load_meta_progress()["last_danger"]
+    assert danger["kind"]=="root_spike" and danger["width"]==132 and danger["lead"]==.73
+    m=g.story_menu
+    m.open(g)
+    before=deepcopy((g.meta,m.data))
+    m.update(g,1)
+    m.draw(g)
+    snap("mapa")
+    m.event(g,key(pg.K_l))
+    assert m.letter
+    m.draw(g)
+    snap("carta")
+    m.event(g,key(pg.K_ESCAPE))
+    assert not m.letter and g.state=="STORY_MAP"
+    for i in range(6):
+        m.world=i
+        m.focus=i*3
+        m.draw(g)
+        snap("atlas"+str(i))
+        m.focus+=1
+        m.draw(g)
+        import zu_letters
+        zu_letters.draw(g,i)
+    m.world=m.focus=0
+    from unittest.mock import patch
+    with patch.object(m,"limit",return_value=17):
+        for i in range(6):
+            m.world=i
+            m.focus=i*3+1
+            m.event(g,key(pg.K_l))
+            assert m.letter
+            m.event(g,key(pg.K_ESCAPE))
+            m.draw(g)
+            snap("trilha"+str(i))
+    m.world=m.focus=0
+    m.event(g,key(pg.K_k))
+    sim=m.village.practice
+    assert sim.data==danger
+    for j in range(3):
+        m.event(g,key(pg.K_RETURN))
+        for i in range(100):
+            if i==20:
+                m.draw(g)
+                snap("treino")
+            if i==24:
+                m.event(g,key(pg.K_LSHIFT))
+            m.update(g,1/60)
+        assert sim.results==[True]*(j+1)
+    m.draw(g)
+    snap("memoria")
+    assert (g.meta,m.data)==before
+    m.event(g,key(pg.K_ESCAPE))
+    m.event(g,key(pg.K_k))
+    assert m.village.practice
+    for kind in LESSONS:
+        trial=Training(g)
+        trial.choose(trial.keys.index(kind))
+        trial.start()
+        for i in range(150):
+            trial.update(g,1/60)
+            if i in (4,55):
+                trial.draw(g)
+        assert trial.results==[False],kind
+    battle()
+    for i in range(100):
+        if i==24:
+            g._trigger_dash(1)
+        g.update_playing(1/60)
+    assert g.lives==1 and not g.hazard_zones
+    ui=g.encyclopedia_ui
+    ui.open("BESTIARY")
+    from encyclopedia_ui import BESTIARY_DEFS
+    ui.handle_event(key(pg.K_f),lambda v:v)
+    for n in (0,7,23,24):
+        subset=dict(g.meta,bestiary_kills={b["id"]:1 for b in BESTIARY_DEFS[:n]})
+        ui.draw(g.screen,g.menu_fonts,subset,mouse_pos=(0,0))
+        assert len(ui.visible_entries)==24-n
+        ui.handle_event(key(pg.K_PAGEDOWN),lambda v:v)
+        ui.draw(g.screen,g.menu_fonts,subset,mouse_pos=(0,0))
+        if n==7:
+            snap("guia")
+    ui.handle_event(key(pg.K_f),lambda v:v)
+    g.selected_mode="INFINITE"
+    g.meta["plague_levels"]={}
+    for rid in ("none","glass_scythe","alchemist_pouch"):
+        g.meta["equipped_relic"]=rid
+        g._init_run_state(show_story=False)
+        g._fire_player_shot()
+        actual=(g.max_lives,g.player_shots[0].damage,round(g.shoot_cooldown*1000))
+        assert forecast(g.meta,g.player_skin_id,rid)==actual,(actual,rid)
+    g.meta["equipped_relic"]="none"
+    g.screen.fill((18,16,26))
+    g.run_prep_ui.draw(g.screen,g.menu_fonts,g.meta,mouse_pos=g.run_prep_ui.get_layout(g.meta)["relic_cards"][4]["rect"].center,skin=g.player_skin_id)
+    snap("preparo")
+    print("OK: derrota, treino do K-7, 3 esquivas e repetição em batalha, 7 perigos, filtro e atributos de 3 builds.")
+
+
+def check_refined(g,pg,snap=lambda tag:None):
+    from collections import defaultdict
+    from unittest.mock import patch
+    from ground_enemies import HazardZone
+    import random
+
+    def setup():
+        random.seed(454)
+        g.selected_mode="CAMPAIGN"
+        g._init_run_state(show_story=False)
+        g.apply_player_skin("classic",persist=False,allow_locked=True)
+        g._start_campaign_stage(2,show_story=False)
+        g._start_campaign_wave(5,False)
+        g.state="PLAYING"
+        g.entrance_time=None
+        g.stage_banner_timer=g.hitstop_timer=g.dash_cooldown=g.invuln_timer=0
+        g.event_mgr.reset()
+        g.minion_spawn_timer=99
+        g.auto_fire=False
+        g.wave_elites_pending=0
+        g.player_x=960
+        g.platforms=[]
+        g.on_ground=True
+        g.player_y=g.GROUND_Y
+        keys.clear()
+
+    def press(key):
+        g._handle_playing_event(pg.event.Event(pg.KEYDOWN,key=key,mod=0,unicode=""))
+
+    keys=defaultdict(bool)
+    with patch.object(pg.key,"get_pressed",return_value=keys):
+        for fps in (30,60,120):
+            setup()
+            keys[pg.K_LSHIFT]=True
+            g.update_playing(1/fps)
+            keys.clear()
+            for _ in range(fps//2):
+                g.update_playing(1/fps)
+            assert abs(g.player_x-1197.6)<.01,(fps,g.player_x)
+        for delay in (0,4):
+            setup()
+            press(pg.K_LSHIFT)
+            for frame in range(18):
+                if frame==delay:
+                    press(pg.K_SPACE)
+                g.update_playing(1/60)
+            assert g.player_vy<0 and not g.on_ground and g.jumps_left==0
+        setup()
+        g.on_ground=False
+        g.player_y-=4
+        g.jumps_left=0
+        g.player_vy=220
+        press(pg.K_SPACE)
+        for _ in range(5):
+            g.update_playing(1/60)
+        assert g.player_vy < 0 and not g.jump_buffer
+        setup()
+        g.dash_cooldown=.08
+        press(pg.K_x)
+        for _ in range(6):
+            g.update_playing(1/60)
+        assert g.dash_timer>0
+        setup()
+        g.hazard_zones=[HazardZone("acid",1010,g.GROUND_Y,115,80,.6,.2)]
+        g._trigger_dash(1)
+        for _ in range(9):
+            g.update_playing(1/60)
+        assert not g.counter_timer
+        g.hazard_zones=[HazardZone("acid",g.player_x,g.GROUND_Y,120,80)]
+        g.update_playing(1/60)
+        assert not g.counter_timer
+        setup()
+        g.hazard_zones=[HazardZone("root_spike",1020,g.GROUND_Y,122,116) for _ in range(2)]
+        lives=g.lives
+        g._trigger_dash(1)
+        cd=g.dash_cooldown
+        for _ in range(5):
+            g.update_playing(1/60)
+        assert g.lives==lives and g.counter_timer>0 and abs(g.dash_cooldown-(cd-.30-5/60))<.001
+        g.draw_gameplay(g.screen)
+        snap("esquiva")
+        g.shoot_cooldown=0
+        g._fire_player_shot()
+        counter=g.player_shots[-1]
+        g.shoot_cooldown=0
+        g._fire_player_shot()
+        normal=g.player_shots[-1]
+        assert counter.damage>normal.damage and counter.pierce_left==normal.pierce_left+1
+        setup()
+        with patch("random.random",return_value=.2):
+            enemies=[g._spawn_stage_enemy(2,wave_num=5) for _ in range(3)]
+        for m,x in zip(enemies,(880,1300,1320)):
+            m.x,m.y=x,g.GROUND_Y-46
+        m=enemies[0]
+        assert m.archetype=="armored_beetle"
+        with patch("random.random",return_value=.9):
+            for step,dmg in enumerate((4,6,8)):
+                g.quest.battle.step=step
+                hp=m.hp
+                g._damage_minion(m,10,m.x,m.y)
+                assert hp-m.hp==dmg,(step,hp-m.hp)
+        g.build.add("vine_whip")
+        g.build.add("spore_cloud")
+        g.facing_right=True
+        g.whip_timer=g.spore_timer=0
+        g._update_new_attacks(1/60,pg.Rect(0,0,0,0))
+        assert g.whip_slashes[0].direction==-1 and 1298 < g.spore_clouds[0].x < 1322, (g.whip_slashes[0].direction,g.spore_clouds[0].x)
+    print("OK: dash 30/60/120 FPS, pulo, fila, esquiva perfeita, contra-ataque, blindagem, cipó e esporos.")
+
+
+def check_living(g,pg,snap=lambda tag:None):
+    import living_garden as garden
+    import wind_records as records
+    from meta_progression import load_meta_progress,normalize_meta_progress
+    from main import PlayerShot
+    from unittest.mock import patch
+    import random
+
+    assert normalize_meta_progress({})["wind_records"]==[]
+    assert normalize_meta_progress({"wind_records":[4,4,None,-1,False,8,2]})["wind_records"]==[2,4]
+    g.selected_mode="CAMPAIGN"
+    g._init_run_state(show_story=False)
+    g.meta=normalize_meta_progress({})
+    g.meta["campaign_clear"]=False
+    g.settings.update(animations_enabled=True,particles_enabled=True,music_enabled=True,audio_master=True)
+    menu=g.story_menu
+    menu.data={"starts":{},"last":None}
+    menu.open(g)
+    def key(k):
+        menu.event(g,pg.event.Event(pg.KEYDOWN,key=k,mod=0,unicode=""))
+    key(pg.K_l)
+    key(pg.K_TAB)
+    assert menu.letter and menu.tape
+    menu.draw(g)
+    key(pg.K_ESCAPE)
+    for stage in range(6):
+        g._start_campaign_stage(stage,show_story=False)
+        g._start_campaign_wave(3,False)
+        g.state="PLAYING"
+        g.auto_fire=False
+        g.entrance_time=None
+        g.stage_banner_timer=g.hitstop_timer=g.wind_time=0
+        g.event_mgr.reset()
+        g.minion_spawn_timer=99
+        g.ambient_life.t=7.45 if stage==0 else 5.45
+        menu.data["last"]=None
+        menu.data["furthest"]=stage*3
+        assert garden.growth(g,stage)==0,(stage,menu.limit(g),g.meta["campaign_clear"])
+        g.draw_gameplay(g.screen)
+        snap("antes"+str(stage))
+        menu.data["last"]=None
+        menu.data["furthest"]=stage*3+3
+        assert garden.growth(g,stage)==3
+        saved=random.getstate()
+        garden.paint(g,g.arena_surface,stage,0)
+        assert random.getstate()==saved
+        g.draw_gameplay(g.screen)
+        snap("flor"+str(stage))
+        box=records.bell(g)
+        assert box
+        shot=PlayerShot(*box.center,vy=-4)
+        g.player_shots.append(shot)
+        g.update_playing(1/60)
+        assert shot in g.player_shots and not records.bell(g) and g.wind_time>0
+        assert load_meta_progress()["wind_records"]==list(range(stage+1))
+        g.draw_gameplay(g.screen)
+        snap("sino"+str(stage))
+        g._sync_campaign_music(.1)
+        assert not g.music.pair
+        with patch.object(pg.mixer.music,"get_pos",return_value=0):
+            g.music.last_tick=-1
+            g.combo_fever_active=True
+            g._sync_campaign_music(1.)
+            assert g.music.pressure>.9 and pg.mixer.Channel(1).get_sound()
+        g.combo_fever_active=False
+        g._sync_campaign_music(4.)
+        assert g.music.pressure<.1
+        g.music.pause()
+        assert not pg.mixer.Channel(1).get_busy()
+        g.settings.update(animations_enabled=False,particles_enabled=False)
+        g.draw_gameplay(g.screen)
+        g.settings.update(animations_enabled=True,particles_enabled=True)
+        menu.open(g)
+        menu.world=stage
+        menu.focus=stage*3
+        key(pg.K_l)
+        key(pg.K_TAB)
+        assert menu.letter and menu.tape
+        menu.draw(g)
+        snap("arquivo"+str(stage))
+        key(pg.K_TAB)
+        assert not menu.tape
+        key(pg.K_ESCAPE)
+    g.meta=load_meta_progress()
+    g._start_campaign_stage(0,show_story=False)
+    assert not records.bell(g)
+    print("OK: seis sinos e fitas, perfil legado, retomada, floração, clima reduzido e percussão adaptativa.")
+
+
+def check_descent(g,pg,snap=lambda tag:None):
+    from collections import defaultdict
+    from copy import deepcopy
+    from unittest.mock import patch
+    import side_b
+    from meta_progression import normalize_meta_progress,load_meta_progress
+    assert normalize_meta_progress({})["side_b"]==0
+    for bad in (-1,4,True,"2"):
+        assert normalize_meta_progress({"side_b":bad})["side_b"]==0
+    menu=g.story_menu
+    menu.open(g)
+    saved=deepcopy(menu.data)
+    def press(k):
+        menu.event(g,pg.event.Event(pg.KEYDOWN,key=k,unicode="",mod=0))
+    def picture(name):
+        menu.draw(g)
+        snap(name)
+    g.meta["side_b"]=0
+    g.meta["wind_records"]=list(range(5))
+    press(pg.K_v)
+    v=menu.village
+    press(pg.K_p)
+    assert not v.expedition
+    g.meta["wind_records"].append(5)
+    picture("poco")
+    press(pg.K_p)
+    e=v.expedition
+    picture("galerias")
+    press(pg.K_RIGHT)
+    assert e.index==0
+    keys=defaultdict(bool)
+    def tick(move=0):
+        keys[pg.K_d]=move>0
+        keys[pg.K_a]=move<0
+        menu.update(g,1/60)
+    with patch.object(pg.key,"get_pressed",return_value=keys):
+        press(pg.K_RETURN)
+        for stage in range(3):
+            assert e.state=="scene" and e.index==stage
+            picture("fala"+str(stage))
+            press(pg.K_RETURN)
+            press(pg.K_ESCAPE)
+            assert e.state=="paused"
+            press(pg.K_RETURN)
+            press(pg.K_LSHIFT)
+            press(pg.K_SPACE)
+            for _ in range(65):
+                tick()
+            for j,(x,y) in enumerate(side_b.ROOMS[stage]):
+                targets=[(x-209,492),(x,y)] if y==368 else [(x,y)]
+                for tx,ty in targets:
+                    for _ in range(220):
+                        if e.state!="explore":
+                            break
+                        if abs(tx-e.x)<15 and e.grounded and e.y==ty:
+                            break
+                        if e.grounded and e.y>ty and abs(tx-e.x)<205:
+                            press(pg.K_SPACE)
+                        tick(1 if tx-e.x>10 else -1 if tx-e.x<-10 else 0)
+                    assert e.state=="explore" and e.y==ty,(stage,j,tx,ty,e.x,e.y,e.state)
+                while e.echo_cd>0 and e.state=="explore":
+                    tick()
+                press(pg.K_f)
+                assert j in e.lit,(stage,j,e.x,e.y,e.hp)
+                for _ in range(12):
+                    tick()
+                if j==1:
+                    picture("caverna"+str(stage))
+                for _ in range(39):
+                    tick()
+            for _ in range(210):
+                if e.state!="explore":
+                    break
+                tick(1)
+            if stage==2:
+                assert e.state=="boss",e.state
+                for _ in range(1300):
+                    tick()
+                    if e.state=="lost":
+                        break
+                assert e.state=="lost"
+                press(pg.K_RETURN)
+                assert e.state=="boss" and e.boss_hp==36
+                seen=set()
+                for _ in range(1800):
+                    if e.state!="boss":
+                        break
+                    if e.form not in seen:
+                        seen.add(e.form)
+                        picture("guardiao"+str(e.form))
+                        g._sync_campaign_music(.8)
+                        assert g.music.pair
+                    if not e.exposed and not e.echo_cd:
+                        press(pg.K_c)
+                    move=0
+                    if e.zones and .06<e.warning<.17 and not e.cool:
+                        move=1 if e.x<640 else -1
+                        press(pg.K_r)
+                    tick(move)
+                assert seen=={0,1,2} and e.state=="scene",(seen,e.state,e.hp,e.boss_hp)
+                press(pg.K_RETURN)
+                picture("ultima")
+                press(pg.K_RETURN)
+            assert e.state=="won" and load_meta_progress()["side_b"]==stage+1
+            assert menu.data==saved
+            picture("reliquia"+str(stage))
+            if stage==0:
+                press(pg.K_ESCAPE)
+                press(pg.K_p)
+                e=v.expedition
+                assert e.index==1
+            press(pg.K_RETURN)
+    assert not v.expedition
+    press(pg.K_p)
+    press(pg.K_LEFT)
+    assert v.expedition.index==2
+    print("OK: poço, seis sinos, três galerias por comandos, relíquias, derrota e retomada, três formas e epílogo.")
+
+
 if __name__ == "__main__":
     os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     root = Path(__file__).resolve().parent
@@ -1741,6 +2195,10 @@ if __name__ == "__main__":
             check_battle_resume(game)
             check_combat_warnings(game, pygame)
             check_campaign_navigation(game, pygame)
+            check_training(game,pygame)
+            check_refined(game,pygame)
+            check_living(game,pygame)
+            check_descent(game,pygame)
         finally:
             pygame.quit()
             os.chdir(original)

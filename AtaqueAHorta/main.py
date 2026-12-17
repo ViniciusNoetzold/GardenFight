@@ -20,6 +20,7 @@ if sys.platform == "win32":
 
 import pygame
 import danger_cues
+import k7_training
 try:
     import pyttsx3
 except Exception:
@@ -39,6 +40,9 @@ import enemy_life
 import hero_motion
 from campaign_path import CampaignPath, DESTINATIONS
 import arena_collision
+import movement
+import living_garden
+import wind_records
 from campaign_music import CampaignMusic
 import campaign_cinema as cinema
 from boss_duel import Duel
@@ -1177,6 +1181,7 @@ class AtaqueAHortaGame:
         self.pause_confirm_give_up = False
         self.pause_confirm_menu = False
         self.last_run_gave_up = False
+        self.after_training = None
         self._vignette_cache = {}
 
         # Roguelike Build & Draft state
@@ -1655,6 +1660,7 @@ class AtaqueAHortaGame:
         self.form_cycle = 0
         self.brand = (None,0)
         self.attempt = self.star_result = None
+        self.wind_time = 0.
         self.quest = Quest()
         self.duel = None
         self.path_pending = False
@@ -1746,7 +1752,8 @@ class AtaqueAHortaGame:
         self.slow_duration = 5.0
 
         self.dash_timer = 0.0
-        self.dash_duration = 0.22
+        self._reset_combat_inputs()
+        self.dash_duration = movement.DASH_DURATION
         self.dash_cooldown = 0.0
         self.dash_max_cooldown = round(2.0 * meta_b["dash_cd_mult"] * self.build.dash_cd_mult, 3)
         self.dash_dir = 1
@@ -2054,6 +2061,7 @@ class AtaqueAHortaGame:
         self.on_ground = True
         self.jumps_left = self._max_jumps()
         self.dash_timer = self.drop_through_timer = 0.
+        self._reset_combat_inputs()
 
     def _enter_walkway(self, destination, saved=None, site=None, ordered=False, secret=False):
         if destination=="boss" and self.quest.route=="zero" and saved is None:
@@ -2176,6 +2184,8 @@ class AtaqueAHortaGame:
                 self._scene(f"pre{self.stage_index + 1}")
 
     def _start_campaign_wave(self, wave_num, record=True):
+        self._reset_combat_inputs()
+        self.dash_timer = 0.
         self.campaign_wave = wave_num
         self.seal_used = False
         if wave_num in (1, 3, 5):
@@ -2958,6 +2968,7 @@ class AtaqueAHortaGame:
         self.music.stop()
         self.sfx.set_dynamic_layer(None)
         self.sfx.set_biome_ambience(None)
+        self.after_training = None
         self.last_run_gave_up = bool(gave_up)
         self.pause_confirm_give_up = False
         if not self.run_replay and (not self.quest.route or (self.save_summary or {}).get("route")==self.quest.route):
@@ -3801,7 +3812,18 @@ class AtaqueAHortaGame:
                 best = (m.x, m.y)
         return best
 
+    def _reset_combat_inputs(self):
+        self.dash_spent = self.dash_buffer = self.jump_buffer = 0.
+        self.coyote_timer = self.counter_timer = self.takeoff = 0.
+        self.perfect_used = False
+
     def _trigger_jump(self):
+        if self.takeoff:
+            return
+        if self.dash_timer > 0 or not (self.on_ground or self.coyote_timer > 0 or self.jumps_left):
+            self.jump_buffer = .12
+            return
+        self.jump_buffer = 0.
         j_mult = self.build.jump_vel_mult
         if self.on_ground or self.coyote_timer > 0:
             self.player_vy = -810.0 * j_mult
@@ -3832,7 +3854,11 @@ class AtaqueAHortaGame:
                         self.projectiles.remove(p)
                         self.spawn_burst(p.x, p.y, [COL_GOLD, COL_WHITE], count=4, size=3)
 
+        # Um dash solicitado no mesmo quadro não deve apagar o impulso.
+        self.takeoff = self.player_vy
+
     def _trigger_drop_through(self):
+        self.takeoff = self.jump_buffer = 0.
         if not self.on_ground:
             self.player_vy = max(self.player_vy, 680.0)
             self.used_double_jump_or_fastfall = True
@@ -4004,7 +4030,7 @@ class AtaqueAHortaGame:
             if math.hypot(b_rect.centerx - self.player_x, b_rect.centery - (self.player_y - 46)) <= rad + 50:
                 self._damage_boss(dmg, b_rect.centerx, b_rect.centery, from_proc=True)
 
-    def _apply_player_hit(self):
+    def _apply_player_hit(self, source=None):
         """Processa escudo, bloqueio da Armadura de Espinhos ou dano ao jogador. Retorna True se morreu."""
         lv_t = self.build.lv("thorns_armor")
         if self.has_shield:
@@ -4057,6 +4083,7 @@ class AtaqueAHortaGame:
             self.floating_texts.append(FloatingText(self.player_x, self.player_y - 115, "-1 VIDA!", COL_RED_LIGHT, self.font_float))
         self._trigger_thorns_burst(lv_t)
         if self.lives <= 0:
+            k7_training.record(self, source)
             self.trigger_game_over()
             return True
         return False
@@ -4144,9 +4171,17 @@ class AtaqueAHortaGame:
                         VineWhipSlash(self.player_x, self.player_y, direction=-1, reach=reach, height=wh_h, damage=wh_dmg)
                     )
                 else:
-                    self.whip_slashes.append(
-                        VineWhipSlash(self.player_x, self.player_y, direction=(1 if self.facing_right else -1), reach=reach, height=wh_h, damage=wh_dmg)
-                    )
+                    front = 1 if self.facing_right else -1
+                    shots = [p.get_rect() for p in self.projectiles if p.warning_time <= 0 and p.destructible]
+                    targets = [m.get_rect() for m in self.minions]
+                    if self.boss_alive:
+                        targets.append(boss_hitbox)
+                    def priority(slash):
+                        area = slash.get_hitbox()
+                        return area.collidelist(shots) >= 0, len(area.collidelistall(targets))
+                    sides = (VineWhipSlash(self.player_x, self.player_y, direction=d,
+                                           reach=reach, height=wh_h, damage=wh_dmg) for d in (front, -front))
+                    self.whip_slashes.append(max(sides, key=priority))
                 self.sfx.play("dash")
 
         for wh in self.whip_slashes[:]:
@@ -4192,6 +4227,13 @@ class AtaqueAHortaGame:
                     sx = tpos[0] if tpos else (self.player_x + (130 if self.facing_right else -130))
                     sy = tpos[1] if tpos else (self.player_y - 80)
                     sp_r = (92.0 if m_toxic else 60.0 + 8.0 * (lv_sp - 1)) * area_m
+                    # Só troca o alvo mais próximo se a nuvem pegar mais inimigos.
+                    if len(self.minions) > 1 and tpos:
+                        def coverage(pos):
+                            return sum((m.x-pos[0])**2 + (m.y-pos[1])**2 <= (sp_r+18)**2 for m in self.minions)
+                        group = max(((m.x,m.y) for m in self.minions), key=coverage)
+                        if coverage(group) > max(1,coverage(tpos)):
+                            sx,sy = group
                     sp_d = max(5, int(round((6 + 3 * (lv_sp - 1)) * (1.45 if m_toxic else 1.0) * heavy_mult * meta_dmg)))
                     self.spore_clouds.append(
                         SporeCloud(
@@ -4290,9 +4332,26 @@ class AtaqueAHortaGame:
             if cb:
                 cb()
 
-    def _trigger_dash(self, move_dir):
-        if self.dash_cooldown > 0:
+    def _perfect_dodge(self):
+        if self.perfect_used or self.dash_timer <= 0 or self.dash_duration - self.dash_timer >= .1 - 1e-8:
             return
+        self.perfect_used = True
+        self.dash_cooldown = max(0., self.dash_cooldown - .30)
+        self.counter_timer = 1.4
+        self.floating_texts.append(FloatingText(self.player_x, self.player_y - 158,
+                                   "ESQUIVA PERFEITA!", COL_GOLD, self.font_small, life=.85))
+        if self.settings.get("particles_enabled", True):
+            self.explosions.append(ExplosionRing(self.player_x, self.player_y - 40, 76, color=COL_CYAN, life=.24))
+
+    def _trigger_dash(self, move_dir):
+        if self.dash_timer > 0:
+            return
+        if self.dash_cooldown > 0:
+            if self.dash_cooldown <= .10:
+                self.dash_buffer = .10
+            return
+        self.dash_buffer = self.dash_spent = 0.
+        self.perfect_used = False
         d_dir = move_dir if move_dir != 0 else (1 if self.facing_right else -1)
         self.dash_dir = d_dir
         self.facing_right = d_dir > 0
@@ -4372,7 +4431,7 @@ class AtaqueAHortaGame:
                         self._damage_minion(m, drain_dmg, m.x, m.y, from_proc=True)
                         self.build.hits_for_lifesteal += 3
 
-    def _spawn_fan_shots(self, count, damage_mult=1.0, is_super=False):
+    def _spawn_fan_shots(self, count, damage_mult=1.0, is_super=False, counter=False):
         sx = self.player_x
         sy = self.player_y - 54
         meta_b = get_meta_bonuses(self.meta)
@@ -4380,7 +4439,7 @@ class AtaqueAHortaGame:
         base_dmg = 18 if is_super else self.build.shot_damage
         relic_dmg = 1.35 if self.active_relic_id == "glass_scythe" else 1.0
         dmg = max(1, int(round(base_dmg * damage_mult * meta_b["damage_mult"] * relic_dmg * skin_p.get("damage_mult", 1.0))))
-        pierce = self.build.pierce_count + skin_p.get("pierce_bonus", 0) + (1 if is_super else 0)
+        pierce = self.build.pierce_count + skin_p.get("pierce_bonus", 0) + int(is_super) + int(counter)
         bounces = self.build.bounce_count + skin_p.get("bounce_bonus", 0)
         scale_b = (1.0 + 0.12 * self.build.lv("heavy_caliber")) * (1.0 + 0.08 * self.build.lv("area_lens"))
         spd_mult = skin_p.get("speed_mult", 1.0) * (1.22 if is_super else 1.0)
@@ -4454,9 +4513,12 @@ class AtaqueAHortaGame:
         self.shoot_anim_timer = 0.20
         self.build.shot_volley_counter += 1
         turbo_volley = self.build.has_evo("evo_gatling_storm") and (self.build.shot_volley_counter % 4 == 0)
+        counter = self.counter_timer > 0
+        self.counter_timer = 0.
         self._spawn_fan_shots(
             self.build.shot_count,
-            damage_mult=1.20 if turbo_volley else 1.0,
+            damage_mult=(1.20 if turbo_volley else 1.0) * (1.35 if counter else 1.0),
+            counter=counter,
             is_super=turbo_volley,
         )
         skin_sfx_map = {
@@ -5033,8 +5095,8 @@ class AtaqueAHortaGame:
         if minion.archetype == "armored_beetle" and not (armor_pierce or is_crit or is_super or from_proc):
             # Na Horta do Poente, derrubar os alvos expõe a patrulha blindada.
             battle = self.quest.battle
-            exposed = battle and battle.world==2 and not battle.blocked
-            final_dmg = max(2,round(final_dmg*(.62 if exposed else .35)))
+            progress = battle.step / len(battle.positions) if battle and battle.kind == "shot" else 0.
+            final_dmg = max(2, round(final_dmg * (.35 + .40 * progress)))
             armored_hit = True
         if self.duel and self.duel.exposed and hasattr(minion,"piece"):
             final_dmg = round(final_dmg*1.3)
@@ -5061,7 +5123,7 @@ class AtaqueAHortaGame:
                     PlayerShot(hit_x, hit_y, vx=math.cos(ang_r) * 16.0, vy=math.sin(ang_r) * 16.0, damage=max(8, int(final_dmg * 0.6)), bounces=2, trail_colors=[COL_GOLD, (255, 146, 56)])
                 )
         elif armored_hit:
-            self._spawn_damage_number(hit_x, hit_y, final_dmg, tag="BLINDADO", color=(170, 206, 244))
+            self._spawn_damage_number(hit_x, hit_y, final_dmg, tag="EXPOSTO" if progress == 1 else "BLINDADO", color=COL_GOLD if progress == 1 else (170, 206, 244))
         elif minion.slow_timer > 0 and not from_proc:
             self._spawn_damage_number(hit_x, hit_y, final_dmg, color=COL_CYAN)
         elif not from_proc:
@@ -5496,6 +5558,10 @@ class AtaqueAHortaGame:
                 self.shake_timer = max(0.0, self.shake_timer - dt * 0.5)
             return
 
+        if self.wind_time > 0:
+            self.wind_time = max(0.,self.wind_time-dt)
+            if self.fury_elapsed is None:
+                self.dialogue_voice.update(5.-self.wind_time,30,self.settings)
         self.motion.update(self,dt)
         if self.fallen:
             enemy_life.update_fallen(self,dt)
@@ -5537,7 +5603,12 @@ class AtaqueAHortaGame:
         if self.slow_timer > 0:
             self.slow_timer = max(0.0, self.slow_timer - dt)
         if self.dash_timer > 0:
-            self.dash_timer = max(0.0, self.dash_timer - dt)
+            # O último trecho ainda protege nas colisões do quadro em que foi percorrido.
+            self.dash_timer -= self.dash_spent
+            if self.dash_timer < 1e-8:
+                self.dash_timer = self.player_vx = 0.
+        self.dash_spent = 0.
+        self.counter_timer = max(0., self.counter_timer - dt)
         if self.dash_cooldown > 0:
             self.dash_cooldown = max(0.0, self.dash_cooldown - dt)
         if self.drop_through_timer > 0:
@@ -5823,8 +5894,18 @@ class AtaqueAHortaGame:
         if gp["fastfall_edge"]:
             self._trigger_drop_through()
 
-        if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x] or gp["dash_edge"]) and self.dash_cooldown <= 0:
+        held = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT] or keys[pygame.K_x]
+        if gp["dash_edge"] or ((held or self.dash_buffer > 0) and self.dash_cooldown <= 1e-8):
+            if self.dash_cooldown <= 1e-8:
+                self.dash_cooldown = 0.
             self._trigger_dash(move_dir)
+        self.dash_buffer = max(0., self.dash_buffer - dt)
+        if self.dash_timer <= 0:
+            if self.jump_buffer > 0 and (self.on_ground or self.coyote_timer > 0 or self.jumps_left):
+                self._trigger_jump()
+            self.jump_buffer = max(0., self.jump_buffer - dt)
+            if self.takeoff:
+                self.player_vy, self.takeoff = self.takeoff, 0.
 
         battle_target = self.quest.battle and self.quest.battle.blocked and self.quest.battle.kind=="shot"
         can_shoot = not self.quest.comfort and (self.walkway is not None or self.boss_alive
@@ -5842,7 +5923,8 @@ class AtaqueAHortaGame:
         self.trail_tick += dt
 
         if self.dash_timer > 0:
-            dash_speed = 1240.0 if self.speed_timer > 0 else 1080.0
+            self.dash_spent = min(dt, self.dash_timer)
+            dash_speed = 1240.0 if self.speed_timer > 0 else movement.DASH_SPEED
             self.player_vx = self.dash_dir * dash_speed
             self.player_vy = 0.0
             self.facing_right = self.dash_dir > 0
@@ -5859,12 +5941,11 @@ class AtaqueAHortaGame:
             fever_spd = 1.15 if self.combo_fever_active else 1.0
             air_relic = 1.15 if (self.active_relic_id == "spring_boots" and not self.on_ground) else 1.0
             skin_spd = 1.22 if self.player_skin_id == "debug_stickman" else 1.0
-            base_move_speed = (640.0 if self.speed_timer > 0 else 435.0) * get_meta_bonuses(self.meta)["move_speed_mult"] * self.build.move_speed_mult * fever_spd * air_relic * skin_spd
+            base_move_speed = (640.0 if self.speed_timer > 0 else movement.RUN_SPEED) * get_meta_bonuses(self.meta)["move_speed_mult"] * self.build.move_speed_mult * fever_spd * air_relic * skin_spd
             if self.selected_mode=="CAMPAIGN" and stars.total(self)>=54:
                 base_move_speed *= 1.05
             target_vx = move_dir * base_move_speed
-            accel = (28.0 if self.speed_timer > 0 else 22.0) * dt
-            self.player_vx += (target_vx - self.player_vx) * min(1.0, accel)
+            self.player_vx = movement.steer(self.player_vx, target_vx, dt, self.speed_timer > 0)
             if move_dir != 0:
                 self.facing_right = move_dir > 0
             if self.speed_timer > 0 and abs(self.player_vx) > 220 and self.trail_tick >= 0.055:
@@ -5889,7 +5970,7 @@ class AtaqueAHortaGame:
             self.boss_wind_timer = max(0.,self.boss_wind_timer-dt)
             if self.dash_timer <= 0:
                 wind = self.boss_wind_dir*210
-        target_x = max(min_x,min(limit_x,self.player_x+(self.player_vx+wind)*dt))
+        target_x = max(min_x,min(limit_x,self.player_x+(self.player_vx+wind)*(self.dash_spent or dt)))
         previous_x = self.player_x
         self.player_x = arena_collision.horizontal(previous_x,target_x,self.player_y,solid)
         if self.dash_timer>0 and self.quest.battle:
@@ -5911,10 +5992,12 @@ class AtaqueAHortaGame:
             )
             if not still_supported:
                 self.on_ground = False
+                self.jumps_left = self._max_jumps() - 1
+                self.coyote_timer = .11 if self.dash_timer <= 0 else 0.
 
         if self.dash_timer <= 0:
             if self.on_ground:
-                self.coyote_timer = 0.08
+                self.coyote_timer = 0.11
             else:
                 self.coyote_timer = max(0.0, self.coyote_timer - dt)
                 prev_y = self.player_y
@@ -6044,7 +6127,7 @@ class AtaqueAHortaGame:
             if self.boss_alive
             else ("fever" if (self.combo_fever_active or self.event_mgr.is_active("garden_eclipse")) else None)
         )
-        self.sfx.set_dynamic_layer(None if self.selected_mode == "CAMPAIGN" and (self.boss_alive or self.quest.split) else dyn_mode)
+        self.sfx.set_dynamic_layer(None if self.selected_mode == "CAMPAIGN" and (self.boss_alive or self.quest.split or not self.quest.route) else dyn_mode)
         self.sfx.set_biome_ambience(self.stage_index)
 
         p_sprite = self._get_current_player_sprite()
@@ -6061,8 +6144,10 @@ class AtaqueAHortaGame:
             if hz.expired:
                 self.hazard_zones.remove(hz)
                 continue
-            if hz.is_damaging and self.dash_timer <= 0 and danger_hitbox.colliderect(hz.get_rect()):
-                if self._apply_player_hit():
+            if hz.is_damaging and danger_hitbox.colliderect(hz.get_rect()):
+                if self.dash_timer > 0:
+                    self._perfect_dodge()
+                elif self._apply_player_hit(hz):
                     return
 
         # Atualiza Inimigos Temáticos de Wave (Campanha, Infinito, Terrestres, Curandeira, Blindado e Reforços)
@@ -6109,6 +6194,7 @@ class AtaqueAHortaGame:
                 self.spawn_burst(m.x, m.y, [(255, 124, 34), COL_GOLD, COL_RED_LIGHT], count=20, speed_max=6.5, size=5)
                 if math.hypot(self.player_x - m.x, (self.player_y - 40) - m.y) <= 125.0:
                     if self.dash_timer > 0:
+                        self._perfect_dodge()
                         self.streak += 1
                         self.add_score(30, self.player_x, self.player_y - 115, label="ESQUIVA! +30", color=COL_CYAN)
                         self.sfx.play("perfect_dodge")
@@ -6123,6 +6209,7 @@ class AtaqueAHortaGame:
                 if m.is_ground_melee():
                     m.melee_cd = 1.05
                 if self.dash_timer > 0:
+                    self._perfect_dodge()
                     self.streak += 1
                     self.add_score(25, self.player_x, self.player_y - 115, label="ESQUIVA! +25", color=COL_CYAN)
                     self.sfx.play("perfect_dodge")
@@ -6181,6 +6268,10 @@ class AtaqueAHortaGame:
             ml.update(dt, slow_factor)
             if ml.state == "EMERGED" and danger_hitbox.colliderect(ml.get_rect()):
                 if self.dash_timer > 0:
+                    if ml.dash_dodged:
+                        continue
+                    ml.dash_dodged = True
+                    self._perfect_dodge()
                     self.streak += 1
                     self.add_score(20, self.player_x, self.player_y - 115, label="ESQUIVA! +20", color=COL_CYAN)
                     self.sfx.play("perfect_dodge")
@@ -6261,6 +6352,7 @@ class AtaqueAHortaGame:
                 else (self.skin_proj_sprites["big"] if shot.scale_bonus > 1.15 else self.skin_proj_sprites["normal"])
             )
             s_rect = shot.get_rect(spr)
+            wind_records.strike(self,s_rect)
             if self.quest.battle and self.quest.battle.hit(self,s_rect):
                 self.player_shots.remove(shot)
                 continue
@@ -6411,6 +6503,7 @@ class AtaqueAHortaGame:
                 if self.dash_timer > 0:
                     if not proj.dash_dodged:
                         proj.dash_dodged = True
+                        self._perfect_dodge()
                         if self.attempt and not self.walkway:
                             self.attempt.count("dodge")
                         self.streak += 2
@@ -6422,7 +6515,9 @@ class AtaqueAHortaGame:
                     continue
 
                 self.projectiles.remove(proj)
-                if self._apply_player_hit():
+                if self._apply_player_hit(dict(kind="projectile", lead=proj.warning_lead or .65,
+                                               width=proj_rect.w,height=proj_rect.h,
+                                               vx=proj.vx,vy=proj.vy)):
                     return
 
         # Atualiza Canteiros Vivos, Drops de Jardinagem e Espinhos de Cacto
@@ -6780,6 +6875,15 @@ class AtaqueAHortaGame:
             world.blit(self.arena_surface,(path.arrival,0))
         else:
             self._landscape(self.stage_index)
+        if not self.quest.route:
+            if self.walkway:
+                for x in (0,path.section,path.arrival):
+                    if path.camera_x-400 < x+path.section and x < path.camera_x+path.section+400:
+                        stage=self.stage_index+int(x==path.arrival and path.destination=="world")
+                        living_garden.paint(self,world.subsurface((x,0,path.section,self.WORLD_H)),stage,x)
+            else:
+                living_garden.paint(self,world,self.stage_index,0)
+                wind_records.draw(self,world)
         if self.register:
             draw_stall(world, self.font_h2)
         debug = self.show_hitboxes or self.player_skin_id == "debug_stickman"
@@ -7293,6 +7397,7 @@ class AtaqueAHortaGame:
             self._draw_ach_toasts(overlay_target)
         if self.selected_mode == "CAMPAIGN" and not self.walkway:
             self.quest.hud(self, overlay_target)
+            wind_records.banner(self,overlay_target)
             if self.attempt and not self.quest.comfort:
                 self.attempt.hud(self,overlay_target)
 
@@ -7692,6 +7797,9 @@ class AtaqueAHortaGame:
         }
 
     def draw_gameover(self):
+        if self.after_training:
+            self.after_training.draw(self)
+            return
         self.screen.blit(self.bg_die, (0, 0))
         r = self._gameover_rects()
         mouse = self.get_virtual_mouse()
@@ -7746,6 +7854,13 @@ class AtaqueAHortaGame:
 
         hover_any = any(r[k].collidepoint(mouse) for k in ("restart", "meta_shop", "menu", "quit"))
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)
+        if not self.last_run_gave_up and self.meta.get("last_danger"):
+            kind=self.meta["last_danger"]["kind"]
+            rect=k7_training.AFTER
+            draw_pixel_button(self.screen,rect,"Treinar com K-7   •   "+k7_training.LESSONS[kind][0]+"   [K]",
+                              self.font_body,hovered=rect.collidepoint(mouse),style="green")
+            if rect.collidepoint(mouse):
+                pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND)
         self._draw_ach_toasts(self.screen)
 
     # --- Tela de Vitória (Campanha / Arcade) ---
@@ -7975,6 +8090,8 @@ class AtaqueAHortaGame:
                     syn_ev = pygame.event.Event(pygame.KEYDOWN, {"key": nav_k, "mod": 0, "unicode": ""})
                     if self.state == "INVENTORY":
                         self.inventory.event(self, syn_ev)
+                    elif self.state == "GAME_OVER" and self.after_training:
+                        self._handle_gameover_event(syn_ev)
                     elif self.state == "STORY_MAP":
                         self.story_menu.event(self, syn_ev)
                     elif self.state == "UPGRADE_DRAFT":
@@ -7989,6 +8106,8 @@ class AtaqueAHortaGame:
                         self._handle_menu_event(syn_ev)
             if self.state == "STORY_MAP":
                 self.story_menu.update(self, dt)
+            if self.state=="GAME_OVER" and self.after_training:
+                self.after_training.update(self,dt)
             self._sync_campaign_music(dt)
             anim_on = self.settings.get("animations_enabled", True)
             has_save = self._menu_save() is not None
@@ -8077,7 +8196,7 @@ class AtaqueAHortaGame:
             elif self.state == "RUN_PREP":
                 self.menu_scene.update(dt, (-100, -100), animations_enabled=anim_on, has_save=has_save)
                 self._draw_menu_backdrop_dimmed()
-                self.run_prep_ui.draw(self.screen, self.menu_fonts, self.meta, mouse_pos=vmouse)
+                self.run_prep_ui.draw(self.screen, self.menu_fonts, self.meta, mouse_pos=vmouse, skin=self.player_skin_id)
             elif self.state == "CHEST_ROULETTE":
                 res = self.chest_ui.update(dt, sfx=self.sfx)
                 if res == "JUST_REVEALED":
@@ -8318,6 +8437,9 @@ class AtaqueAHortaGame:
                 return
             if evento.key in (pygame.K_i, pygame.K_TAB) and self.is_roguelike_mode():
                 self._open_inventory()
+            elif evento.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_x):
+                if self.dash_cooldown <= .10:
+                    self.dash_buffer = .10
             elif evento.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
                 self._trigger_jump()
             elif evento.key in (pygame.K_s, pygame.K_DOWN):
@@ -8394,6 +8516,7 @@ class AtaqueAHortaGame:
         elif evento.type == pygame.KEYUP:
             if evento.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP) and self.player_vy < -180.0:
                 self.player_vy *= 0.52
+                self.takeoff *= .52
 
     def _nick_setup_rects(self):
         panel = pygame.Rect(self.WIDTH // 2 - 260, self.HEIGHT // 2 - 140, 520, 280)
@@ -8662,6 +8785,16 @@ class AtaqueAHortaGame:
                 self.sfx.play("click")
 
     def _handle_gameover_event(self, evento):
+        if self.after_training:
+            if self.after_training.event(self,evento):
+                self.after_training=None
+            return
+        if not self.last_run_gave_up and self.meta.get("last_danger") and (
+                (evento.type==pygame.KEYDOWN and evento.key==pygame.K_k) or
+                (evento.type==pygame.MOUSEBUTTONDOWN and evento.button==1 and
+                 k7_training.AFTER.collidepoint(self.to_virtual_pos(evento.pos)))):
+            self.after_training=k7_training.Training(self)
+            return
         r = self._gameover_rects()
         if evento.type == pygame.KEYDOWN:
             if evento.key == pygame.K_RETURN:

@@ -176,6 +176,8 @@ def wave_status(g):
                 "survive":"Sobreviva à invasão"}[quest.mission]
         return enemies, f"{task}   •   {math.ceil(quest.remaining)} s restantes", COL_GOLD
     if waiting or active:
+        if battle and battle.kind == "shot" and any(m.archetype == "armored_beetle" for m in g.minions):
+            return enemies, "Besouro exposto! Aproveite para atacar", MINT
         return enemies, "Conclua o combate", COL_CREAM
     if g.arena_chests or (quest.route=="orchard" and g.campaign_wave%2 and not quest.chest_claimed):
         return enemies, "Abra o baú para avançar", COL_GOLD
@@ -223,6 +225,10 @@ def footer(g,s):
         label(s,g.font_body,line or "O Pomar Esquecido",640,695,COL_GOLD)
     elif not g.attempt or not g.attempt.eligible or g.attempt.finished:
         label(s,g.font_body,"Tiro automático" if g.auto_fire else g.MODE_LABELS[g.selected_mode],640,695,COL_CREAM)
+    if g.counter_timer > 0:
+        label(s,g.font_small,"TIRO +35%",954,686,COL_GOLD)
+        meter(s,895,701,118,7,g.counter_timer/1.4,COL_GOLD)
+        return
     stats = []
     if g.settings.get("show_dps",False):
         stats.append(f"{g.current_dps:.0f} DPS")

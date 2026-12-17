@@ -1,6 +1,7 @@
 """A Revolta das Pragas • encontros, formas finais e reações."""
 from functools import lru_cache
 import math
+import field_art
 import random
 import pygame as pg
 from bosses import _make_white_flash
@@ -316,11 +317,20 @@ def draw(g,s):
     if x:
         y=g._find_safe_floor_y(x)-85
         c=COLORS[4 if x<960 else 5]
-        pg.draw.rect(s,INK,(x-28,y-25,56,110))
-        pg.draw.rect(s,c,(x-23,y-20,46,100),3)
-        s.blit(gem(c),(x-13,y-5))
-        label=g.font_small.render("[F] ROMPER SELO" if abs(x-g.player_x)<=126 else "?",True,c,INK)
-        s.blit(label,label.get_rect(midbottom=(x,y-30)))
+        pedestal=field_art.shrine(c)
+        s.blit(pedestal,pedestal.get_rect(midbottom=(x,y+85)))
+        t=g.run_elapsed_seconds if g.settings.get("animations_enabled",True) else 0
+        jewel=gem(c)
+        s.blit(jewel,jewel.get_rect(center=(x,y+round(4*math.sin(3*t)))))
+        prompt="[F] ROMPER SELO" if abs(x-g.player_x)<=126 else "?"
+        label=field_art.tag(g.font_small,prompt,c)
+        pos=label.get_rect(midbottom=(x,y-23))
+        for kind, _, item_x in g.quest.items:
+            if kind=="pages":
+                title=pg.Rect(item_x-55,g._find_safe_floor_y(item_x)-138,110,35)
+                if pos.colliderect(title):
+                    pos.bottom=title.top-5
+        s.blit(label,pos)
     for m in g.minions:
         if getattr(m,"rebel",-1) in (4,5):
             label=g.font_small.render(m.name+(" • FÚRIA" if m.hp<=m.max_hp/2 else ""),True,COLORS[m.rebel],INK)

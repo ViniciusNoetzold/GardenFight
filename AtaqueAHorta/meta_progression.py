@@ -166,6 +166,9 @@ def default_meta_progress():
         "best_plague_cleared": 0,
         "play_time_seconds": 0.0,
         "best_wave_by_skin": {},
+        "last_danger": {},
+        "wind_records": [],
+        "side_b": 0,
         "bestiary_kills": {},
         "stats": {k: 0 for k in META_STAT_KEYS},
     }
@@ -290,6 +293,14 @@ def normalize_meta_progress(raw):
                     pass
         data["best_wave_by_skin"] = cleaned_bw
 
+    from k7_training import clean
+    data["last_danger"] = clean(raw.get("last_danger"))
+    records = raw.get("wind_records")
+    if isinstance(records,list):
+        data["wind_records"] = sorted({i for i in records if type(i) is int and 0 <= i < 6})
+    depth=raw.get("side_b")
+    if type(depth) is int and 0<=depth<=3:
+        data["side_b"]=depth
     raw_best = raw.get("bestiary_kills")
     if isinstance(raw_best, dict):
         cleaned_best = {}

@@ -123,10 +123,16 @@ class Duel:
             else:
                 self.state = "wait"
                 self.timer = (2.9,2.15,1.5)[self.phase]+(.6 if self.mini else 0)
-        if (self.state=="strike" and not self.hit and g.dash_timer<=0 and g.invuln_timer<=0
+        if (self.state=="strike" and not self.hit and g.invuln_timer<=0
                 and hitbox.collidelist(self.zones)!=-1):
+            if g.dash_timer > 0:
+                g._perfect_dodge()
+                return
             self.hit = True
-            g._apply_player_hit()
+            zone = self.zones[hitbox.collidelist(self.zones)]
+            g._apply_player_hit(dict(kind="sweep" if self.jump else "arcane_pillar",
+                                     width=1120 if self.jump else zone.width, lead=self.lead,
+                                     duration=.22 if self.jump else .32))
 
     def draw(self,s):
         if self.state not in ("warn","strike"):

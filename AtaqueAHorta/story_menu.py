@@ -3,6 +3,9 @@ import math
 import random
 import json
 import os
+import zu_letters
+import wind_records
+import k7_training as training
 import orchard
 import village
 import story_atlas
@@ -64,18 +67,18 @@ LAYOUTS = (
      (816,480),(552,477),(969,497)),
     (((140,215),(1105,242),(405,441),(304,334)),
      (((326,209),(491,313),(652,227),(817,310)),((1101,371),(926,426),(751,425),(566,442))),
-     (232,468),(120,405),(668,512)),
+     (232,468),(119,420),(668,512)),
     (((1135,228),(151,329),(914,365),(159,459)),
      (((925,208),(726,231),(512,203),(310,221)),((328,359),(477,340),(614,364),(755,341))),
      (1094,392),(936,482),(1116,515)),
     (((147,400),(562,276),(1105,212),(1130,459)),
      (((202,218),(306,327),(393,224),(502,398)),((670,213),(780,340),(872,225),(982,324))),
-     (1113,359),(650,473),(836,394)),
+     (1134,327),(650,473),(836,394)),
     (((640,211),(185,449),(1112,425),(1104,219)),
      (((472,210),(303,230),(158,213),(125,334)),((369,455),(542,442),(718,456),(895,422))),
      (1153,336),(993,314),(894,519)),
 )
-ANNEX_NODES = {0:(980,473),1:(431,467),2:(129,303),3:(519,485),4:(893,476),5:(949,219)}
+ANNEX_NODES = {0:(980,473),1:(431,467),2:(154,324),3:(519,485),4:(893,476),5:(949,219)}
 ANNEX_ICONS = ("garden","roots","elite","forge","roots","fire")
 
 
@@ -152,6 +155,8 @@ class StoryMenu:
         legacy = game.save_summary
         if not self.data.get("last") and legacy and legacy.get("selected_mode") == "CAMPAIGN" and not legacy.get("route"):
             self.data["last"] = dict(legacy, campaign_wave=legacy.get("campaign_wave",1), xp_level=legacy.get("xp_level",1), campaign_phase=legacy.get("campaign_phase","WAVES"))
+        self.tape = False
+        self.letter = False
         self.village = None
         self.orchard = None
         self.maps = {}
@@ -228,6 +233,7 @@ class StoryMenu:
         return 17 if game.meta["campaign_clear"] else max(self.data.get("furthest", 0), slot(last) if last else 0)
 
     def open(self, game):
+        self.letter = False
         self.village = None
         self.orchard = None
         self.elapsed = 0
@@ -331,8 +337,33 @@ class StoryMenu:
         self.book = False
 
     def event(self, g, event):
+        if self.letter:
+            if ((event.type==pygame.KEYDOWN and event.key==pygame.K_TAB)
+                    or (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and wind_records.TAB.collidepoint(g.to_virtual_pos(event.pos)))):
+                self.tape = not self.tape
+                g.sfx.play("click")
+                return
+            if ((event.type==pygame.KEYDOWN and event.key in (pygame.K_ESCAPE,pygame.K_l,pygame.K_RETURN,pygame.K_SPACE))
+                or (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and wind_records.BACK.collidepoint(g.to_virtual_pos(event.pos)))):
+                self.letter = False
+            return
+        if not (self.village or self.book or self.fork) and self.orchard is None and self.world*3<=self.limit(g):
+            if ((event.type==pygame.KEYDOWN and event.key==pygame.K_l) or
+                (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and zu_letters.OPEN.collidepoint(g.to_virtual_pos(event.pos)))):
+                self.letter = True
+                self.tape = False
+                g.sfx.play("click")
+                return
         if self.village:
             self.village.event(self,g,event)
+            return
+        if self.orchard is None and not self.book and self.fork is None and (
+                (event.type==pygame.KEYDOWN and event.key==pygame.K_k) or
+                (event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and training.MAP.collidepoint(g.to_virtual_pos(event.pos)))):
+            self.village=village.Village(g)
+            self.village.index=1
+            self.village.x=village.X[1]
+            self.village.practice=training.Training(g)
             return
         if self.orchard is None and not self.book and self.fork is None and (
                 (event.type==pygame.KEYDOWN and event.key==pygame.K_v) or
@@ -542,11 +573,14 @@ class StoryMenu:
             pygame.draw.circle(s,INK,point,r+3)
             pygame.draw.circle(s,edge,point,r)
             pygame.draw.circle(s,fill,point,r-4)
-        def label(value,x,y,ink=INK):
-            img = g.font_body.render(value, True, ink)
+        def label(value,x,y,ink=INK,small=False):
+            img = (g.font_small if small else g.font_body).render(value, True, ink)
             half = img.get_width()//2
             x = max(58+half,min(x,1220-half))
-            s.blit(img,img.get_rect(center=(x,y)))
+            box=img.get_rect(center=(x,y))
+            if y>160:
+                pygame.draw.rect(s,(237,204,144),box.inflate(6,0),border_radius=4)
+            s.blit(img,box)
         def destination_tile(rect, icon, title, subtitle, shortcut, accent):
             hovered = rect.collidepoint(mouse)
             pygame.draw.rect(s,(25,20,28),rect.move(0,4),border_radius=6)
@@ -576,7 +610,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.5.2",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.7.0",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse)
@@ -587,7 +621,14 @@ class StoryMenu:
             s.blit(icon,icon.get_rect(center=(rect.x+25,rect.centery)))
             text(f"MUNDO {i+1}",g.font_small,rect.x+88,rect.centery,COL_GOLD if active else COL_CREAM if limit>=3*i else COL_MUTED)
         label(f"MUNDO {self.world+1}     /     {cfg['map_name'].upper()}",640,141)
-        label(f"Diário   {len(g.meta['pages'])}/6",170,141)
+        if not self.fork:
+            access=self.world*3<=limit
+            hover=access and zu_letters.OPEN.collidepoint(mouse)
+            hand |= hover
+            draw_pixel_button(s,zu_letters.OPEN,"Carta da Vó Zu  [L]" if access else "Carta lacrada",
+                              g.font_body,hovered=hover,disabled=not access,style="wood")
+        else:
+            label(f"Diário   {len(g.meta['pages'])}/6",170,141)
         label(f"Provas   {len(g.meta['proofs'])}/18",1106,141)
         if self.secret_open(g):
             hover = hit(hidden,mouse,25) and self.fork in (None,2)
@@ -596,9 +637,24 @@ class StoryMenu:
             token(hidden,23,(59,39,64),COL_GOLD if hover or self.preview_route==SECRET_PREVIEW else (166,126,170))
             glyph=story_atlas.icon("shrine")
             s.blit(glyph,glyph.get_rect(center=hidden))
-            label("Desvio secreto",hidden[0]+94,hidden[1],(78,44,83))
+            label("Desvio",hidden[0],hidden[1]-34,(78,44,83),True)
+        route_hint=None
         for i,pair in enumerate(forks):
+            if self.fork==i+1 or (not self.fork and self.focus%3==i+1 and self.focus<=limit):
+                path=(nodes[i],*pair,nodes[i+1])
+                for a,b in zip(path,path[1:]):
+                    p=pygame.Vector2(a).lerp(b,.5)
+                    d=(pygame.Vector2(b)-a).normalize()
+                    n=d.rotate(90)
+                    pygame.draw.polygon(s,INK,[p+12*d,p-8*d+10*n,p-8*d-10*n])
+                    pygame.draw.polygon(s,COL_GOLD,[p+8*d,p-6*d+7*n,p-6*d-7*n])
             for j,pt in enumerate(pair):
+                if hit(pt,mouse,29):
+                    tip=(("Recupere vida ou melhore uma habilidade.","Encontre uma surpresa na trilha.",
+                          "Alecrim guarda uma pista.","Enfrente a patrulha para ganhar mais XP."),
+                         ("Reserve 500 pontos para negociar.","Uma lembrança recarrega a Ultimate.",
+                          "Escolha sementes ou água.","Escolha um escudo ou troque vida por poder."))[i][j]
+                    route_hint=f"{stop_label(self.world,i+1,j)}   •   {tip}"
                 unlocked = self.world*3+i+1<=limit
                 active = self.fork==i+1
                 hover = unlocked and self.fork in (None,i+1) and hit(pt,mouse,29)
@@ -612,7 +668,7 @@ class StoryMenu:
                 pygame.draw.circle(s,INK,badge,10)
                 pygame.draw.circle(s,edge,badge,9,1)
                 text(str(i*4+j+1),g.font_small,*badge,COL_CREAM)
-                label(stop_label(self.world,i+1,j),pt[0],pt[1]+40)
+                label(stop_label(self.world,i+1,j),pt[0],pt[1]+41,small=True)
         preview = self.focus
         for i,(x,y) in enumerate(nodes[:3]):
             idx = self.world*3+i
@@ -636,7 +692,7 @@ class StoryMenu:
                 preview=idx
             stars.stars(s,x,y-45,stars.mask(g,idx),8)
             label(f"FASE {self.world+1}-{i+1}",x,y+42)
-            label(PHASES[self.world][i],x,y+63)
+            label(PHASES[self.world][i],x,y+62,small=True)
         gate_saved = str(self.world) in self.data.get("annexes" if self.preview_annex else "gates",{})
         gate_hover = not self.fork and hit(gate,mouse,27)
         hand |= gate_hover
@@ -650,22 +706,23 @@ class StoryMenu:
                 label(f"FASE {self.world+1}-4",x,y+52,(91,54,39))
         if self.world in ANNEX_NODES:
             point = ANNEX_NODES[self.world]
-            hovered = not self.fork and hit(point,mouse,26)
+            annex_hover = not self.fork and hit(point,mouse,26)
+            hovered = annex_hover
             hand |= hovered
             unlocked = str(self.world) in self.data.get("annexes",{})
             edge = COL_GOLD if hovered or self.preview_annex else (179,133,94)
             token(point,23,(75,48,57) if unlocked else (79,63,50),edge)
             glyph=pygame.transform.scale(story_atlas.icon(ANNEX_ICONS[self.world]),(36,36))
             s.blit(glyph,glyph.get_rect(center=point))
-            label(ANNEXES[self.world],point[0],point[1]+35)
-            label(f"FASE {self.world+1}-5",point[0],point[1]+53)
+            label("Expedição",point[0],point[1]+35,small=True)
+            label(f"FASE {self.world+1}-5",point[0],point[1]+53,small=True)
         x,y = nodes[3]
         boss_open = str(self.world) in self.data.get("bosses",{})
         hand |= boss_open and hit((x,y),mouse,55) and not self.fork
         token((x,y),47,(53,31,29),cfg["accent"] if boss_open else (154,109,75))
         spr = self.bosses[self.world]
         s.blit(spr,spr.get_rect(center=(x,y)))
-        label(cfg["name"],x,y+58)
+        label(cfg["name"],x,y+58,small=True)
         label("Rejogar [B]" if boss_open else "Chefe",x,y+78)
         route = {0:"melon",5:"zero"}.get(self.world)
         if not self.fork and available(g.meta,route):
@@ -674,6 +731,12 @@ class StoryMenu:
             draw_pixel_button(s,self.secret_node,"PAVILHÃO DA FEIRA" if route=="melon" else "7   CANTEIRO ZERO",
                               g.font_small,hovered=hover,style="gold" if route=="melon" else "green")
         pad = g.gamepad.using_gamepad
+        if not self.fork:
+            hover = training.MAP.collidepoint(mouse)
+            hand |= hover
+            danger = g.meta.get("last_danger",{}).get("kind")
+            caption = training.LESSONS[danger][0] if danger else "Esquiva"
+            draw_pixel_button(s,training.MAP,f"K-7   •   {caption}   [K]",g.font_small,hovered=hover,style="green")
         replay = self.data.get("replay")
         if replay and not self.fork:
             hover = self.replay_button.collidepoint(mouse)
@@ -693,7 +756,7 @@ class StoryMenu:
                 hint = "O desvio secreto vem depois das quatro paradas"
             elif self.preview_route is not None:
                 hint = f"Parada {self.preview_route+1}/4   •   {stop_label(self.world,self.fork,self.preview_route)}"
-            text(hint,g.font_body,486,590,COL_GOLD)
+            text(route_hint or hint,g.font_body,486,590,COL_GOLD)
             hand |= self.play_phase.collidepoint(mouse)
             draw_pixel_button(s,self.play_phase,"PARTIR [ENTER]",g.font_body,
                               hovered=self.play_phase.collidepoint(mouse),style="green")
@@ -715,7 +778,9 @@ class StoryMenu:
                         f"{self.world+1}-4    •    Defesa do Portão    •    Duas investidas")
                 if not gate_saved:
                     hint += "    •    Conclua a fase anterior"
-            text(hint,g.font_body,492,590)
+            if annex_hover:
+                hint=f"{self.world+1}-5    •    {ANNEXES[self.world]}    •    "+("Rejogar expedição" if unlocked else "Conclua a etapa anterior")
+            text(route_hint or hint,g.font_body,492,590)
             enabled = gate_saved if self.preview_gate else self.focus<=limit
             if self.preview_gate:
                 command = "REJOGAR ETAPA [ENTER]"
@@ -742,4 +807,10 @@ class StoryMenu:
         hand |= box.collidepoint(mouse)
         back = "B" if g.gamepad.using_gamepad else "ESC"
         draw_pixel_button(s,box,("MAPA" if self.fork else "MENU")+f" [{back}]",g.font_body,hovered=box.collidepoint(mouse),style="wood")
+        if self.letter:
+            if self.tape:
+                wind_records.tape(g,self.world)
+            else:
+                zu_letters.draw(g,self.world)
+            return
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hand else pygame.SYSTEM_CURSOR_ARROW)

@@ -470,6 +470,21 @@ def get_daily_challenge(date_str=None):
 
 
 # --- Interface Modal: Preparação de Run (Relíquia + Níveis de Praga) ---
+def forecast(meta, skin, rid):
+    """Atributos iniciais antes do sorteio de cartas e dos bônus temporários."""
+    from meta_progression import get_meta_bonuses
+    from player_sprites import get_skin_info
+    from upgrades import PlayerBuild
+    bonuses=get_meta_bonuses(meta)
+    p=get_skin_info(skin)["projectile"]
+    plague=compute_plague_summary(meta.get("plague_levels",{}))
+    hp=5+bonuses["bonus_max_hp"]-plague.get("max_hp_penalty",0)-2*(rid=="glass_scythe")
+    build=PlayerBuild()
+    damage=build.shot_damage*bonuses["damage_mult"]*(1.35 if rid=="glass_scythe" else 1)*p.get("damage_mult",1)
+    delay=.21*build.fire_interval_mult*bonuses["fire_interval_mult"]/(.85 if rid=="alchemist_pouch" else 1)/max(.5,p.get("fire_rate_mult",1))
+    return max(2,min(9,hp)), max(1,round(damage)), round(1000*max(.052,delay))
+
+
 class RunPrepUI:
     """Tela de escolha de 1 Relíquia (esq.) e Níveis de Praga empilháveis (dir.)."""
 
@@ -574,7 +589,7 @@ class RunPrepUI:
 
         return None
 
-    def draw(self, surface, fonts, meta, mouse_pos=None):
+    def draw(self, surface, fonts, meta, mouse_pos=None, skin="classic"):
         lay = self.get_layout(meta)
         panel = lay["panel"]
         mouse = mouse_pos if mouse_pos is not None else pygame.mouse.get_pos()
@@ -716,7 +731,18 @@ class RunPrepUI:
             draw_pixel_button(surface, row["minus"], "-", fonts["hud"], hovered=m_hov, style="wood", disabled=lv <= 0)
             draw_pixel_button(surface, row["plus"], "+", fonts["hud"], hovered=p_hov, style="gold", disabled=lv >= mod["max_level"])
 
-        # Rodapé
+        from herbarium import text
+        choice=next((item["relic"] for item in lay["relic_cards"] if item["rect"].collidepoint(mouse)),None)
+        current=RELIC_BY_ID.get(eq_relic,RELIC_BY_ID["none"])
+        candidate=choice or current
+        before=forecast(meta,skin,current["id"])
+        after=forecast(meta,skin,candidate["id"])
+        def diff(i):
+            return str(before[i]) if before[i]==after[i] else f"{before[i]} → {after[i]}"
+        line=f"Vida {diff(0)}    •    Dano {diff(1)}    •    Tiro {diff(2)} ms"
+        y=lay["back"].centery
+        text(surface,fonts["small"],"Início sem cartas   /   "+candidate["name"],620,y-12,COL_GOLD,552)
+        text(surface,fonts["body"],line,620,y+10,COL_CREAM,552)
         draw_pixel_button(surface, lay["back"], "VOLTAR  [ESC]", fonts["hud"], hovered=lay["back"].collidepoint(mouse), style="wood")
         draw_pixel_button(surface, lay["confirm"], "CONFIRMAR BUILD", fonts["hud"], hovered=lay["confirm"].collidepoint(mouse), style="green")
         pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hover_any else pygame.SYSTEM_CURSOR_ARROW)

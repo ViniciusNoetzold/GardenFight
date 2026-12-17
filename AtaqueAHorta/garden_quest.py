@@ -1,6 +1,7 @@
 """Missões, encontros de campanha e desafios independentes do pós-jogo."""
 import math
 import orchard
+import field_art
 import random
 import pygame
 
@@ -86,7 +87,7 @@ class Quest:
         if proof not in g.meta["proofs"]:
             self.items.append(("proofs", proof, (420, 1480, 620)[phase-1]))
         if phase >= 2 and world not in g.meta["pages"]:
-            self.items.append(("pages", world, 182 if world%2 else 1720))
+            self.items.append(("pages", world, 250 if world%2 else 1614))
         self.mission = {(2, 1): "fog", (5, 1): "dark", (5, 2): "armor",
                         (1, 2): "coop", (2, 2): "escort", (2, 3): "survive",
                         (4, 2): "ice", (4, 3): "crates", (6, 2): "ally"}.get((world, phase))
@@ -364,31 +365,15 @@ class Quest:
         def label(text, x, y):
             draw_text_outlined(world, text, g.font_hud, COL_GOLD, (int(x), int(y)), center=True)
         if not self.fight and not g.register:
+            t = self.time if g.settings.get("animations_enabled", True) else 0.
             for kind, number, x in self.items:
-                y = int(g._find_safe_floor_y(x))-48
-                if g.settings.get("animations_enabled", True):
-                    y += int(5*math.sin(self.time*4))
-                page = kind == "pages"
-                label(("DIÁRIO " if page else "PROVA ")+str(number), x, y-50)
-                pygame.draw.rect(world, COL_OUTLINE, (x-24,y-30,48,60))
-                pygame.draw.rect(world, COL_CREAM if page else PALETTE["M"], (x-20,y-26,40,52))
-                if page:
-                    for j in range(4):
-                        pygame.draw.rect(world, PALETTE["B"], (x-13,y-14+j*9,26,3))
-                else:
-                    pygame.draw.polygon(world, COL_GOLD, [(x,y-16),(x+14,y),(x,y+16),(x-14,y)])
+                field_art.pickup(g,world,x,kind=="pages",number,t)
             for box in self.crates:
                 pygame.draw.rect(world, PALETTE["V"], box)
                 pygame.draw.rect(world, COL_GOLD, box, 5)
                 label("S.T.", *box.center)
             if self.mission == "coop":
-                x, y = 420, int(g._find_safe_floor_y(420))
-                pygame.draw.rect(world, PALETTE["B"], (x-66,y-108,132,108))
-                pygame.draw.polygon(world, PALETTE["R"], [(x-85,y-108),(x,y-164),(x+85,y-108)])
-                pygame.draw.circle(world, COL_CREAM, (x,y-56), 26)
-                pygame.draw.circle(world, PALETTE["R"], (x,y-84), 10)
-                pygame.draw.rect(world, COL_OUTLINE, (x+6,y-67,6,6))
-                label(f"GALINHEIRO  {self.remaining}/4", x, y-186)
+                field_art.coop(g,world,self.remaining,t)
             if self.mission in ("escort","ice","ally"):
                 who = {"escort":"MESTRE HORTELINO","ice":"SARGENTO GEADA","ally":"CAVALEIRO ABÓBORA"}[self.mission]
                 x = int(self.guide) if self.mission != "ally" else 148

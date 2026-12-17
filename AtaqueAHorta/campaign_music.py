@@ -1,4 +1,8 @@
 """Trilha da campanha. Só a batalha atual ocupa os dois canais reservados."""
+from array import array
+from functools import lru_cache
+import math
+import random
 import pygame
 from battle_scores import BATTLES
 from story_data import COMIC_BREAKS
@@ -9,6 +13,26 @@ DEFAULT = "gameMusic.mp3"
 ACTIVE = {"PLAYING", "UPGRADE_DRAFT", "STORY_CUTSCENE", "CHEST_ROULETTE", "SHRINE_EVENT"}
 
 
+# Tempos das composições em compose_campaign e compose_402.
+TEMPO = dict(zip(WORLDS,(128,96,106,136,82,112)))
+
+
+@lru_cache(4)
+def percussion(mixer, drum):
+    """Bumbo de madeira e sementes secas. Amostras curtas, sem arquivos externos."""
+    rate, _, channels = mixer
+    samples = array("h")
+    rng = random.Random(460)
+    for i in range(int(rate * (.15 if drum else .064))):
+        t = i/rate
+        if drum:
+            sample = math.sin(math.tau*76*t+4*(1-math.exp(-90*t)))*math.exp(-32*t)
+        else:
+            sample = rng.uniform(-.36,.36)*math.sin(min(1,t/.009)*math.pi/2)*math.exp(-65*t)
+        samples.extend([round(18500*sample)]*channels)
+    return pygame.mixer.Sound(buffer=samples)
+
+
 class CampaignMusic:
     def __init__(self, resource):
         self.resource = resource
@@ -17,13 +41,39 @@ class CampaignMusic:
         self.pair = ()
         self.paused = False
         self.failed = set()
+        self.pressure = 0.
+        self.last_tick = -1
         self.dialogue_gain = 1.
         if pygame.mixer.get_init():
             pygame.mixer.set_num_channels(max(12, pygame.mixer.get_num_channels()))
             # 0 e 1 são da trilha. 2 e 3 ficam disponíveis para os avisos de perigo.
             pygame.mixer.set_reserved(4)
 
+    def _rhythm(self, game, dt, volume):
+        mixer = pygame.mixer.get_init()
+        if self.track not in TEMPO or game.state!="PLAYING" or mixer[1]!=-16:
+            self.pressure = 0.
+            return
+        density = len(game.minions) + .45*len(game.projectiles) + len(game.hazard_zones)
+        target = min(1.,max(0.,(density-1)/7))
+        if game.combo_fever_active:
+            target = 1.
+        self.pressure += (target-self.pressure)*(1-math.exp(-dt*(3 if target>self.pressure else 1)))
+        tick = pygame.mixer.music.get_pos()*TEMPO[self.track]//30000
+        if tick<0 or tick==self.last_tick:
+            return
+        self.last_tick = tick
+        if self.pressure<.08 or (tick%2 and self.pressure<.52):
+            return
+        channel = pygame.mixer.Channel(1)
+        channel.set_volume(volume*self.pressure*(.47 if tick%4==0 else .33))
+        channel.play(percussion(mixer,tick%2==0))
+
     def stop(self):
+        self.pressure = 0.
+        self.last_tick = -1
+        if self.track in TEMPO and pygame.mixer.get_init():
+            pygame.mixer.Channel(1).stop()
         if self.track:
             if self.pair:
                 for channel in self.pair:
@@ -37,6 +87,8 @@ class CampaignMusic:
 
     def pause(self):
         if self.track and not self.paused:
+            if self.track in TEMPO:
+                pygame.mixer.Channel(1).stop()
             if self.pair:
                 for channel in self.pair:
                     channel.pause()
@@ -83,6 +135,8 @@ class CampaignMusic:
         if game.state == "STORY_CUTSCENE":
             comic = game.scene_line in COMIC_BREAKS.get(game.scene_key, ())
             target = 0. if comic else .26
+        elif game.state=="PLAYING" and game.wind_time>2.5:
+            target = .58
         elif game.state == "PLAYING" and getattr(game, "fury_elapsed", None) is not None:
             target = .32
 
@@ -106,7 +160,14 @@ class CampaignMusic:
         volume = settings.get("music_volume",75)*.0068
         battle = False
         if game.state == "STORY_MAP":
-            name = "trilhas.wav"
+            village=game.story_menu.village
+            descent=village.expedition if village else None
+            name=("canal.ogg","vidro.ogg","canteiro_zero.ogg")[descent.index] if descent else "trilhas.wav"
+            if descent and descent.state=="boss":
+                name="orchard.ogg"
+                battle=True
+            if descent and descent.state=="scene":
+                volume*=.42
         elif game.selected_mode != "CAMPAIGN":
             name = DEFAULT
         elif (game.boss_alive or game.quest.split) and not game.quest.comfort:
@@ -128,7 +189,7 @@ class CampaignMusic:
             if self.paused:
                 self.start_tick += now-self.pause_tick
             self.beat = (now-self.start_tick)*self.bpm/60000
-            target = float(game.quest.split or game._is_boss_enraged())
+            target = descent.form*.5 if game.state=="STORY_MAP" else float(game.quest.split or game._is_boss_enraged())
             self.fury += max(-dt/.65,min(dt/.65,target-self.fury))
             self.pair[0].set_volume(volume*(1-.12*self.fury))
             self.pair[1].set_volume(volume*self.fury)
@@ -136,6 +197,7 @@ class CampaignMusic:
                 for channel in self.pair:
                     channel.unpause()
         else:
+            self._rhythm(game,dt,volume)
             pygame.mixer.music.set_volume(volume)
             if self.paused:
                 pygame.mixer.music.unpause()

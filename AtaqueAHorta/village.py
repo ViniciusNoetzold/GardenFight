@@ -1,5 +1,7 @@
 """Vila dos Sobreviventes. A praça faz parte do mapa, fora da partida."""
 import math
+import side_b
+import k7_training as training
 import random
 from functools import lru_cache
 import pygame as pg
@@ -194,6 +196,8 @@ def scenery(night,works,district=0,occupied=15):
 
 class Village:
     def __init__(self, game):
+        self.expedition=None
+        self.practice=None
         self.hero=crop_and_scale(game.player_img_right,66)
         self.frames=[crop_and_scale(image,60) for image in game.player_anims["right"]["walk"]]
         from player_sprites import load_player_animations
@@ -291,6 +295,29 @@ class Village:
         g.sfx.play("level_up")
 
     def event(self,menu,g,e):
+        if self.expedition:
+            if self.expedition.event(g,e):
+                self.expedition=None
+            return
+        if not self.practice and not self.district and (
+                (e.type==pg.KEYDOWN and e.key in (pg.K_p,pg.K_c)) or
+                (e.type==pg.MOUSEBUTTONDOWN and e.button==1 and side_b.ENTRY.collidepoint(g.to_virtual_pos(e.pos)))):
+            if len(g.meta["wind_records"])==6:
+                self.message=""
+                self.expedition=side_b.Expedition(g)
+                g.sfx.play("click")
+            else:
+                self.message="K-7 • Acerte um sino em cada mundo. No mapa, abra a carta com L e use Tab para ver a pista."
+            return
+        if self.practice:
+            if self.practice.event(g,e):
+                self.practice=None
+            return
+        if not self.district and self.index==1 and self.x==X[1] and (
+                (e.type==pg.KEYDOWN and e.key in (pg.K_k,pg.K_r)) or
+                (e.type==pg.MOUSEBUTTONDOWN and e.button==1 and training.SHOP.collidepoint(g.to_virtual_pos(e.pos)))):
+            self.practice=training.Training(g)
+            return
         if e.type==pg.KEYDOWN:
             if e.key in (pg.K_ESCAPE,pg.K_v):
                 menu.village=None
@@ -313,6 +340,12 @@ class Village:
                 self.select(min(range(4),key=lambda i:abs(X[i]-p[0])))
 
     def update(self,g,dt):
+        if self.expedition:
+            self.expedition.update(g,dt)
+            return
+        if self.practice:
+            self.practice.update(g,dt)
+            return
         if self.night != (int((self.time+dt)//40)%2==1) and self.index==3:
             self.message=""
         self.time+=dt
@@ -325,6 +358,12 @@ class Village:
             self.x+=math.copysign(travel,dx)
 
     def draw(self,menu,g):
+        if self.expedition:
+            self.expedition.draw(g)
+            return
+        if self.practice:
+            self.practice.draw(g)
+            return
         s=g.screen
         f=g.menu_fonts
         mouse=g.get_virtual_mouse()
@@ -353,6 +392,8 @@ class Village:
             if occupied & (1<<i):
                 npc=self.residents[i] if self.district else villager(i)
                 s.blit(npc,npc.get_rect(midbottom=(x+38,437+int(2*math.sin(t*3+i)))))
+        if not self.district:
+            side_b.village_icon(g,t)
         walking=self.x!=X[self.index]
         hero=self.frames[int(t*9)%len(self.frames)] if walking else self.hero
         if self.left:
@@ -362,6 +403,9 @@ class Village:
         x=X[self.index]+38
         y=333+int(4*math.sin(t*4))
         pg.draw.polygon(s,GOLD,[(x-10,y),(x+10,y),(x,y+12)])
+        train_here = not walking and not self.district and self.index==1
+        if train_here:
+            button(s,training.SHOP,f["body"],"Treino de esquiva  [X]" if g.gamepad.using_gamepad else "Treino de esquiva  [K]",training.SHOP.collidepoint(mouse))
         i=self.index
         title,body,action=self.info(g)
         frame(s,pg.Rect(38,531,1204,159),ACCENTS[i])
@@ -372,4 +416,4 @@ class Village:
         paragraph(s,f["body"],self.message or body,428,610,708,PAPER,23)
         button(s,ACT,f["body"],"A caminho..." if walking else action,not walking and ACT.collidepoint(mouse))
         text(s,f["small"],f"REFORMAS   •   {len(marks)} / {len(VILLAGE_FLAGS)}",1019,565,FADE)
-        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if BACK.collidepoint(mouse) or PAGE_BACK.collidepoint(mouse) or PAGE_NEXT.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)
+        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if (not self.district and side_b.ENTRY.collidepoint(mouse)) or (train_here and training.SHOP.collidepoint(mouse)) or BACK.collidepoint(mouse) or PAGE_BACK.collidepoint(mouse) or PAGE_NEXT.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)

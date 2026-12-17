@@ -161,7 +161,7 @@ class HazardZone:
         self.y = float(y)  # base/chão da zona
         self.width = int(width)
         self.height = int(height)
-        self.duration = float(duration)
+        self.initial_duration = self.duration = float(duration)
         self.telegraph = float(telegraph)
         self.lead = self.telegraph
         self.warned = False
