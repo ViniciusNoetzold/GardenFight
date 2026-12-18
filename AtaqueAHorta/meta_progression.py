@@ -149,6 +149,7 @@ def default_meta_progress():
         "phase_stars": {}, "stars_migrated": False,
         "village": [],
         "village_met": [],
+        "corn_clear": False, "vila_jobs": [0]*8, "vila_songs": [],
         "orchard_clear": False, "orchard_tapes": 0,
         "pages": [], "proofs": [], "campaign_clear": False,
         "true_end": False, "champion": False,
@@ -191,6 +192,15 @@ def normalize_meta_progress(raw):
             except (TypeError, ValueError):
                 pass
 
+    data["corn_clear"]=raw.get("corn_clear") is True
+    jobs = raw.get("vila_jobs")
+    if isinstance(jobs,list):
+        for i,value in enumerate(jobs[:8]):
+            if type(value) is int and 0<=value<=5:
+                data["vila_jobs"][i]=value
+    songs = raw.get("vila_songs")
+    if isinstance(songs,list):
+        data["vila_songs"]=sorted({n for n in songs if type(n) is int and 0<=n<=2})
     if isinstance(raw.get("village"),list):
         data["village"]=[k for k in ("tape","motor","bell","pouch","case","nursery","canteen","coldstore") if k in raw["village"]]
     if isinstance(raw.get("village_met"),list):

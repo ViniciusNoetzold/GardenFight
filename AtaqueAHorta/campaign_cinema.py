@@ -157,53 +157,6 @@ def passage(game,s):
         pygame.draw.circle(s,COL_GOLD if i<=idx else (98,78,70),(x-75+i*30,y+136),7 if i==idx else 4)
 
 
-# Centro da boca em pixels, relativo ao centro de cada retrato.
-MOUTHS = {
-    "DEFENSOR":(7,-8), "CENOURA FURIOSA":(6,17), "REI BRÓCOLIS":(1,10),
-    "BARÃO CEBOLA":(0,21), "GENERAL PIMENTÃO":(0,16), "TITÃ BATATA":(-2,16),
-    "LORDE BERINJELA":(3,22), "SEU TRAPO":(0,-9), "CABO RABANETE":(0,22),
-    "DUQUE SHIITAKE":(0,13), "CAVALEIRO ABÓBORA":(5,3), "TENENTE MALAGUETA":(-8,21),
-    "CAPATAZ CARÁ":(0,13), "CONDESSA BETERRABA":(0,11), "MELANCIÃO":(0,4),
-}
-
-
-def expression(g,s,box,bob):
-    who = g.story_speaker
-    t = g.story_elapsed
-    line = "".join(g.story_lines)
-    if who in MOUTHS and g._visible_letters()<g.story_length and int(t*11)%2:
-        dx,dy = MOUTHS[who]
-        x,y = box.centerx+dx,box.centery+dy+bob
-        w = 4 if who in ("DEFENSOR","CAVALEIRO ABÓBORA") else 8
-        h = 6 if "!" in line else 4
-        pygame.draw.rect(s,(46,17,29),(x-w,y-h,w*2,h*2))
-        pygame.draw.rect(s,(242,97,98),(x-w+2,y+1,w*2-4,h-1))
-    if who in MOUTHS and "!" in line and t<.7:
-        # Sobrancelhas acompanham a exclamação nos seis retratos principais.
-        eyes = {"CENOURA FURIOSA":(6,-3,9), "REI BRÓCOLIS":(2,-13,20),
-                "BARÃO CEBOLA":(0,-8,19), "GENERAL PIMENTÃO":(0,-15,16),
-                "TITÃ BATATA":(0,-17,20), "LORDE BERINJELA":(4,-5,15)}
-        if who in eyes:
-            dx,dy,r = eyes[who]
-            x,y = box.centerx+dx,box.centery+dy+bob
-            for side in (-1,1):
-                pygame.draw.line(s,COL_OUTLINE,(x+side*(r+6),y-4),(x+side*(r-6),y+2),4)
-    if who=="NARRAÇÃO" or t>1.35:
-        return
-    mark = next((c for c in ("♥","?","!") if c in line),None)
-    if mark:
-        x,y = box.right-19,box.y+22+int(4*math.sin(t*8))
-        if mark=="♥":
-            for a in (-4,4):
-                pygame.draw.circle(s,(255,96,117),(x+a,y),5)
-            pygame.draw.polygon(s,(255,96,117),[(x-9,y+1),(x+9,y+1),(x,y+11)])
-        else:
-            caption(s,g.font_h2,mark,COL_GOLD,x,y)
-    elif line.startswith(("…","...")):
-        for i in range(min(3,int(t*5)+1)):
-            pygame.draw.rect(s,COL_CREAM,(box.right-35+i*8,box.y+18,5,5))
-
-
 def atmosphere(g,s,beat):
     """Detalhes nos limites da arena, atrás dos projéteis e do jogador."""
     stage = g.stage_index

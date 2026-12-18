@@ -210,6 +210,8 @@ def footer(g,s):
     if g.walkway:
         path = g.walkway
         message = f"A seguir  •  {path.next_label(g)}"
+        if path.trail:
+            message = path.trail.progress(g) or message
         if path.gate_opened and not path.ready(g):
             message = "Elimine as duas investidas para liberar o chefe"
         elif path.sectors and not path.ready(g):

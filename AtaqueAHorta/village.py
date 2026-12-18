@@ -1,6 +1,9 @@
 """Vila dos Sobreviventes. A praça faz parte do mapa, fora da partida."""
 import math
 import side_b
+import village_green as green
+import cornfield
+import village_rooms as rooms
 import homecoming
 from continuations import available
 import k7_training as training
@@ -66,6 +69,20 @@ def bonus(g):
 
 @lru_cache(None)
 def villager(i):
+    if i==0:
+        from campaign_fx import draw_emblem
+        zu=pg.Surface((128,128),pg.SRCALPHA)
+        draw_emblem(zu,"VÓ ZU",64,64,GOLD)
+        bust=crop_and_scale(zu,59)
+        sprite=pg.Surface((68,81),pg.SRCALPHA)
+        for x in (15,37):
+            sprite.fill(INK,(x,62,16,19))
+            sprite.fill("#8e513e",(x+3,68,10,9))
+        sprite.fill(INK,(12,51,44,21))
+        sprite.fill("#b94849",(16,54,36,14))
+        sprite.fill("#fff0dd",(24,54,20,11))
+        sprite.blit(bust,bust.get_rect(midtop=(34,0)))
+        return sprite
     if i==1:
         return crop_and_scale(young_seven(),78)
     rows=[
@@ -83,7 +100,7 @@ def villager(i):
 
 
 @lru_cache(12)
-def scenery(night,works,district=0,occupied=15):
+def scenery(night,works,district=0,occupied=15,restored=0,facades=False):
     rng=random.Random(440)
     s=pg.Surface((320,180))
     def box(c,x,y,w,h):
@@ -120,16 +137,28 @@ def scenery(night,works,district=0,occupied=15):
     for _ in range(190):
         x,y=rng.randrange(320),rng.randrange(109,128)
         box("#825352" if night else "#e8ab70",x,y,3,1)
+    if facades:
+        s=pg.Surface((320,180),pg.SRCALPHA)
     for i,cx in enumerate((42,120,199,276)):
         active=bool(works & (1<<i))
         roof=("#bb523c","#327988","#ac6739","#934379")[i]
         trim=ACCENTS[i] if active else "#b38069"
+        if restored & (1<<i):
+            trim=ACCENTS[i]
+            for dx in (-30,25):
+                box(INK,cx+dx,102,7,4)
+                box("#63a957",cx+dx,99,7,4)
+                dot(trim,cx+dx+3,98,2)
         if i==2 and not district:
             for dx in (-15,12):
                 box(INK,cx+dx,67,5,39)
                 box("#995839",cx+dx+1,68,2,35)
             box(INK,cx-18,66,38,6)
             box(trim,cx-17,67,36,2)
+            if restored & 4:
+                for h in range(6):
+                    box("#a64745",cx-6-h*3,55+h*2,13+h*6,3)
+                box(GOLD,cx-21,65,43,2)
             if active:
                 box(INK,cx,71,2,10)
                 dot("#e79239",cx,82,7)
@@ -185,10 +214,18 @@ def scenery(night,works,district=0,occupied=15):
         if i==3 and (not district or occupied & 8):
             for j in range(10):
                 box("#fff0be" if j%2 else roof,cx-30+j*6,75,6,6+j%2*2)
-        if active:
+        if restored & (1<<i):
+            box(INK,cx-13,74,26,7)
+            for dx in range(-12,12,4):
+                box(PAPER if dx%8 else trim,cx+dx,75,4,6)
+            box(trim,cx-5,83,11,20)
+            box(INK,cx,94,2,2)
+        if active or restored & (1<<i):
             for dx in (-28,28):
                 box(INK,cx+dx-2,76,5,8)
                 box(GOLD,cx+dx-1,77,3,5)
+    if facades:
+        return tuple(pg.transform.scale(s.subsurface((x-37,45,75,62)),(300,248)) for x in (42,120,199,276))
     for _ in range(82):
         x,y=rng.randrange(320),rng.choice((104,105,107,129,130))
         box("#416044",x,y,1,3)
@@ -199,6 +236,8 @@ def scenery(night,works,district=0,occupied=15):
 class Village:
     def __init__(self, game):
         self.home=homecoming.arrival(game)
+        self.field=None
+        self.room=None
         self.expedition=None
         self.practice=None
         self.hero=crop_and_scale(game.player_img_right,66)
@@ -208,14 +247,20 @@ class Village:
                         for row in DISTRICT]
         self.district=0
         self.index=0
-        self.x=X[0]
+        self.floor=green.garden()
+        self.walkers=green.neighbors()
+        self.targets=[]
+        self.chimes=set()
+        self.echo=0.
         self.time=0.
         self.message=""
-        self.left=False
+
+    def near(self):
+        return not self.floor.path and self.floor.pos.distance_to(green.DOORS[4*self.district+self.index])<3.2
 
     def select(self,i):
         self.index=max(0,min(3,i))
-        self.left=X[self.index]<self.x
+        self.floor.go(green.DOORS[4*self.district+self.index])
         self.message=""
 
     def district_open(self,g,i):
@@ -254,7 +299,7 @@ class Village:
 
     def act(self,g):
         i=self.index
-        if self.x!=X[i]:
+        if not self.near():
             return
         marks=g.meta["village"]
         if self.district:
@@ -297,7 +342,28 @@ class Village:
         self.message=("Fita guardada. Restaure o sino para ouvir a outra voz.","Dínamo instalado! +10 de carga inicial.","+30 Espólios! Volte à casa do Tonico para ouvir a outra voz.","Bolsa equipada! +1 semente inicial.")[i]
         g.sfx.play("level_up")
 
+    def npc(self,g,i,inside=False):
+        if i>=4:
+            return self.residents[i-4]
+        if i==0 and not inside and rooms.returned(g):
+            from dialogue_stage import tonico
+            return pg.transform.scale(tonico(),(69,78))
+        return villager(i)
+
     def event(self,menu,g,e):
+        if self.field:
+            if self.field.event(g,e):
+                self.field=None
+            return
+        if not (self.room or self.home or self.practice or self.expedition or self.district) and (
+                (e.type==pg.KEYDOWN and e.key in (pg.K_m,pg.K_b)) or
+                (e.type==pg.MOUSEBUTTONDOWN and e.button==1 and cornfield.ENTRY.collidepoint(g.to_virtual_pos(e.pos)))):
+            self.floor.path.clear()
+            self.field=cornfield.Field(g)
+            return
+        if self.room:
+            self.room.event(self,g,e)
+            return
         if self.home:
             if self.home.event(g,e):
                 self.home=None
@@ -326,7 +392,18 @@ class Village:
             if self.practice.event(g,e):
                 self.practice=None
             return
-        if not self.district and self.index==1 and self.x==X[1] and (
+        if (e.type==pg.KEYDOWN and e.key in (pg.K_e,pg.K_t)) or (
+                e.type==pg.MOUSEBUTTONDOWN and e.button==1 and self.near() and rooms.ENTER.collidepoint(g.to_virtual_pos(e.pos))):
+            if not self.near():
+                return
+            if self.district and not self.district_open(g,self.index):
+                self.message="Encontre o morador na História para abrir esta porta."
+                return
+            self.room=rooms.Room(self.district*4+self.index)
+            self.message=""
+            g.sfx.play("click")
+            return
+        if not self.district and self.index==1 and self.near() and (
                 (e.type==pg.KEYDOWN and e.key in (pg.K_k,pg.K_r)) or
                 (e.type==pg.MOUSEBUTTONDOWN and e.button==1 and training.SHOP.collidepoint(g.to_virtual_pos(e.pos)))):
             self.practice=training.Training(g)
@@ -334,9 +411,9 @@ class Village:
         if e.type==pg.KEYDOWN:
             if e.key in (pg.K_ESCAPE,pg.K_v):
                 menu.village=None
-            elif e.key in (pg.K_TAB,pg.K_UP,pg.K_DOWN):
+            elif e.key==pg.K_TAB:
                 self.change_district()
-            elif e.key in (pg.K_LEFT,pg.K_a,pg.K_RIGHT,pg.K_d):
+            elif e.key in (pg.K_LEFT,pg.K_RIGHT) and not green.direction(g):
                 self.select(self.index+(1 if e.key in (pg.K_RIGHT,pg.K_d) else -1))
             elif e.key in (pg.K_RETURN,pg.K_SPACE,pg.K_f):
                 self.act(g)
@@ -347,12 +424,32 @@ class Village:
             elif PAGE_BACK.collidepoint(p) or PAGE_NEXT.collidepoint(p):
                 if self.district!=int(PAGE_NEXT.collidepoint(p)):
                     self.change_district()
-            elif ACT.collidepoint(p):
+            elif self.near() and ACT.collidepoint(p):
                 self.act(g)
-            elif 110<p[1]<525:
+            elif 90<=p[1]<130:
                 self.select(min(range(4),key=lambda i:abs(X[i]-p[0])))
+            elif p[1]>=130 and (not self.near() or p[1]<530):
+                for box,n in reversed(self.targets):
+                    if box.collidepoint(p):
+                        self.district=n//4
+                        self.select(n%4)
+                        return
+                self.message=""
+                if not self.near() and pg.Rect(1020,537,235,162).collidepoint(p):
+                    target=((p[0]-1034)/2.33,(p[1]-552)/2.3)
+                else:
+                    target=self.floor.unproject(p,self.floor.camera((640,405)))
+                self.floor.go(target)
 
     def update(self,g,dt):
+        if self.field:
+            self.field.update(g,dt)
+            return
+        if self.room:
+            if self.room.song is None:
+                self.time+=dt
+            self.room.update(self,g,dt)
+            return
         if self.home:
             self.home.update(g,dt)
             return
@@ -365,15 +462,29 @@ class Village:
         if self.night != (int((self.time+dt)//40)%2==1) and self.index==3:
             self.message=""
         self.time+=dt
-        target = X[self.index]
-        dx = target-self.x
-        travel = dt*590
-        if not g.settings.get("animations_enabled",True) or abs(dx)<=travel:
-            self.x=target
-        else:
-            self.x+=math.copysign(travel,dx)
+        d=green.direction(g)
+        self.floor.step(d,dt*(15 if d else 26))
+        green.shift(self,g,dt)
+        self.echo=max(0.,self.echo-dt)
+        for j,p in enumerate(green.CHIMES):
+            if j not in self.chimes and self.floor.pos.distance_to(p)<2.3:
+                from table_music import chime
+                chime(g,j)
+                self.chimes.add(j)
+                self.echo=5.
+        if not self.floor.path:
+            self.district=int(self.floor.pos.y<29)
+            self.index=min(range(4),key=lambda i:self.floor.pos.distance_squared_to(green.DOORS[4*self.district+i]))
+            if not self.near():
+                self.message=""
 
     def draw(self,menu,g):
+        if self.field:
+            self.field.draw(self,g)
+            return
+        if self.room:
+            self.room.draw(self,g)
+            return
         if self.home:
             self.home.draw(g)
             return
@@ -387,58 +498,51 @@ class Village:
         f=g.menu_fonts
         mouse=g.get_virtual_mouse()
         marks=g.meta["village"]
-        flags=tuple(row[4] for row in DISTRICT) if self.district else FLAGS
-        back_home=available(g.meta,"home") and "arrival" in g.meta["home"]
-        mask=sum(1<<i for i,k in enumerate(flags) if k in marks)
+        back_home=rooms.returned(g)
         occupied=sum(1<<i for i in range(4) if self.district_open(g,i)) if self.district else 15
-        s.blit(scenery(self.night,mask,self.district,occupied),(0,0))
         t=self.time if g.settings.get("animations_enabled",True) else 0
-        if not self.district:
-            from world_trophies import grade,COLORS
-            for j in range(6):
-                if grade(g.meta,j)=="S":
-                    px=125+j*202
-                    py=206+round(3*math.sin(3*t+j))
-                    pg.draw.polygon(s,INK,[(px-17,py-18),(px+17,py-18),(px+17,py+9),(px,py+24),(px-17,py+9)])
-                    pg.draw.polygon(s,COLORS[j],[(px-14,py-15),(px+14,py-15),(px+14,py+7),(px,py+19),(px-14,py+7)])
-                    text(s,f["body"],"S",px,py,INK)
-        if self.night:
-            for j in range(26):
-                pg.draw.circle(s,GOLD,(int(j*51+9*math.sin(t+j)),int(369+60*math.cos(t*.7+j*9))),2)
+        green.paint(self,g,t)
         frame(s,pg.Rect(28,15,1224,75),(119,95,127))
         button(s,BACK,f["body"],"Mapa [Esc]",BACK.collidepoint(mouse))
         button(s,PAGE_BACK,f["small"],"Praça",PAGE_BACK.collidepoint(mouse) or self.district==0)
         button(s,PAGE_NEXT,f["small"],"Alameda",PAGE_NEXT.collidepoint(mouse) or self.district==1)
-        text(s,f["h2"],"ALAMEDA DOS ALIADOS" if self.district else "VILA DOS SOBREVIVENTES",694,44,GOLD)
-        text(s,f["small"],"Setas ou clique para caminhar  •  Enter interage  •  Tab troca de área",720,70,FADE)
+        text(s,f["h2"],"ALAMEDA DOS ALIADOS" if self.district else "VILA DOS SOBREVIVENTES",716,43,GOLD)
+        hint="Analógico • A interage • R3 entra" if g.gamepad.using_gamepad else "WASD ou clique • E entra • Enter interage • Tab troca a margem"
+        text(s,f["small"],hint,725,70,FADE,470)
         text(s,f["body"],("Noite" if self.night else "Dia")+f"   •   {g.meta['spoils']} Espólios",1104,51,MINT)
         for i,x in enumerate(X):
-            c=ACCENTS[i]
-            frame(s,pg.Rect(x-126,127,252,46),c if i==self.index else (102,83,106))
-            place = DISTRICT[i][0] if self.district else PLACES[i]
-            title = place if occupied & (1<<i) else "Casa fechada"
-            text(s,f["body"],title+("  *" if flags[i] in marks else ""),x,150,c if i==self.index else PAPER)
-            if not self.district and back_home:
-                homecoming.decorate(g,i,x,t)
-            if occupied & (1<<i):
-                npc=self.residents[i] if self.district else villager(i)
-                if not self.district and i==0 and back_home:
-                    from dialogue_stage import tonico
-                    npc=pg.transform.scale(tonico(),(69,78))
-                s.blit(npc,npc.get_rect(midbottom=(x+38,437+int(2*math.sin(t*3+i)))))
+            r=pg.Rect(x-136,90,272,39)
+            name=DISTRICT[i][0] if self.district else PLACES[i]
+            if rooms.restored(g.meta,4*self.district+i):
+                name="◆  "+name
+            button(s,r,f["small"],name,r.collidepoint(mouse) or i==self.index)
         if not self.district:
-            side_b.village_icon(g,t)
+            key="Y" if g.gamepad.using_gamepad else "P"
+            field_label="Rejogar Milharal" if g.meta["corn_clear"] else "Milharal Perdido"
+            field_label+=" [LB]" if g.gamepad.using_gamepad else " [M]"
+            button(s,cornfield.ENTRY,f["small"],field_label,cornfield.ENTRY.collidepoint(mouse))
+            label="O Lado B" if available(g.meta,"well") else "Poço após o Pomar"
+            button(s,side_b.ENTRY,f["small"],f"{label} [{key}]",side_b.ENTRY.collidepoint(mouse))
             if available(g.meta,"home"):
                 button(s,homecoming.OPEN,f["small"],"Mesa de Tonico  [Select]" if g.gamepad.using_gamepad else "Mesa de Tonico  [H]",homecoming.OPEN.collidepoint(mouse))
-        walking=self.x!=X[self.index]
-        hero=self.frames[int(t*9)%len(self.frames)] if walking else self.hero
-        if self.left:
-            hero=pg.transform.flip(hero,True,False)
-        pg.draw.ellipse(s,INK,(int(self.x)-60,471,70,12))
-        s.blit(hero,hero.get_rect(midbottom=(int(self.x)-25,478)))
-        x=X[self.index]+38
-        y=333+int(4*math.sin(t*4))
-        pg.draw.polygon(s,GOLD,[(x-10,y),(x+10,y),(x,y+12)])
+        walking=not self.near()
+        if walking:
+            if self.echo and not self.message:
+                frame(s,pg.Rect(36,608,940,64),GOLD)
+                found=len(self.chimes)
+                line=f"Sinos de vento   {found}/3    •    Procure os pontos dourados no mapa." if found<3 else "Um assobio responde. Na madeira, uma inscrição de Tonico   •   Pra Zu achar o caminho de casa."
+                text(s,f["body"],line,506,640,GOLD,900)
+            if self.message:
+                frame(s,pg.Rect(36,608,940,64),GOLD)
+                text(s,f["body"],self.message,506,640,PAPER,900)
+            pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if any(box.collidepoint(mouse) for box,_ in self.targets) or mouse[1]<130 else pg.SYSTEM_CURSOR_ARROW)
+            return
+        place=self.district*4+self.index
+        opened=bool(occupied & (1<<self.index))
+        key="R3" if g.gamepad.using_gamepad else "E"
+        visit="Entrar" if not rooms.restored(g.meta,place) else "Visitar"
+        if place==2 and rooms.restored(g.meta,place):
+            visit="Vigília" if self.night else "Ensaio"
         train_here = not walking and not self.district and self.index==1
         if train_here:
             button(s,training.SHOP,f["body"],"Treino de esquiva  [X]" if g.gamepad.using_gamepad else "Treino de esquiva  [K]",training.SHOP.collidepoint(mouse))
@@ -454,8 +558,14 @@ class Village:
                     body="A Zu pôs café na varanda. Venha ouvir as fitas na mesa." if "tape" in marks else body
                 elif i==1 and "motor" in marks:
                     body="O Vô me ensina a afinar o rádio toda manhã. Na mesa a gente monta os módulos do poço."
+        activity=rooms.ROUTINES[place][int(self.night)] if opened else "aguardando morador"
+        if not self.district and self.index==0 and not back_home:
+            who="Vó Zu • fita de Tonico"
         text(s,f["hud"],who+"   /   "+title,72,568,ACCENTS[i],716,True)
+        text(s,f["small"],activity.capitalize()+"    •    Casas restauradas "+str(g.meta["vila_jobs"].count(5))+"/8",420,661,MINT)
         paragraph(s,f["body"],self.message or body,428,610,708,PAPER,23)
         button(s,ACT,f["body"],"A caminho..." if walking else action,not walking and ACT.collidepoint(mouse))
-        text(s,f["small"],f"REFORMAS   •   {len(marks)} / {len(VILLAGE_FLAGS)}",1019,565,FADE)
-        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if (not self.district and side_b.ENTRY.collidepoint(mouse)) or (train_here and training.SHOP.collidepoint(mouse)) or BACK.collidepoint(mouse) or PAGE_BACK.collidepoint(mouse) or PAGE_NEXT.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)
+        button(s,rooms.ENTER,f["body"],f"{visit} [{key}]" if opened else "Porta fechada",
+               opened and not walking and rooms.ENTER.collidepoint(mouse))
+        text(s,f["small"],f"BÔNUS   {len(marks)} / {len(VILLAGE_FLAGS)}",1132,564,FADE)
+        pg.mouse.set_cursor(pg.SYSTEM_CURSOR_HAND if (not self.district and side_b.ENTRY.collidepoint(mouse)) or (train_here and training.SHOP.collidepoint(mouse)) or rooms.ENTER.collidepoint(mouse) or BACK.collidepoint(mouse) or PAGE_BACK.collidepoint(mouse) or PAGE_NEXT.collidepoint(mouse) or ACT.collidepoint(mouse) or 110<mouse[1]<525 else pg.SYSTEM_CURSOR_ARROW)

@@ -201,6 +201,8 @@ class GamepadManager:
                 return pygame.K_SPACE
             return pygame.K_SPACE
         if b == 3:  # Y / Triangle
+            if state == "STORY_CUTSCENE":
+                return pygame.K_LEFT
             if state == "UPGRADE_DRAFT":
                 return pygame.K_r
             return pygame.K_TAB

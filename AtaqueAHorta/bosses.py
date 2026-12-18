@@ -485,7 +485,7 @@ def build_stage_maps(width, height, bg_game):
     sun_glow = pygame.Surface((260, 260), pygame.SRCALPHA)
     pygame.draw.circle(sun_glow, (255, 246, 180, 42), (130, 130), 120)
     pygame.draw.circle(sun_glow, (255, 248, 200, 58), (130, 130), 76)
-    m1.blit(sun_glow, (width - 210, -2))
+    m1.blit(sun_glow, (width - 412, 86))
 
     # Montanhas distantes em silhueta azul-esverdeada
     for x in range(0, width, 8):
@@ -508,11 +508,11 @@ def build_stage_maps(width, height, bg_game):
         pygame.draw.rect(m1, (50, 134, 48), (x, hy, 8, hill_bot - hy))
         pygame.draw.rect(m1, (84, 178, 66), (x, hy, 8, 5))
 
-    for frac, th, cr in ((0.045, 28, 22), (0.225, 32, 26), (0.40, 24, 20), (0.64, 30, 24), (0.94, 30, 24)):
+    for frac, th, cr in ((0.17, 24, 19), (0.76, 32, 23)):
         _draw_pixel_tree(m1, int(width * frac), fence_y - 12, th, cr, (32, 104, 40), (54, 146, 52), (106, 202, 74))
 
     rng1 = random.Random(101)
-    for fx in range(28, width - 20, 44):
+    for fx in range(28, width - 20, 178):
         fy = fence_y - rng1.randint(6, 26)
         fcol = rng1.choice([(255, 228, 76), (255, 118, 108), (255, 250, 236), (255, 174, 212)])
         pygame.draw.rect(m1, COL_OUTLINE, (fx - 1, fy - 1, 6, 6))
@@ -549,7 +549,7 @@ def build_stage_maps(width, height, bg_game):
         hy = int((fence_y - 90) + math.sin(x * 0.0075) * 26)
         pygame.draw.rect(m2, (30, 98, 56), (x, hy, 8, hill_bot - hy))
         pygame.draw.rect(m2, (56, 142, 74), (x, hy, 8, 7))
-    for tx in range(75, width, 160):
+    for tx in (113,321,1384,1691):
         _draw_pixel_tree(m2, tx, fence_y - 10, 26, 28, (22, 78, 44), (42, 124, 58), (88, 186, 82))
     for vx in range(60, width, 145):
         vlen = 52 + (vx % 52)
@@ -656,7 +656,7 @@ def build_stage_maps(width, height, bg_game):
         (int(height * 0.33), int(height * 0.50), (42, 26, 90)),
         (int(height * 0.50), hill_bot, (66, 38, 116)),
     ])
-    moon_cx, moon_cy = width - 125, 134
+    moon_cx, moon_cy = width - 290, 207
     halo = pygame.Surface((160, 160), pygame.SRCALPHA)
     pygame.draw.circle(halo, (226, 216, 255, 42), (80, 80), 76)
     pygame.draw.circle(halo, (244, 238, 255, 64), (80, 80), 50)

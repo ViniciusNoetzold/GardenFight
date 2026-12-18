@@ -1,6 +1,46 @@
 # Changelog — Ataque à Horta
 
-## v4.8.6 — À beira do fogo
+## 4.9.0 — O Milharal Perdido
+
+Em História → Mapa → Vila [V], visite a Praça e pressione M ou LB. A Vó Zu precisa de três sacos de milho para a Feira. Use as fileiras como cobertura, afaste as pragas e volte à porteira. A primeira vitória rende 35 Espólios.
+
+- WASD para caminhar, mouse para mirar e disparar, Shift para esquivar. No controle, use os dois analógicos e X. Esc pausa. Sair da tentativa reinicia a coleta.
+- A Praça e a Alameda agora têm duas pontes, moradores com rotinas, oito interiores exploráveis, missões de restauração e segredos musicais. Use E para entrar e Enter para interagir.
+- A atualização também inclui a revisão dos cenários e a encenação dos diálogos das versões locais 4.8.7 a 4.8.9.
+
+No Windows, feche o jogo e substitua apenas AtaqueAHorta.exe. Preserve os saves. O executável não tem assinatura digital.
+
+## Vila em perspectiva 2,5D • teste local
+
+- Praça e Alameda formam um mapa contínuo com duas pontes. O jogador pode caminhar em oito direções, passar atrás das casas e seguir destinos pelo minimapa. A aproximação de uma porta revela as ações de rua.
+- Três sinos de vento guardam uma lembrança de Tonico durante a visita. O desafio é opcional e independente do save.
+- Os interiores e as batalhas da campanha mantêm a perspectiva anterior.
+
+## v4.8.9 em desenvolvimento — Portas abertas
+
+- Oito interiores na Praça e na Alameda. Os moradores alternam entre as bancadas de dia e à noite. As casas fechadas respeitam os encontros da História.
+- Cada missão pessoal salva as etapas, restaura o interior e a fachada e rende 15 Espólios uma vez. Os bônus comprados continuam separados.
+- Dona Cida conduz o ensaio da praça e a vigília das lanternas. Cada primeira apresentação rende 10 Espólios. A cozinha de Zu guarda pistas do Vô Tonico que acompanham a campanha e as continuações.
+- Os desafios de precisão deixam o ponteiro no centro com as animações desativadas.
+
+## v4.8.8 em desenvolvimento — Entre uma fala e outra
+
+- O retrato acompanha o personagem no palco. O interlocutor pode sorrir, recuar ou estranhar o que ouviu. A câmera se aproxima sem mover o texto.
+- Continência do Defensor, monóculo e lágrimas do Barão, tremedeira do Geada, pausa do Espinho e gestos na cena da semente. O chapéu de Seu Trapo rola até Zu.
+- A cozinha de Zu aparece à noite e de manhã. O K-7 recuperou a aparência de irrigador e as aberturas das oito ilhas ganharam retratos animados.
+- Fala anterior reinicia a reação. Desativar animações mantém os enquadramentos abertos e os retratos estáticos.
+
+## v4.8.7 — Paisagens e falas
+
+- Os seis mundos, o Canteiro Zero e o Pomar receberam planos de profundidade. A câmera mantém a paisagem animada durante as travessias e mistura os cenários na passagem entre mundos.
+- Menos vegetação na linha de combate. A lavoura, a estufa, o povoado do poente, a lava, os cristais e os arcos do jardim real marcam os horizontes.
+- As caixas de missão têm selos em losango. A tenda de lona e a luz da fogueira ajudam a localizar o acampamento.
+
+- Retratos, texto maior, progresso de cena e comandos para teclado e controle. Use seta esquerda, Y ou o botão Fala anterior para ouvir de novo.
+- A faixa inferior mostra o pedido aceito e aponta a caixa mais próxima ou a fogueira. A caixa marcada e o passadiço ganharam pistas visuais.
+- As escolhas indicam falta de recursos e limites de inventário. A primeira ação bloqueada deixou de selecionar outra opção automaticamente.
+
+## v4.9.0 — À beira do fogo
 
 - Pedidos de Cida, Nilo e K-7 nos seis mundos. Três caixas por trecho, uma passagem elevada e uma reserva escondida.
 - Encontros sorteados com duas escolhas e acampamento com descanso ou abastecimento. A retomada preserva descobertas, entregas e trocas.

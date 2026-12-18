@@ -528,11 +528,12 @@ def check_village(g,pygame,snap=None):
     g.settings["animations_enabled"]=True
     with patch.object(g,"to_virtual_pos",side_effect=lambda pos: pos):
         for dest in (1,2,3,0):
-            menu.event(g,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=(X[dest],150)))
+            menu.event(g,pygame.event.Event(pygame.MOUSEBUTTONDOWN,button=1,pos=(X[dest],110)))
             menu.update(g,1/60)
             menu.draw(g)
-            assert menu.village.index==dest and menu.village.x!=X[dest]
-            menu.update(g,2)
+            assert menu.village.index==dest and not menu.village.near()
+            menu.update(g,4)
+            assert menu.village.near()
     key(pygame.K_RETURN)
     key(pygame.K_RIGHT)
     key(pygame.K_RETURN)
@@ -585,6 +586,7 @@ def check_village(g,pygame,snap=None):
         menu.open(g)
         key(pygame.K_v)
         key(pygame.K_TAB)
+        menu.update(g,3)
         render("alameda-fechada")
         assert not any(menu.village.district_open(g,i) for i in range(4))
         key(pygame.K_RETURN)
@@ -595,6 +597,7 @@ def check_village(g,pygame,snap=None):
         menu.open(g)
         key(pygame.K_v)
         key(pygame.K_TAB)
+        menu.update(g,3)
         assert "DETETIVE ALECRIM" in g.meta["village_met"]
         assert menu.village.district_open(g,0) and not menu.village.district_open(g,1)
         render("alameda-agencia")
@@ -1159,6 +1162,11 @@ def check(game, pygame, scenes):
     assert game.dialogue_voice.radio_channel is None and game.scene_line == 0
     game._handle_story_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
     assert game.scene_line == 1 and game.dialogue_voice.radio_channel is None
+    previous = game.gamepad.map_ui_button(3,"STORY_CUTSCENE")
+    assert previous == pygame.K_LEFT
+    for _ in range(2):
+        game._handle_story_event(pygame.event.Event(pygame.KEYDOWN,key=previous))
+        assert game.scene_line == 0 and game.state == "STORY_CUTSCENE"
     game.settings.update(animations_enabled=False, sfx_enabled=False)
     game._scene("intro1")
     assert game.dialogue_voice.radio_channel is None
@@ -2185,6 +2193,44 @@ def check_descent(g,pg,snap=lambda tag:None):
     print("OK: poço, seis sinos, três galerias por comandos, relíquias, derrota e retomada, três formas e epílogo.")
 
 
+def check_acting(g,pg):
+    import dialogue_stage as stage
+    from island_stories import Intro
+    g._init_run_state(show_story=False)
+    g.settings["animations_enabled"]=True
+    def frame(key,i,t):
+        g.scene_key=key
+        g.scene_line=i
+        g._show_line()
+        g.story_elapsed=g.reaction_time=t
+        g.draw_story_cutscene()
+        if g.dialogue_face is not None:
+            return pg.image.tostring(g.dialogue_face,"RGBA")
+
+    for key,i in (("pre1",2),("true_end",4),("orchard_loft",2)):
+        first=frame(key,i,.04)
+        assert first and first!=frame(key,i,.44)
+        assert first==frame(key,i,.04)
+    assert stage.shot(g)[1]>1
+    assert frame("true_end",4,.2)!=frame("true_end",4,.72)
+    assert frame("prologue",1,.14)!=frame("prologue",1,.3)
+    assert frame("signal",2,.04)!=frame("signal",2,.45)
+    assert frame("pre3",1,.1)!=frame("pre3",1,.6)
+    g.settings["animations_enabled"]=False
+    for key,i in (("pre1",2),("true_end",4),("zero_end",5)):
+        assert frame(key,i,0)==frame(key,i,3)
+    for i in range(8):
+        intro=Intro(g,i,False)
+        for line in range(3):
+            intro.line=line
+            intro.speak(g)
+            intro.update(g,.21)
+            intro.draw(g)
+            g.dialogue_voice.stop()
+    g.settings["animations_enabled"]=True
+    print("OK: expressões, releitura, modo estático e 24 falas das ilhas.")
+
+
 if __name__ == "__main__":
     os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     root = Path(__file__).resolve().parent
@@ -2232,6 +2278,15 @@ if __name__ == "__main__":
             check_worlds(game,pygame)
             from check_trail import check_trail
             check_trail(game,pygame)
+            from check_trail import check_scenery
+            check_scenery(game,pygame)
+            check_acting(game,pygame)
+            from check_depth import check_depth
+            check_depth(game,pygame)
+            from check_rooms import check_rooms
+            check_rooms(game,pygame)
+            from check_corn import check_corn
+            check_corn(game,pygame)
         finally:
             pygame.quit()
             os.chdir(original)

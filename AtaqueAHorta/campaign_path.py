@@ -278,15 +278,24 @@ class CampaignPath:
             return
         title, actions = control
         pygame.draw.rect(surface,(23,19,30),(411,670,457,50))
-        text = game.font_small.render(title,True,COL_CREAM)
+        font = game.font_body if game.font_body.size(title)[0] <= 447 else game.font_small
+        text = font.render(title,True,COL_CREAM)
         if text.get_width()>447:
             text = pygame.transform.smoothscale(text,(447,text.get_height()))
         surface.blit(text,text.get_rect(center=(640,681)))
         for i, ((label, enabled), rect) in enumerate(zip(actions,self.buttons(len(actions)))):
             key = ("R1", "L1", "Y")[i] if game.gamepad.using_gamepad else (
                 "F" if len(actions)==1 else str(i+1))
-            draw_pixel_button(surface,rect,f"[{key}] {label}",game.font_small,
-                              disabled=not enabled,hovered=rect.collidepoint(game.get_virtual_mouse()))
+            caption = f"[{key}] {label}"
+            hover = rect.collidepoint(game.get_virtual_mouse())
+            if self.trail:
+                font = game.font_body if game.font_body.size(caption)[0] <= rect.w-10 else game.font_small
+                bg = (159,246,192) if hover else (113,223,170)
+                pygame.draw.rect(surface, bg if enabled else (68,55,78), rect)
+                glyph = font.render(caption,True,(20,24,36) if enabled else (244,224,214))
+                surface.blit(glyph,glyph.get_rect(center=rect.center))
+            else:
+                draw_pixel_button(surface,rect,caption,game.font_small,disabled=not enabled,hovered=hover)
 
     def gate_front(self,game):
         living = set(self.pending)

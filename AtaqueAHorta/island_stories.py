@@ -1,6 +1,7 @@
 """Faixas de abertura da fita e lembranças das oito ilhas."""
 import math
 import pygame as pg
+import dialogue_acting as acting
 from herbarium import frame, text, paragraph, button, GOLD, PAPER, MINT, FADE
 
 SCENES=(
@@ -79,6 +80,10 @@ class Intro:
     def speak(self,g):
         self.clock=0.
         self.who,self.line_text=SCENES[self.i][self.line+1]
+        self.portrait=g._portrait(self.who)
+        if self.who in ("DETETIVE ALECRIM","K-7"):
+            self.portrait=pg.transform.flip(self.portrait,True,False)
+        self.beat=acting.mood("island",self.line,self.line_text)
         g.dialogue_voice.begin(self.who,self.line_text)
 
     def update(self,g,dt):
@@ -107,7 +112,8 @@ class Intro:
         s,f=g.screen,g.menu_fonts
         t=self.clock if g.settings.get("animations_enabled",True) else 0
         s.fill((18,14,34))
-        s.blit(pg.transform.scale(vista(self.i),(1280,615)),(0,-60))
+        drift=round(30*(1-math.exp(-t*.55)))
+        s.blit(pg.transform.scale(vista(self.i),(1280+2*drift,615+drift)),(-drift,-60-drift//2))
         sprite=emblem(g,self.i,int(t*4))
         sprite=pg.transform.scale_by(sprite,195/max(sprite.get_size()))
         s.blit(sprite,sprite.get_rect(center=(640,262+round(9*math.sin(3*t)))))
@@ -116,8 +122,14 @@ class Intro:
         frame(s,pg.Rect(0,0,1280,78),GOLD)
         text(s,f["h2"],SCENES[self.i][0],640,39,GOLD)
         frame(s,pg.Rect(50,412,1180,274),MINT)
-        text(s,f["hud"],self.who,640,453,MINT)
-        paragraph(s,f["hud"],self.line_text,640,518,1020,PAPER,34)
+        moving=g.settings.get("animations_enabled",True)
+        face=acting.tile(self.who,self.portrait,self.beat,t,t*34<len(self.line_text),
+                         g.player_skin_id,animate=moving)
+        dx,dy=acting.gesture(self.beat,t)
+        frame(s,pg.Rect(85,435,152,141),GOLD)
+        s.blit(face,face.get_rect(center=(161+dx//3,505-dy//3)))
+        text(s,f["hud"],self.who,715,453,MINT)
+        paragraph(s,f["hud"],self.line_text,715,518,877,PAPER,34)
         button(s,SKIP,f["body"],"Pular [B]" if g.gamepad.using_gamepad else "Pular [Esc]",False)
         text(s,f["body"],f"FITA   {self.i+1:02}     •     {self.line+1} / 3",640,631,FADE)
         button(s,NEXT,f["body"],"Avançar [A]" if g.gamepad.using_gamepad else "Avançar [Enter]",True)

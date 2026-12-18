@@ -14,6 +14,14 @@ def decorate(maps):
         rng = random.Random(406+i)
         (farm, glasshouse, frontier, caldera, roots, palace)[i](layer,rng)
         surface.blit(pygame.transform.scale(layer,surface.get_size()),(0,0))
+        # Perspectiva atmosférica aplicada uma vez, antes das luzes e dos atores.
+        mist = ((164,209,194),(133,207,187),(244,155,119),
+                (177,86,79),(88,103,119),(93,74,142))[i]
+        veil = pygame.Surface((1,H),pygame.SRCALPHA)
+        for y in range(H):
+            alpha = min(88,max(0,y-104))
+            veil.set_at((0,y),(*mist,alpha))
+        surface.blit(pygame.transform.scale(veil,surface.get_size()),(0,0))
 
 
 def rect(s,c,x,y,w,h):
@@ -33,24 +41,22 @@ def foliage(s,r,x,y,size,palette):
 
 
 def farm(s,r):
-    for x in (16,95,381,467):
+    for x in (114,353):
         y = 173+r.randrange(9)
         rect(s,(101,71,48),x-3,y,6,208-y)
         rect(s,(164,105,55),x-2,y,2,208-y)
-        foliage(s,r,x,y,19,((26,96,65),(43,140,69),(102,189,68)))
+        foliage(s,r,x,y,14 if x==114 else 19,((26,96,65),(43,140,69),(102,189,68)))
         for _ in range(8):
             a,b = x+r.randint(-15,15),y+r.randint(-9,7)
             rect(s,(178,56,42),a,b,3,3)
             rect(s,(255,154,65),a,b,2,1)
-    for x in (55,292):
+    for x in (162,):
         for n in range(7):
             a,b = x+n*7,205+r.randrange(5)
             rect(s,(234,197,130),a,b-7,2,10)
             rect(s,(199,151,86),a,b-6,1,10)
         rect(s,(245,215,146),x,204,44,2)
-    for x in range(4,476,6):
-        if 155<x<310:
-            continue
+    for x in (22,31,40,304,313,322,330):
         y = r.randint(188,212)
         rect(s,(45,111,47),x,y,2,216-y)
         pygame.draw.line(s,(101,166,43),(x,y+8),(x-4,y+4),2)
@@ -59,7 +65,7 @@ def farm(s,r):
 
 
 def glasshouse(s,r):
-    for x in range(0,W,16):
+    for x in (9,38,73,103,132,293,323,349,432,466):
         y = r.randrange(153,196)
         rect(s,(49,135,107),x,y,4,204-y)
         foliage(s,r,x,y,17,((42,125,97),(56,149,110),(85,175,126)))
@@ -68,7 +74,7 @@ def glasshouse(s,r):
                                                   (x+9,52),(x+17,62),(x+20,76)],2)
     rect(s,(56,120,109),0,41,W,4)
     rect(s,(154,218,170),0,41,W,1)
-    for x in range(0,W,12):
+    for x in (6,19,35,49,77,102,179,203,344,390,407,441,459,474):
         n = r.randrange(4,14) if 90<x<390 else r.randrange(9,26)
         for j in range(n):
             a,b = x+int(math.sin(j*.49)*3),26+j*4
@@ -92,7 +98,7 @@ def frontier(s,r):
             u = x+i*2
             pygame.draw.polygon(s,c,[(u-21,197),(u,y+10*i),(u+w,y+10*i),(u+w+14,197)])
             rect(s,(228,133,78),u,y+10*i,w,2)
-    for x,h in ((70,43),(93,27),(315,23),(397,50),(418,34)):
+    for x,h in ((70,43),(93,27),(397,50)):
         col=(74,40,65)
         rect(s,col,x,198-h,6,h+10)
         for d in (-1,1):
@@ -112,7 +118,7 @@ def frontier(s,r):
 def caldera(s,r):
     for x,y in ((77,154),(240,145),(403,151)):
         for direction in (-1,1):
-            for n in range(4):
+            for n in range(2):
                 pts = [(x,y)]
                 for j in range(1,9):
                     pts.append((x+direction*(n+1)*j*2+r.randrange(-3,4),y+j*7))
@@ -128,7 +134,7 @@ def caldera(s,r):
         rect(s,(66,29,51),x,y+3,3,214-y)
         if x%27==0:
             rect(s,(224,78,43),x+8,y+4,1,8)
-    for x in (41,127,383,446):
+    for x in (41,446):
         for j in range(6):
             d = (-1)**j
             a,b = x+d*(j*3),189-j*5
@@ -138,7 +144,7 @@ def caldera(s,r):
 
 
 def roots(s,r):
-    for x in (42,110,337,415):
+    for x in (64,386):
         y = r.randint(125,159)
         rect(s,(68,49,61),x,y,23,211-y)
         rect(s,(100,74,69),x+2,y,6,207-y)
@@ -146,7 +152,7 @@ def roots(s,r):
             rect(s,(54,41,52),x,b,23,2)
         rect(s,(56,45,55),x-4,y-4,31,8)
         pygame.draw.lines(s,(76,181,151),False,[(x+12,y+8),(x+7,y+16),(x+12,y+21),(x+17,y+16),(x+12,y+8)],2)
-    for x in range(0,W,17):
+    for x in (1,12,31,66,95,142,289,365,397,448,462,475):
         length = r.randint(17,53)+max(0,68-min(x,W-x))
         a = x
         for j in range(length):
@@ -159,14 +165,14 @@ def roots(s,r):
     for x in range(0,W,7):
         y=r.randint(187,213)
         rect(s,(45,38,50),x,y,8,216-y)
-        if x%3==0:
+        if 56<x<88 or 365<x<397:
             rect(s,(74,141,139),x+3,y-7,2,8)
             pygame.draw.circle(s,(51,181,173),(x+4,y-8),4)
             rect(s,(161,239,194),x,y-10,8,2)
 
 
 def palace(s,r):
-    for x in (31,111,369,449):
+    for x in (31,369):
         for dx in (-19,19):
             pygame.draw.polygon(s,(31,23,64),[(x+dx-12,202),(x+dx,129),(x+dx+12,202)])
         rect(s,(46,33,88),x-8,105,17,98)
@@ -184,7 +190,7 @@ def palace(s,r):
         rect(s,(25,17,47),x,165,2,43)
         pygame.draw.polygon(s,(36,23,65),[(x-2,167),(x+1,161),(x+4,167)])
         rect(s,(27,17,47),x,175,10,2)
-    for x in range(0,W,18):
+    for x in (12,30,47,120,139,333,350,436,451,470):
         foliage(s,r,x,206,12,((30,22,55),(48,39,84),(77,54,119)))
         for i in range(3):
             a,b = x+r.randrange(13),193+r.randrange(13)
@@ -217,7 +223,7 @@ def weather(g,s,stage):
     intensity = 1 if rage else .35 + min(5,wave)*.09
     if stage==0:
         # Pólen e pétalas carregadas pela brisa do pomar.
-        shine(s,1810,161,(255,238,131),320,.48+.13*math.sin(t*.7))
+        shine(s,1638,216,(255,238,131),320,.48+.13*math.sin(t*.7))
         if particles:
             for i in range(15):
                 x = int((i*319+t*(38+i))%1984)-32
@@ -265,7 +271,7 @@ def weather(g,s,stage):
                 y = int((i*147+t*(44+i))%738)+100
                 rect(s,(193,225,236) if cold else (119,65,69),x,y,6,4)
     elif stage==4:
-        for i,x in enumerate(range(230,1800,365)):
+        for i,x in enumerate((270,1570)):
             y = 300+(i%3)*47
             rect(s,(48,28,41),x-3,70,6,y-70)
             rect(s,(48,28,41),x-17,y,34,46)
@@ -275,11 +281,11 @@ def weather(g,s,stage):
         for i,x in enumerate((216,481,1392,1706)):
             shine(s,x,716,(83,225,199),136,.42+.23*math.sin(t*2+i))
     elif stage==5:
-        for x in (124,444,1476,1796):
+        for x in (124,1476):
             shine(s,x,502,(255,176,100),84,.64+.25*math.sin(t*2+x))
-        shine(s,1795,134,(203,206,255),176,.76)
+        shine(s,1630,207,(203,206,255),176,.76)
         if particles:
-            for i in range(22):
+            for i in range(10):
                 x = int((i*91+t*38+26*math.sin(i+t))%1920)
                 y = int((i*117+t*(36+i))%735)+120
                 rect(s,(165,95,157),x,y,8,4)
@@ -291,7 +297,7 @@ def memory(g,s):
     t = g.ambient_life.t if g.settings.get("animations_enabled",True) else 0.
     void = g.campaign_wave==5 or g.boss_alive
     for edge,d in ((0,1),(1919,-1)):
-        for i in range(8):
+        for i in range(4):
             x = edge+d*(34+i*49)
             start = 108+(i*153)%613
             end = start+52+27*(i%4)
@@ -302,7 +308,7 @@ def memory(g,s):
             rect(s,(132,170,199),edge+d*a,start-2,14,4)
     if not void:
         # As falhas ficam no fundo e não deslocam inimigos nem avisos.
-        for i in range(9):
+        for i in range(4):
             x = (i*347+int(t*1.7)*73)%1620
             y = 176+(i*197)%593
             s.blit(g.stage_maps[(i+g.campaign_wave)%6],(x,y),(x+56,y,184,5+i%3*3))

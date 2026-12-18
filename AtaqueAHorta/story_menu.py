@@ -391,7 +391,7 @@ class StoryMenu:
             self.village=village.Village(g)
             self.village.home=None
             self.village.index=1
-            self.village.x=village.X[1]
+            self.village.floor.pos.update(village.green.DOORS[1])
             self.village.practice=training.Training(g)
             return
         if self.orchard is None and not self.book and self.fork is None and (
@@ -654,7 +654,7 @@ class StoryMenu:
         pygame.draw.rect(s,COL_GOLD if hand else (139,100,65),stars.BOOK,2,border_radius=6)
         shortcut = "X" if g.gamepad.using_gamepad else "R"
         text(f"ESTRELAS   {stars.total(g)}/63"+(f"  [{shortcut}]" if not self.fork else ""),g.font_hud,170,38,COL_GOLD)
-        text("MAPA DA HISTÓRIA  4.8.6",g.font_small,170,63)
+        text("MAPA DA HISTÓRIA  4.9.0",g.font_small,170,63)
         for i,rect in enumerate(self.tabs):
             active = self.world==i
             hover = rect.collidepoint(mouse)

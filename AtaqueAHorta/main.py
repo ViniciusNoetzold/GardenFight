@@ -35,6 +35,7 @@ from bosses import _make_white_flash
 from campaign_map import CampaignMap, WAVES, phase_label, phase_number
 from dialogue_voice import DialogueVoice
 import dialogue_stage
+import dialogue_card
 import biomes
 import enemy_life
 import hero_motion
@@ -1177,7 +1178,7 @@ class AtaqueAHortaGame:
             **{k: orchard_art.critter(i) for i,k in enumerate(("apple","silk","clockwork"))},
             "boss_orchard": self.cast["orchard"]["frames"][0]})
         self.story_lines = []
-        self.font_dialogue = pygame.font.SysFont("segoeui", 22, bold=True)
+        self.font_dialogue = pygame.font.SysFont("segoeui", 24, bold=True)
         self.pause_feedback = ""
         self.pause_feedback_timer = 0.0
         self.pause_confirm_give_up = False
@@ -1430,7 +1431,10 @@ class AtaqueAHortaGame:
         mx, my = self.get_virtual_mouse()
         if mx < 0 or my < 0 or mx > self.WIDTH or my > self.HEIGHT:
             return
-        if self.state == "PLAYING" and not any(rect.collidepoint(mx,my) for rect in match_hud.buttons(self)):
+        field = getattr(self.story_menu.village,"field",None) if self.state=="STORY_MAP" else None
+        if field and field.state=="play":
+            self._draw_hotline_crosshair(surface,mx,my)
+        elif self.state == "PLAYING" and not any(rect.collidepoint(mx,my) for rect in match_hud.buttons(self)):
             self._draw_hotline_crosshair(surface, mx, my)
         else:
             surface.blit(self.cursor_pointer, (mx - 1, my - 1))
@@ -1929,7 +1933,7 @@ class AtaqueAHortaGame:
         dialogue_stage.prepare(self)
 
     def _portrait(self, who):
-        if who=="K-7" and self.scene_key.startswith("orchard_"):
+        if who=="K-7":
             return orchard_art.young_seven()
         if who == "VÔ TONICO":
             return dialogue_stage.tonico()
@@ -1938,8 +1942,7 @@ class AtaqueAHortaGame:
         if who not in self.story_portraits:
             skins = {"DETETIVE ALECRIM": "detective", "MESTRE HORTELINO": "wizard",
                      "XERIFE MANDACARU": "cowboy", "SARGENTO GEADA": "winter_parka",
-                     "DRA. RAIZA": "explorer", "CAVALEIRO ABÓBORA": "pumpkin_knight",
-                     "K-7": "cyber_gardener"}
+                     "DRA. RAIZA": "explorer", "CAVALEIRO ABÓBORA": "pumpkin_knight"}
             if who in skins:
                 frames = load_player_animations(self.raw_player, scale=3, skin_id=skins[who])
                 self.story_portraits[who] = crop_and_scale(frames["right"]["idle"][0], 110)
@@ -3722,9 +3725,7 @@ class AtaqueAHortaGame:
         if self.walkway:
             control = self.walkway.controls(self)
             if control:
-                first = next((i for i, (_, enabled) in enumerate(control[1]) if enabled), None)
-                if first is not None:
-                    self.walkway.interact(self,first)
+                self.walkway.interact(self, 0)
             return
         if self.quest.battle and self.quest.battle.interact(self):
             return
@@ -5580,7 +5581,7 @@ class AtaqueAHortaGame:
         particles_on = self.settings.get("particles_enabled", True)
         self.ambient_life.draw(surface, idx)
         if idx == 0:
-            draw_pixel_sun(surface, (surface.get_width() - 88, 134), 34, self.sun_angle)
+            draw_pixel_sun(surface, (surface.get_width() - 282, 216), 34, self.sun_angle)
             for c in self.clouds:
                 draw_pixel_cloud(surface, c["x"], c["y"], c["scale"])
             if particles_on:
@@ -6957,6 +6958,15 @@ class AtaqueAHortaGame:
             self.spawn_burst(x, y, [COL_PURPLE, COL_CYAN, COL_WHITE], count=18, size=5)
 
     # --- Desenho da Gameplay + Boss + Minions + Sinergias + HUD ---
+    def _paint_distance(self, surface, stage, origin):
+        self._landscape(stage,world=surface)
+        if not self.quest.route:
+            living_garden.paint(self,surface,stage,origin)
+        elif self.quest.route=="zero":
+            living_garden.depth(surface,6,origin)
+        elif self.quest.route=="orchard":
+            living_garden.depth(surface,7,origin)
+
     def draw_gameplay(self, target_surface):
         ox, oy = 0, 0
         if self.shake_timer > 0 and self.settings.get("screen_shake", True):
@@ -6966,25 +6976,21 @@ class AtaqueAHortaGame:
         world = self.world_surface
         if self.walkway:
             path = self.walkway
-            self._landscape(self.stage_index,world=self.arena_surface)
-            world.blit(self.arena_surface,(0,0))
-            if not hasattr(path,"passage_backdrop"):
-                background = self.arena_surface if self.quest.route else self.stage_maps[self.stage_index]
-                path.passage_backdrop = pygame.transform.flip(background,True,False)
-            world.blit(path.passage_backdrop,(path.section,0))
-            if path.destination=="world":
-                self._landscape(self.stage_index+1,world=self.arena_surface)
-            world.blit(self.arena_surface,(path.arrival,0))
+            # Uma janela cobre toda a câmera, inclusive nos limites do zoom.
+            _, view, _ = self._get_camera_transform()
+            origin = max(0,min(path.arrival,view.centerx-path.section//2))
+            self._paint_distance(self.arena_surface,self.stage_index,origin)
+            world.blit(self.arena_surface,(origin,0))
+            if path.destination=="world" and origin>path.section:
+                # A próxima paisagem já está inteira na chegada à nova arena.
+                self._paint_distance(self.arena_surface,self.stage_index+1,origin)
+                blend = (origin-path.section)/path.section
+                self.arena_surface.set_alpha(round(255*blend*blend*(3-2*blend)))
+                world.blit(self.arena_surface,(origin,0))
+                self.arena_surface.set_alpha(None)
         else:
-            self._landscape(self.stage_index)
-        if not self.quest.route:
-            if self.walkway:
-                for x in (0,path.section,path.arrival):
-                    if path.camera_x-400 < x+path.section and x < path.camera_x+path.section+400:
-                        stage=self.stage_index+int(x==path.arrival and path.destination=="world")
-                        living_garden.paint(self,world.subsurface((x,0,path.section,self.WORLD_H)),stage,x)
-            else:
-                living_garden.paint(self,world,self.stage_index,0)
+            self._paint_distance(world,self.stage_index,0)
+            if not self.quest.route:
                 wind_records.draw(self,world)
                 self.weather.draw(self,world)
         if self.register:
@@ -7651,8 +7657,7 @@ class AtaqueAHortaGame:
                     and pygame.Rect(16, 10, 212, 36).collidepoint(self.to_virtual_pos(event.pos))))
 
     def _story_btn_rect(self):
-        panel = pygame.Rect(154, 430, 972, 272)
-        return panel, pygame.Rect(panel.right - 288, panel.bottom - 68, 260, 44)
+        return dialogue_card.layout()
 
     def draw_story_cutscene(self):
         key = self.scene_key
@@ -7670,41 +7675,26 @@ class AtaqueAHortaGame:
         if key in orchard.SIDE:
             self.screen.blit(orchard_art.hideout(key=="orchard_tunnel"),(0,0))
         dialogue_stage.draw(self)
-        panel, btn = self._story_btn_rect()
         if key.startswith(("won","post","zero_end","zero_hint")) and key!="post6":
             stars.result_bar(self,self.screen,38)
         world_trophies.result(self)
-        mouse = self.get_virtual_mouse()
-        accent = COL_GOLD if self.story_speaker.startswith("RÁDIO") else self.current_boss()["accent"]
-        draw_wooden_panel(self.screen, panel, bg_alpha=255, border_color=accent)
-        titles = {"prologue": "Férias na Roça", "fair": "O Tratado da Feira", "signal": "Sinal 0x00",
+        titles = {"prologue": "Férias na Roça", "true_end":"Fim verdadeiro", "fair": "O Tratado da Feira", "signal": "Sinal 0x00",
                   "pre7": "Tudo na horta tem um preço", "post7": "Os três remendos"}
         if self.quest.route:
             titles[key] = "Fim verdadeiro" if key == "true_end" else self.current_boss()["map_name"]
         if self.quest.route=="orchard":
             titles[key]={"orchard_loft":"O sótão das latas","orchard_tunnel":"O túnel seco","orchard_song":"Sete notas","orchard_end":"Seis e um"}.get(key,orchard.TITLES[orchard.phase(self)])
         title = titles.get(key, f"{stage + 1}  /  {self.current_boss()['map_name']}")
-        x, y = panel.x+40, panel.y+40
-        draw_text_outlined(self.screen, self.story_speaker, self.font_h2, COL_GREEN_LIGHT, (x,panel.y+20))
-        subtitle = f"{title.upper()}    •    {self.scene_line+1} / {len(SCENES[key])}"
-        draw_text_outlined(self.screen, subtitle, self.font_small, COL_GOLD,
-                           (panel.right-40-self.font_small.size(subtitle)[0],panel.y+30))
-        pygame.draw.line(self.screen, accent, (x,panel.y+58), (panel.right-40,panel.y+58), 2)
-        remaining = self._visible_letters()
-        for line in self.story_lines:
-            y += 32
-            if remaining <= 0:
-                break
-            draw_text_outlined(self.screen, line[:remaining], self.font_dialogue, COL_CREAM, (x, y))
-            remaining -= len(line)
-        skip = self._skip_rect(panel)
-        draw_pixel_button(self.screen, skip, "PULAR CENA  [ESC]", self.font_body, hovered=skip.collidepoint(mouse))
-        action = "MOSTRAR" if self._visible_letters() < self.story_length else "AVANÇAR"
-        draw_pixel_button(self.screen, btn, action + "  [ESPAÇO]", self.font_btn, hovered=btn.collidepoint(mouse), style="green")
-        pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if panel.collidepoint(mouse) else pygame.SYSTEM_CURSOR_ARROW)
+        dialogue_card.draw(self, title)
 
     def _skip_rect(self, panel):
-        return pygame.Rect(panel.x + 30, panel.bottom - 68, 202, 44)
+        return pygame.Rect(panel.x+30, panel.bottom-66, 166, 44)
+
+    def _previous_line(self):
+        if self.scene_line:
+            self.dialogue_voice.stop()
+            self.scene_line -= 1
+            self._show_line()
 
     def _visible_letters(self):
         if not self.settings.get("animations_enabled", True):
@@ -8154,8 +8144,12 @@ class AtaqueAHortaGame:
                     mapped = self.gamepad.map_ui_button(evento.button, self.state)
                     if mapped == "CONFIRM_CLICK" and self.state == "MENU":
                         mapped = pygame.K_RETURN
-                    if mapped=="TAB_PREV" and self.state=="STORY_MAP" and not self.story_menu.village:
-                        mapped=pygame.K_g
+                    if mapped=="TAB_PREV" and self.state=="STORY_MAP":
+                        v=self.story_menu.village
+                        if not v:
+                            mapped=pygame.K_g
+                        elif not (v.district or v.home or v.room or v.practice or v.expedition or v.field):
+                            mapped=pygame.K_m
                     if mapped in ("TAB_PREV", "TAB_NEXT"):
                         if self.state == "MENU":
                             modes = ("CAMPAIGN", "INFINITE", "DAILY", "ARCADE")
@@ -8826,12 +8820,18 @@ class AtaqueAHortaGame:
             self.state = self.run_prep_return_state
 
     def _handle_story_event(self, evento):
+        if evento.type == pygame.KEYDOWN and evento.key == pygame.K_LEFT:
+            self._previous_line()
+            return
         if evento.type == pygame.KEYDOWN and evento.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
             skip = evento.key == pygame.K_ESCAPE
         elif evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
             pos = self.to_virtual_pos(evento.pos)
             panel, _ = self._story_btn_rect()
             if not panel.collidepoint(pos):
+                return
+            if self.scene_line and dialogue_card.back_rect(panel).collidepoint(pos):
+                self._previous_line()
                 return
             skip = self._skip_rect(panel).collidepoint(pos)
         else:

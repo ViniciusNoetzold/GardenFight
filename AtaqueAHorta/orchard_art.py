@@ -156,7 +156,7 @@ def paint(g,s,n):
         for r,c in [(190,INK),(174,"#a35743"),(42,INK),(25,GOLD)]:
             pg.draw.circle(s,c,(1280,655),r,11)
     if g.settings.get("particles_enabled",True):
-        for i in range(70):
+        for i in range(25):
             x=int((i*177+47*math.sin(i+t)+t*(22 if n!=1 else -12))%1920)
             y=int(118+(i*97+t*(48 if n==2 else 11)+25*math.sin(i+t*1.6))%804)
             s.fill((LIGHT,MINT,"#ffb1ca")[n],(x,y,8 if n==2 else 5,4))

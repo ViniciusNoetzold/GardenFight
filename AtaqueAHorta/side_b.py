@@ -545,7 +545,7 @@ class Expedition:
         s,f=g.screen,g.menu_fonts
         i=self.index
         frame(s,pg.Rect(44,39,1192,636),art.THEMES[i][2],(21,16,37))
-        text(s,f["small"],"O LADO B     /     POÇO DA VILA     •     4.8.6",640,82,MINT)
+        text(s,f["small"],"O LADO B     /     POÇO DA VILA     •     4.9.0",640,82,MINT)
         action="Continuar"
         pad=g.gamepad.using_gamepad
         hint="B   voltar" if pad else "Esc   voltar à Vila"

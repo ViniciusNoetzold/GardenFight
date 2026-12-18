@@ -57,26 +57,95 @@ def canopy(stage, bloom, flip):
     return cutout(pg.transform.flip(s,flip,False),(568,496))
 
 
-@lru_cache(24)
-def bank(stage,bloom):
-    dark,mid,light,flower,_ = COLORS[stage]
-    s = pg.Surface((524,98),pg.SRCALPHA)
-    rng = random.Random(801+stage)
-    for x in range(0,524,3):
-        h=rng.randrange(4,16)+int(8*math.sin(x*.053))
-        for i,c in enumerate((dark,mid,light)):
-            a=96-h+i*3
-            pg.draw.polygon(s,c,[(x-5,98),(x-4,a),(x,a+4),(x+4,a-4),(x+2,98)])
-        if x%12==0:
-            y=78-rng.randrange(11)
-            s.fill(mid,(x,y,1,20))
-            if (x//12)%3<bloom:
-                for u,v in ((2,0),(-2,0),(0,-2),(0,2)):
-                    s.fill(flower,(x+u-1,y+v-1,3,3))
-                s.fill((255,248,169),(x-1,y-1,3,3))
+# Paleta de cada horizonte: plano médio, sombra, recorte de luz, detalhe.
+RIDGES = (
+    ("#6e9e67","#46764e","#88af62","#ecbd63"),
+    ("#39786e","#244d50","#4e9072","#8db995"),
+    ("#95545a","#663b50","#ac6260","#de855e"),
+    ("#853845","#442636","#763647","#ee7842"),
+    ("#443b54","#272539","#435264","#62c1be"),
+    ("#473673","#241e45","#443263","#bd91c6"),
+    ("#261c3e","#130f28","#38264c","#9367ba"),
+    ("#59304f","#2d1b3d","#663653","#db9573"),
+)
+
+
+@lru_cache(16)
+def ridge(stage, near):
+    """Faixas periódicas. O último degrau fecha o ciclo sem emenda na câmera."""
+    mid, dark, light, detail = RIDGES[stage]
+    w = 240 if near else 480
+    s = pg.Surface((w, 62),pg.SRCALPHA)
+    def height(x):
+        a = math.tau*x/w
+        return round(40+3*math.sin(a*2)+2*math.cos(3*a) if near else
+                     21+6*math.sin(a*2+stage)+3*math.cos(a*5))
+    for x in range(0,w,2):
+        y = height(x)
+        s.fill(dark if near else mid,(x,y,2,62-y))
+        if stage==3 and not near:
+            s.fill(detail,(x,33+round(2*math.sin(x*.07)),2,4))
+        if near:
+            s.fill(light,(x,y,2,1))
+    if near:
+        # Somente pequenos grupos de textura, sem detalhes atrás das placas.
+        for x in (13,21,27,137,149,188):
+            y=height(x)
+            if stage in (0,1,5,7):
+                pg.draw.polygon(s,dark,[(x-3,y+1),(x-5,y-4),(x,y-1),(x+2,y-6),(x+3,y+2)])
             else:
-                s.fill(light,(x-1,y,3,4))
-    return cutout(s.subsurface((0,60,524,38)),(2096,152))
+                s.fill(light,(x,y+3,5,1))
+    else:
+        if stage==0:
+            # Sulcos convergentes na lavoura, abaixo do moinho.
+            for x in (39,66,93,318,346,374):
+                pg.draw.line(s,light,(x,height(x)+1),(x+(x-223)//5,51),2)
+        elif stage==1:
+            for x in (16,34,91,307,324,432):
+                y=height(x)
+                pg.draw.line(s,mid,(x,y),(x,y-15),3)
+                for dx in (-5,5,0):
+                    pg.draw.circle(s,mid,(x+dx,y-16-5*(dx==0)),7)
+        elif stage==2:
+            for x,h in ((60,10),(74,16),(392,12)):
+                y=height(x)
+                s.fill(mid,(x,y-h,19,h+7))
+                s.fill(mid,(x-2,y-h,23,2))
+                s.fill(detail,(x+5,y-h+4,3,3))
+        elif stage==3:
+            for x in (33,42,166,172,185,392):
+                y=height(x)-8
+                s.fill(mid,(x,y,8,15))
+                s.fill(light,(x,y,8,2))
+        elif stage==4:
+            for x,h in ((41,13),(49,21),(58,8),(353,11),(360,18)):
+                y=height(x)+4
+                pg.draw.polygon(s,light,[(x-5,y),(x-4,y-h),(x,y-h-5),(x+5,y-h),(x+5,y)])
+                pg.draw.polygon(s,detail,[(x-4,y-h),(x,y-h-5),(x,y-2)])
+        elif stage==5:
+            for x in (53,337):
+                y=height(x)
+                pg.draw.arc(s,mid,(x,y-19,44,40),0,math.pi,5)
+                for u in (x,x+39):
+                    s.fill(mid,(u,y-4,5,16))
+                    s.fill(light,(u-1,y-4,7,2))
+        elif stage==6:
+            for x in (46,82,291,354,370):
+                y=height(x)
+                s.fill(mid,(x,y-10,8,17))
+                s.fill(detail,(x,y-10,8,1))
+    return cutout(s,(w*4,248))
+
+
+def depth(s,stage,scroll):
+    # A linha de jogo em y=996 permanece fixa. A câmera move só a paisagem.
+    for near, rate in ((False,.5),(True,.75)):
+        strip = ridge(stage,near)
+        width = strip.get_width()
+        start = -(round(scroll*rate)%width)
+        for x in range(start,1920,width):
+            s.blit(strip,(x,748))
+    s.fill(RIDGES[stage][2],(0,992,1920,4))
 
 
 @lru_cache(12)
@@ -103,33 +172,9 @@ def haze(stage,far):
 
 def wildlife(s,t,stage,level,offset,wind):
     dark,mid,light,flower,glow=COLORS[stage]
-    # Pequenas folhas articuladas em torno da raiz.
-    for i in range(33):
-        x=(i*247+64)%2000-40+offset
-        h=44+(31*i)%84
-        dx=int(wind*h*.16+9*math.sin(t*2+x*.01))
-        y=991-h
-        pg.draw.lines(s,dark,False,[(x,992),(x+dx//3,y+h//2),(x+dx,y)],4)
-        for j in (-1,1):
-            a,b=x+dx,y+(j+1)*12
-            pg.draw.polygon(s,mid,[(a,b+20),(a+24*j,b+10),(a+38*j,b-13),(a+13*j,b-6)])
-            pg.draw.line(s,light,(a,b+18),(a+27*j,b-4),3)
-        if level>i%3:
-            for j in range(5):
-                angle=j*math.tau/5
-                pg.draw.circle(s,flower,(x+dx+round(10*math.cos(angle)),y-5+round(10*math.sin(angle))),8)
-            pg.draw.circle(s,(255,241,162),(x+dx,y-5),7)
-    # Coelho de orelhas móveis. A toca fica na camada distante.
-    a=(1100 if stage%2 else 799)+offset
-    b=874-int(8*max(0,math.sin(t*3))**8)
-    fur=(224,185,135) if stage<4 else (162,151,195)
-    for x,y,w,h in ((-32,-20,36,24),(-11,-35,28,32),(-40,-15,10,10),(-16,-55,9,21),(0,-60,8,26)):
-        s.fill(dark,(a+x-3,b+y-3,w+6,h+6))
-        s.fill(fur,(a+x,b+y,w,h))
-    s.fill((252,164,132),(a+2,b-56,4,17))
-    s.fill(dark,(a+7,b-28,5,6 if t%4>.15 else 2))
-    s.fill((255,221,189),(a+13,b-18,8,5))
-    for i in range(2+level):
+    if stage not in (0,1,5):
+        return
+    for i in range(1+level//2):
         x=round(198+(i*401+58*t)%1530)
         y=round(760+53*math.sin(i+1.6*t)+40*math.cos(i*4+.73*t))
         w=4+round(10*abs(math.cos(10*t+i)))
@@ -155,8 +200,8 @@ def paint(g,s,stage,origin):
     t = g.ambient_life.t if g.settings.get("animations_enabled",True) else 0.
     particles = g.settings.get("particles_enabled",True)
     level=growth(g,stage)
-    view=g.walkway.camera_x+960 if g.walkway else g.player_x
-    ratio=max(-1,min(1,(view-origin-960)/960))
+    scroll = origin if g.walkway else (g.player_x-960)*.08
+    ratio = math.sin(scroll*math.tau/3840)
     gust=math.sin(t*.84)+.42*math.sin(t*2.3)
     near=round(-ratio*74)
     wet=stage in (0,1,5)
@@ -183,8 +228,11 @@ def paint(g,s,stage,origin):
                 y=int((t*(510+i%9*31)+i*137)%890)+85
                 x=int((i*421+t*55-y*(.15+.09*gust))%1930)
                 pg.draw.line(s,(158,184,195),(x,y),(x-5,y+16+i%13),2)
-    for side in (0,1):
-        edge=1920-568 if side else 0
-        s.blit(canopy(stage,level,side),(edge+near+round(7*gust)+(83 if side else -83),24))
-    wildlife(s,t,stage,level,near,gust)
-    s.blit(bank(stage,level),(-88+near,852))
+    depth(s,stage,scroll)
+    if stage in (0,1,5):
+        for side in ((0,1) if stage==1 else (0,)):
+            edge=1920-568 if side else 0
+            inset=226 if stage==1 else 340
+            s.blit(canopy(stage,level,side),(edge+near+round(5*gust)+(inset if side else -inset),-38))
+    if particles:
+        wildlife(s,t,stage,level,near,gust)

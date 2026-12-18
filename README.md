@@ -6,16 +6,26 @@
 
 **Um action-roguelike 2D em pixel art com mira livre 360°, 11 personagens jogáveis únicos (+1 Easter Egg secreto), 6 chefes com Fúria e forma final, fusões de habilidades estilo *Vampire Survivors* e mundos vivos.**
 
-[![Versão](https://img.shields.io/badge/versão-v4.8.6-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
+[![Versão](https://img.shields.io/badge/versão-v4.9.0-f5b82e?style=for-the-badge)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Download Windows](https://img.shields.io/badge/Download-.EXE%20Windows-2ea44f?style=for-the-badge&logo=windows)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776ab?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Pygame](https://img.shields.io/badge/Pygame--CE-2.5-1e824c?style=for-the-badge)](https://www.pygame.org/)
 
-[⬇️ Baixar Executável (v4.8.6)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📍 Onde paramos](STATUS.md) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
+[⬇️ Baixar Executável (v4.9.0)](https://github.com/ViniciusNoetzold/GardenFight/raw/refs/heads/main/AtaqueAHorta/AtaqueAHorta.exe) • [📸 Prints do Jogo](#-galeria-de-prints) • [🎮 Controles](#-controles) • [📍 Onde paramos](STATUS.md) • [💡 Ideias](IDEIAS.md) • [📜 Changelog](CHANGELOG.md) • [🏛️ Versão 1.0 Original](#-versão-original--histórico)
 
 </div>
 
 ---
+
+## 4.9.0 — O Milharal Perdido
+
+Em História → Mapa → Vila [V], visite a Praça e pressione M ou LB. A Vó Zu precisa de três sacos de milho para a Feira. Use as fileiras como cobertura, afaste as pragas e volte à porteira. A primeira vitória rende 35 Espólios.
+
+- WASD para caminhar, mouse para mirar e disparar, Shift para esquivar. No controle, use os dois analógicos e X. Esc pausa. Sair da tentativa reinicia a coleta.
+- A Praça e a Alameda agora têm duas pontes, moradores com rotinas, oito interiores exploráveis, missões de restauração e segredos musicais. Use E para entrar e Enter para interagir.
+- A atualização também inclui a revisão dos cenários e a encenação dos diálogos das versões locais 4.8.7 a 4.8.9.
+
+No Windows, feche o jogo e substitua apenas AtaqueAHorta.exe. Preserve os saves. O executável não tem assinatura digital.
 
 ## 4.8.6 — À beira do fogo
 
@@ -300,7 +310,7 @@ A numeração da campanha segue a série 4.0.x. Esta edição inclui os recursos
 
 ---
 
-## ✨ Principais Recursos (v4.8.6)
+## ✨ Principais Recursos (v4.9.0)
 
 ### 🕹️ 4 Modos de Jogo
 | Modo | Descrição |

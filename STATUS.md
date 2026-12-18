@@ -1,6 +1,39 @@
 # Onde paramos
 
-**[v4.8.6 para Windows](https://github.com/ViniciusNoetzold/GardenFight/releases/tag/v4.8.6)** • [jogar.bat](AtaqueAHorta/jogar.bat)
+**[v4.9.0 para Windows](https://github.com/ViniciusNoetzold/GardenFight/releases/tag/v4.9.0)** • [jogar.bat](AtaqueAHorta/jogar.bat)
+
+**4.9.0** • História → Vila → Praça → M. O Milharal usa [cornfield.py](AtaqueAHorta/cornfield.py) e [corn_view.py](AtaqueAHorta/corn_view.py). A regressão simulou as seis ordens de coleta com mira automática em 27,8 a 32,5 segundos. O teste do executável com --check-village passou. Próxima tarefa sugerida: avaliar mira, dificuldade e câmera com jogadores e controle físico antes de expandir a perspectiva para outras fases.
+
+### Histórico local
+
+**Vila 2,5D em teste local** • Abra [jogar.bat](AtaqueAHorta/jogar.bat) e use História → Mapa → V. No exterior, caminhe com WASD ou analógico, clique no chão ou no minimapa para traçar uma rota. As setas laterais procuram a casa vizinha e Tab traça o caminho até o outro bairro. O desafio dos três sinos recomeça a cada visita. O interior mantém os controles da 4.8.9.
+
+[depth_walk.py](AtaqueAHorta/depth_walk.py) concentra projeção, câmera, colisões e rotas em células. [village_green.py](AtaqueAHorta/village_green.py) define as duas margens. A regressão isolada passou com [check_depth.py](AtaqueAHorta/check_depth.py). Falta testar o analógico físico e avaliar a velocidade em partida manual. Uma fase experimental de campanha pode reaproveitar o terreno com objetivos de exploração antes de introduzir combate em profundidade.
+
+**4.8.9 local** • História → Mapa → Vila [V]. Use Tab para alternar entre Praça e Alameda. Ao chegar, use Visitar [E ou R3] para entrar. Enter mantém a interação de rua. Dentro da casa, use setas ou clique para caminhar, Enter para interagir, E para mudar de turno e Esc para sair. Durante uma melodia, Esc interrompe o ensaio.
+
+[check_rooms.py](AtaqueAHorta/check_rooms.py) cobre os oito pedidos, retomada, troca de turno, melodias e pistas por progresso. A regressão da campanha passou em perfil isolado. Após ajustar as bancadas, o teste da Vila foi repetido. Falta conferir o ritmo das tarefas e o volume dos sinos em partida manual com controle físico.
+
+**4.8.8 local** • Abra [jogar.bat](AtaqueAHorta/jogar.bat). As reações ficam em [dialogue_acting.py](AtaqueAHorta/dialogue_acting.py), a encenação em [dialogue_stage.py](AtaqueAHorta/dialogue_stage.py) e os dois horários da cozinha em [dialogue_kitchen.py](AtaqueAHorta/dialogue_kitchen.py). As 360 falas das 54 cenas foram renderizadas em teste isolado. A verificação check_acting inclui as 24 falas das ilhas. Falta avaliar o ritmo em uma partida manual, com áudio e troca rápida de falas.
+
+**4.8.7 local** • A câmera das travessias compõe a paisagem em [main.py](AtaqueAHorta/main.py). As faixas de paralaxe ficam em [living_garden.py](AtaqueAHorta/living_garden.py). O teste check_scenery percorre oito cenários em três níveis de zoom. Próxima revisão presencial com controle, em especial o contraste dos avisos sob tempestade e durante a fúria.
+
+**Em teste pelo jogar.bat** • [Caixa de diálogo](AtaqueAHorta/dialogue_card.py), revisão de falas, pistas nas travessias e custos das escolhas. O executável continua na versão 4.8.6.
+
+### Comparação dos acampamentos
+
+Simulação da primeira travessia de onda com mapa 487, 60 quadros por segundo, quatro vidas iniciais de cinco, mira programada, saltos e paradas ao enfrentar patrulhas. O relógio começa 100 unidades antes do trecho central. A cada chegada, as duas opções partem do mesmo checkpoint e seguem até a saída. Tempo em segundos de jogo, sem tempo de leitura.
+
+| Mundo | Ampulheta Verde | Tempo total | Vidas sem descanso | Vidas com descanso |
+| --- | --- | --- | --- | --- |
+| 1 | Sem | 15,12 | 3 | 4 |
+| 1 | Nível 5 | 12,72 | 4 | 5 |
+| 3 | Sem | 19,72 | 2 | 3 |
+| 3 | Nível 5 | 15,83 | 3 | 4 |
+| 6 | Sem | 44,15 | 1 | 2 |
+| 6 | Nível 5 | Derrota aos 25,38 | — | — |
+
+O tempo foi igual com e sem descanso nas cinco chegadas. As tentativas independentes variaram mesmo com o mesmo terreno. Uma tentativa por combinação não mede a vantagem média da Ampulheta. Manter a cura e testar a terceira patrulha do mundo 6 com esquiva manual.
 
 Os encontros das travessias longas estão em [trail_explore.py](AtaqueAHorta/trail_explore.py). O checkpoint guarda o evento e as ações em walkway.trail. [check_trail.py](AtaqueAHorta/check_trail.py) cobre os seis mundos. Próximo teste presencial em [melhorias.md](melhorias.md).
 
